@@ -527,6 +527,7 @@ export interface WorkflowAttempt {
 }
 export interface WorkflowRunDetail extends WorkflowRun {
   isRoot: boolean;
+  isHistoricalAttempt?: boolean;
   attempts: WorkflowAttempt[];
 }
 export interface WorkflowEvaluation {

@@ -456,12 +456,23 @@ export function workflowRoutes(
       res.json(null);
       return;
     }
-    const node =
+    let node =
       task.id === run.issueId
         ? null
         : run.snapshot.definition.nodes.find(
-            (definition) => run.nodes[definition.id].issueId === task.id,
+            (definition) => run.nodes[definition.id]?.issueId === task.id,
           );
+    // A retry replaces the live node's issueId. An earlier task is still a
+    // member only when its own attempt proves that link in this company/run.
+    let historical: typeof workflowNodeAttempts.$inferSelect | undefined;
+    if (task.id !== run.issueId && !node) {
+      [historical] = await db.select().from(workflowNodeAttempts).where(and(
+        eq(workflowNodeAttempts.companyId, task.companyId),
+        eq(workflowNodeAttempts.runId, run.id),
+        eq(workflowNodeAttempts.issueId, task.id),
+      )).orderBy(desc(workflowNodeAttempts.attempt)).limit(1);
+      node = run.snapshot.definition.nodes.find(definition => definition.id === historical?.nodeId);
+    }
     if (task.id !== run.issueId && !node)
       throw notFound("Workflow node not found");
     const attempts = await db
@@ -483,19 +494,26 @@ export function workflowRoutes(
           eq(workflowNodeAttempts.companyId, task.companyId),
           eq(workflowNodeAttempts.runId, run.id),
           node ? eq(workflowNodeAttempts.nodeId, node.id) : undefined,
+          historical ? eq(workflowNodeAttempts.issueId, task.id) : undefined,
         ),
       )
       .orderBy(asc(workflowNodeAttempts.createdAt));
     res.json({
       ...publicRun(run),
       isRoot: task.id === run.issueId,
+      isHistoricalAttempt: !!historical,
       snapshot: node
         ? {
             ...run.snapshot,
             definition: { ...run.snapshot.definition, nodes: [node] },
           }
         : run.snapshot,
-      nodes: node ? { [node.id]: run.nodes[node.id] } : run.nodes,
+      nodes: node ? { [node.id]: historical ? {
+        status: historical.status, attempt: historical.attempt, issueId: task.id,
+        agentId: task.assigneeAgentId, userId: task.assigneeUserId,
+        startedAt: historical.createdAt.toISOString(),
+        finishedAt: historical.finishedAt?.toISOString() ?? null, result: null,
+      } : run.nodes[node.id] } : run.nodes,
       attempts,
     });
   });

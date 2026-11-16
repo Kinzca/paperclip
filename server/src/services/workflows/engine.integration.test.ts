@@ -129,6 +129,47 @@ suite("native workflow execution", () => {
     };
   }
 
+  it("reads historical workflow task attempts without exposing their replacements or accepting an unproven link", async () => {
+    const context = await setup();
+    const run = await context.read();
+    const oldId = randomUUID();
+    const currentId = randomUUID();
+    const unrelatedId = randomUUID();
+    await db.insert(issues).values([oldId, currentId, unrelatedId].map(id => ({ id,
+      companyId: context.companyId, parentId: context.parent.id, title: "Attempt fixture", status: "done",
+      originKind: "workflow_node", originId: run.id,
+    })));
+    await db.update(workflowRuns).set({ status: "succeeded", nodes: { ...run.nodes,
+      execute: { ...run.nodes.execute, issueId: currentId, attempt: 2, status: "passed", result: "replacement-only" },
+    } }).where(eq(workflowRuns.id, run.id));
+    await db.insert(workflowNodeAttempts).values([
+      { companyId: context.companyId, runId: run.id, nodeId: "execute", attempt: 1, issueId: oldId, status: "failed", evidence: { own: true } },
+      { companyId: context.companyId, runId: run.id, nodeId: "execute", attempt: 2, issueId: currentId, status: "passed", evidence: { replacement: true } },
+    ]);
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      req.actor = { type: "board", source: "session", userId: context.userId, companyIds: [context.companyId], isInstanceAdmin: false };
+      next();
+    });
+    app.use("/api", workflowRoutes(db, context.engine));
+    app.use(errorHandler);
+    const historical = await request(app).get(`/api/issues/${oldId}/workflow`).expect(200);
+    expect(historical.body).toMatchObject({ status: "succeeded", isRoot: false, isHistoricalAttempt: true,
+      nodes: { execute: { issueId: oldId, attempt: 1, status: "failed", result: null } } });
+    expect(historical.body.attempts.map((attempt: { issueId: string }) => attempt.issueId)).toEqual([oldId]);
+    expect(JSON.stringify(historical.body)).not.toContain("replacement-only");
+    const current = await request(app).get(`/api/issues/${currentId}/workflow`).expect(200);
+    expect(current.body.nodes.execute).toMatchObject({ issueId: currentId, attempt: 2, status: "passed" });
+    const root = await request(app).get(`/api/issues/${context.parent.id}/workflow`).expect(200);
+    expect(root.body.isRoot).toBe(true);
+    expect(root.body.attempts).toHaveLength(2);
+    await request(app).get(`/api/issues/${unrelatedId}/workflow`).expect(404);
+    await request(app).post(`/api/issues/${oldId}/workflow/control`).send({ action: "cancel", expectedVersion: run.version, reason: "No root authority" }).expect(404);
+    const other = await setup();
+    await request(app).get(`/api/issues/${other.parent.id}/workflow`).expect(404);
+  });
+
   it("keeps an unlimited workflow executable across days and pause/resume without time grants", async () => {
     const context = await setup(null);
     await context.engine.sweepPending();

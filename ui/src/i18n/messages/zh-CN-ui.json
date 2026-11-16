@@ -8983,5 +8983,6 @@
   "Stopping is not yet confirmed. The task has not been archived. Review its execution before retrying.": "尚未确认执行已停止，未进行归档。请检查执行状态后重试。",
   "Archive result not confirmed. Refresh before retrying. {{reason}}": "归档结果尚未确认，请刷新检查后再重试。{{reason}}",
   "Archive was not submitted. Some stop operations may have completed. {{reason}}": "尚未提交归档，部分停止操作可能已完成。{{reason}}",
-  "Stopped and archived. Hidden from task lists and boards.": "已停止并归档，已从任务列表和看板隐藏。"
+  "Stopped and archived. Hidden from task lists and boards.": "已停止并归档，已从任务列表和看板隐藏。",
+  "Workflow node not found": "未找到此任务对应的工作流节点，请检查任务与流程的关联记录。"
 }
