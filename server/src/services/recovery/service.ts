@@ -76,7 +76,8 @@ import {
   nativeRunnerOwnershipNotHeldCondition,
 } from "../native-runtime/native-runner-ownership.js";
 import { visibleIssueCondition } from "../issue-visibility.js";
-import { forbidden, notFound } from "../../errors.js";
+import { forbidden, HttpError, notFound } from "../../errors.js";
+import { assertWorkflowIssueExecutionAllowed } from "../workflows/execution-gate.js";
 import { logger } from "../../middleware/logger.js";
 import {
   isPidAlive,
@@ -706,6 +707,12 @@ type ContinuationRetryClassification = {
   baseBackoffMs: number;
   errorCode: string | null;
 };
+
+function isWorkflowExecutionDenied(error: unknown): boolean {
+  if (!(error instanceof HttpError) || error.status !== 403) return false;
+  const code = parseObject(error.details).code;
+  return code === "workflow_node_inactive" || code === "workflow_root_not_executable";
+}
 
 export function classifyContinuationFailure(
   latestRun: LatestIssueRun,
@@ -3308,6 +3315,8 @@ export function recoveryService(
           created = true;
         }
       } catch (error) {
+        // The workflow may have stopped after reconciliation admitted this issue.
+        if (isWorkflowExecutionDenied(error)) return null;
         if (!isUniqueViolation(error, DISPOSITION_REPAIR_IDEMPOTENCY_INDEX))
           throw error;
         const winningRun = await findScheduledRun();
@@ -3823,6 +3832,15 @@ export function recoveryService(
       .then((rows) => rows[0] ?? null);
     if (!current || current.status === "done" || current.status === "cancelled")
       return "skipped";
+
+    // The workflow owns disposition while its node cannot execute. Skip before
+    // leaving a repair action or scheduling a retry for a stopped attempt.
+    try {
+      await assertWorkflowIssueExecutionAllowed(db, current.companyId, current.id);
+    } catch (error) {
+      if (!isWorkflowExecutionDenied(error)) throw error;
+      return "skipped";
+    }
 
     const episode = options.legacyEpisode ?? (
       parseObject(parseObject(latestRun?.contextSnapshot).legacyDispositionEpisode).id && latestRun
