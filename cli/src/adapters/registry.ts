@@ -83,6 +83,7 @@ const adaptersByType = new Map<string, CLIAdapterModule>(
     cursorLocalCLIAdapter,
     cursorCloudCLIAdapter,
     geminiLocalCLIAdapter,
+    { type: "antigravity_local", formatStdoutEvent: printGeminiStreamEvent },
     grokLocalCLIAdapter,
     kimiLocalCLIAdapter,
     hermesGatewayCLIAdapter,

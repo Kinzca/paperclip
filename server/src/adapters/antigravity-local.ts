@@ -1,0 +1,108 @@
+import { execFile } from "node:child_process";
+import { statSync } from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
+import { createAcpxEngineExecutor } from "@paperclipai/adapter-utils/acpx-engine/execute";
+import { sessionCodec } from "@paperclipai/adapter-utils/acpx-engine/session-codec";
+import { readAdapterExecutionTarget } from "@paperclipai/adapter-utils/execution-target";
+import { parseObject } from "@paperclipai/adapter-utils/server-utils";
+import { resolveDeploymentMode } from "../config-file.js";
+import type { AdapterEnvironmentCheck, ServerAdapterModule } from "./types.js";
+
+const adapterType = "antigravity_local";
+const accountEnvKeys = /^(?:AGY_|ANTIGRAVITY_|GEMINI_|GOOGLE_|CLOUDSDK_|XDG_|(?:HOME|HOMEDRIVE|HOMEPATH|USERPROFILE|APPDATA|LOCALAPPDATA|PATH|DEFAULT_AUTH_REQUEST)$)/i;
+const runCommand = promisify(execFile);
+const executeAcpx = createAcpxEngineExecutor({
+  adapterType,
+  resolveBillingIdentity: () => ({ provider: "google", biller: "google", billingType: "subscription" }),
+});
+
+function accountEnvironment(companyId: string, targetKind?: string) {
+  if (targetKind === "remote" || resolveDeploymentMode() !== "local_trusted") {
+    throw new Error("Google subscription sign-in is available only in a trusted local Paperclip environment.");
+  }
+  const localDir = process.env.PAPERCLIP_LOCAL_DIR;
+  if (!localDir) throw new Error("Start Paperclip with the studio's local launcher to use Google subscription sign-in.");
+
+  // Resolve the account from the server-owned company ID, never agent configuration.
+  const home = path.join(localDir, "antigravity", companyId);
+  if (!statSync(home, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(`Sign in on the Paperclip host with: node scripts/local/antigravity.mjs login ${companyId}`);
+  }
+  return {
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: path.join(home, "AppData", "Roaming"),
+    LOCALAPPDATA: path.join(home, "AppData", "Local"),
+    XDG_CONFIG_HOME: path.join(home, ".config"),
+    XDG_CACHE_HOME: path.join(home, ".cache"),
+    XDG_DATA_HOME: path.join(home, ".local", "share"),
+  };
+}
+
+export const antigravityLocalAdapter: ServerAdapterModule = {
+  type: adapterType,
+  runtimeToolDelivery: "environment",
+  supportsLocalAgentJwt: true,
+  supportsInstructionsBundle: true,
+  instructionsPathKey: "instructionsFilePath",
+  sessionCodec,
+  agentConfigurationDoc: "# Google Antigravity\n\nUses the `agy acp` runtime and the local Google subscription sign-in for this company. Install the official Antigravity CLI and authorize the company on the Paperclip host before running tasks.",
+  models: [],
+  getConfigSchema: () => ({
+    fields: [{
+      key: "permissionMode",
+      label: "Tool permissions",
+      type: "select",
+      default: "approve-reads",
+      options: [
+        { value: "approve-reads", label: "Approve reads" },
+        { value: "deny-all", label: "Deny requests" },
+      ],
+    }],
+  }),
+  async testEnvironment(ctx) {
+    const checks: AdapterEnvironmentCheck[] = [];
+    try {
+      const accountEnv = accountEnvironment(ctx.companyId, ctx.executionTarget?.kind);
+      const env = { ...accountEnv, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot };
+      const options = { cwd: accountEnv.HOME, env, timeout: 15_000, windowsHide: true };
+      await runCommand("agy", ["acp", "--process-per-session", "--help"], options);
+      const { stdout } = await runCommand("agy", ["models"], options);
+      if (!/\bgemini[-\s]/i.test(stdout)) {
+        throw new Error(`No Gemini models were listed. Sign in with node scripts/local/antigravity.mjs login ${ctx.companyId}.`);
+      }
+      checks.push({ code: "antigravity_google_account_ready", level: "info", message: "Antigravity CLI listed Gemini models using the studio's local profile." });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const message = code === "ENOENT"
+        ? "Install the Google Antigravity CLI (`agy`) on the Paperclip host and make it available on PATH."
+        : typeof code === "number" || code === "ETIMEDOUT" || (error as { killed?: boolean }).killed
+          ? `Antigravity could not list models. Check the CLI version and run node scripts/local/antigravity.mjs login ${ctx.companyId}.`
+          : error instanceof Error ? error.message : "Antigravity setup check failed.";
+      checks.push({ code: "antigravity_setup_required", level: "error", message });
+    }
+    return { adapterType, status: checks[0]?.level === "error" ? "fail" : "pass", testedAt: new Date().toISOString(), checks };
+  },
+  async execute(ctx) {
+    const target = readAdapterExecutionTarget({
+      executionTarget: ctx.executionTarget,
+      legacyRemoteExecution: ctx.executionTransport?.remoteExecution,
+    });
+    const accountEnv = accountEnvironment(ctx.agent.companyId, target?.kind);
+    const env = Object.fromEntries(Object.entries(parseObject(ctx.config.env)).filter(([key]) => !accountEnvKeys.test(key)));
+    return executeAcpx({
+      ...ctx,
+      config: {
+        ...ctx.config,
+        agent: "antigravity",
+        agentCommand: "agy acp --process-per-session",
+        stateDir: undefined,
+        warmHandleIdleMs: 0,
+        permissionMode: ctx.config.permissionMode === "deny-all" ? "deny-all" : "approve-reads",
+        nonInteractivePermissions: "deny",
+        env: { ...env, ...accountEnv },
+      },
+    });
+  },
+};

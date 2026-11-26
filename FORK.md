@@ -105,6 +105,17 @@ node scripts/local/codex.mjs login
 
 启动入口移除继承的 `OPENAI_API_KEY`；Codex 本身的授权及账户可用额度由正常登录流程决定。Agent 如果使用独立 Codex home 或 Paperclip 的连接管理，仍需在该 Agent 的配置界面完成对应授权，不能把主 CLI 登录等同于所有员工已经登录。
 
+#### 使用 Google AI 订阅运行 Gemini
+
+在运行 Paperclip 的可信本机安装 [Google Antigravity CLI](https://antigravity.google/docs/cli/acp)，确认 `agy` 在启动终端的 `PATH` 上。点 Agent 配置页的 **Test** 获取带工作室 UUID 的登录命令。
+
+```sh
+node scripts/local/antigravity.mjs login <工作室UUID>
+node scripts/local/antigravity.mjs models <工作室UUID>
+```
+
+在 Google 授权页面选择开通 Google AI 订阅的个人账号。回到 Agent 配置，选择 **Google Antigravity** 和本机环境。模型字段可留空以使用 Antigravity 的默认模型，也可填入 `models` 列出的模型 ID，然后点 **Test** 检查 CLI 和模型目录是否可用。实际模型推理和工具执行通过工作室任务验证。登录资料保存在 `PAPERCLIP_LOCAL_DIR` 下该工作室独立的 `antigravity/<工作室UUID>` 目录。这个运行方式使用该工作室的本机登录资料和订阅额度，适用于 `local_trusted` 部署。
+
 ### 3. 启动本机服务
 
 ```sh
