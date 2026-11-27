@@ -48,6 +48,8 @@ export const SETUP_LOGIN_HINTS: Record<string, string> = {
     "Use a Cursor API key, or run agent login on the selected environment's host.",
   gemini_local:
     "Use a Gemini API key, or an existing supported Gemini CLI login on the selected environment's host.",
+  antigravity_local:
+    "Sign in with your Google subscription on the Paperclip host. Test shows the studio's login command if setup is needed.",
   kimi_local:
     "Use a Kimi API key and model settings below, or run kimi login on the selected environment's host.",
   grok_local:

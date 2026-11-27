@@ -2139,6 +2139,18 @@ async function buildRuntime(input: {
     });
     skillsIdentity = preparedSkills.identity;
     skillCommandNotes.push(...preparedSkills.commandNotes);
+  } else if (acpxAgent === "antigravity") {
+    const { selectedSkills } = await resolveSelectedRuntimeSkills(config, input.engine.moduleDir);
+    skillsIdentity = {
+      mode: "antigravity",
+      skills: selectedSkills.map((entry) => ({ key: entry.key, source: entry.source })),
+    };
+    if (selectedSkills.length > 0) {
+      skillPromptInstructions = [
+        "Paperclip skills available for this run. Read the relevant SKILL.md before using the skill.",
+        ...selectedSkills.map((entry) => `- ${entry.runtimeName}: ${path.join(entry.source, "SKILL.md")}`),
+      ].join("\n");
+    }
   } else {
     // A minimal, separate Grok seam: only the company-scoped `GROK_HOME`
     // binding, so a Grok run authenticates from the credential a completed
