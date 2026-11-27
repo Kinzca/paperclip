@@ -37,6 +37,8 @@ export function createCodexJsonlParser() {
   let errorMessage: string | null = null;
   let sawProtocolEvent = false;
   let sawProtocolTerminalEvent = false;
+  let sawToolOrUnknownItem = false;
+  let sawUsageLimitFailure = false;
   let usageReported = false;
   let usageComplete = false;
   const usage = {
@@ -55,6 +57,9 @@ export function createCodexJsonlParser() {
 
       const type = asString(event.type, "");
       if (type) sawProtocolEvent = true;
+      if (type.startsWith("item.") && !["agent_message", "reasoning"].includes(asString(parseObject(event.item).type, ""))) {
+        sawToolOrUnknownItem = true;
+      }
       if (type === "error" || type === "turn.completed" || type === "turn.failed") {
         sawProtocolTerminalEvent = true;
         const reported = parseObject(event.usage);
@@ -94,6 +99,7 @@ export function createCodexJsonlParser() {
         const err = parseObject(event.error);
         const msg = asString(err.message, "").trim();
         if (msg) errorMessage = msg;
+        sawUsageLimitFailure = /\b(?:usage[ _-]limit[ _-]reached|you(?:'|’)ve hit your usage limit|your (?:weekly |daily )?usage limit (?:was |has been )?(?:reached|exceeded)|insufficient_quota)\b/i.test(msg);
       }
     }
 
@@ -106,6 +112,7 @@ export function createCodexJsonlParser() {
       errorMessage,
       sawProtocolEvent,
       sawProtocolTerminalEvent,
+      quotaContinuationSafe: sawUsageLimitFailure && !sawToolOrUnknownItem,
       usageReported,
       usageComplete,
     };

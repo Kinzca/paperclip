@@ -1,4 +1,11 @@
 {
+  "Model fallbacks": "Model fallbacks",
+  "On confirmed provider quota exhaustion, try these models in order on the same task when safe to continue. Cross-adapter fallbacks use local sign-in.": "On confirmed provider quota exhaustion, try these models in order on the same task when safe to continue. Cross-adapter fallbacks use local sign-in.",
+  "Fallback adapter": "Fallback adapter",
+  "Current adapter": "Current adapter",
+  "Fallback model ID": "Fallback model ID",
+  "Remove fallback": "Remove fallback",
+  "Add fallback model": "Add fallback model",
   "Agent run rules": "Agent run rules",
   "Loading agent rules...": "Loading agent rules...",
   "Agent rules could not be loaded. Retry before editing.": "Agent rules could not be loaded. Retry before editing.",

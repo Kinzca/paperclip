@@ -68,7 +68,25 @@ export const createAgentInstructionsBundleSchema = z.object({
   }),
 });
 
+export const MAX_AGENT_MODEL_FALLBACKS = 8;
+
+export const agentModelFallbacksSchema = z.array(z.object({
+  adapterType: z.enum(["codex_local", "antigravity_local"]).optional(),
+  model: z.string().trim().min(1).max(200),
+  effort: z.enum(["low", "medium", "high", "xhigh"]).optional(),
+}).strict()).max(MAX_AGENT_MODEL_FALLBACKS).superRefine((entries, ctx) => {
+  const seen = new Set<string>();
+  for (const [index, entry] of entries.entries()) {
+    const key = JSON.stringify([entry.adapterType ?? null, entry.model]);
+    if (seen.has(key)) ctx.addIssue({ code: "custom", path: [index, "model"], message: "Duplicate fallback model" });
+    seen.add(key);
+  }
+});
+
+export type AgentModelFallback = z.infer<typeof agentModelFallbacksSchema>[number];
+
 export const agentRuntimeConfigSchema = z.object({
+  modelFallbacks: agentModelFallbacksSchema.optional(),
   aiConnection: aiConnectionBindingSchema.optional(),
   debug: z.object({
     providerTrace: z.literal("raw").optional(),

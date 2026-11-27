@@ -3,8 +3,9 @@ import { SelectField } from "@/components/ui/select-field";
 import { uiText, useUiLocale } from "@/i18n/ui";
 import { useConnectionModels } from "./ai-connections/useConnectionModels";
 import { aiRoutingHarness } from "@paperclipai/shared";
+import { AgentModelFallbacks } from "./AgentModelFallbacks";
 import { AiConnectionField } from "./ai-connections/AiConnectionField";
-import { aiConnectionBindingSchema, aiRuntimeConnectionBindingSchema } from "@paperclipai/shared";
+import { agentModelFallbacksSchema, aiConnectionBindingSchema, aiRuntimeConnectionBindingSchema } from "@paperclipai/shared";
 import { testAgentSetup } from "@/lib/test-agent-setup";
 import { setupEfforts } from "../lib/agent-setup-fields";
 import { RuntimeTestCard } from "./RuntimeTestCard";
@@ -16,6 +17,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   Agent,
   AdapterAuthSessionPrompt,
+  AgentModelFallback,
   AdapterAuthSessionStatus,
   CodexAccountBindingClaim,
   AdapterEnvironmentTestResult,
@@ -1687,7 +1689,17 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
           {!isDotRunner && !isCreate && selectedCompanyId && <AiConnectionField companyId={selectedCompanyId} agentId={props.agent.id} agentName={props.agent.name} adapterType={aiRoutingHarness(adapterType, eff("adapterConfig", "provider", config.provider), eff("adapterConfig", "acpxAgent", config.acpxAgent))}
             routerAdapterType={adapterType} value={aiRuntimeConnectionBindingSchema.safeParse((overlay.runtime.runtimeConfig as Record<string, unknown> | undefined)?.aiConnection ?? runtimeConfig.aiConnection).data}
             model={String(eff("adapterConfig", "model", config.model) ?? "")} environmentId={currentDefaultEnvironmentId || undefined} legacy
-            onChange={binding => mark("runtime", "runtimeConfig", { ...runtimeConfig, aiConnection: binding })} />}
+            onChange={binding => mark("runtime", "runtimeConfig", { ...runtimeConfig, ...((overlay.runtime.runtimeConfig ?? {}) as Record<string, unknown>), aiConnection: binding })} />}
+
+          {!isCreate && adapterType !== "paperclip_runner" && !hideHostPaths && (() => {
+            const pendingRuntime = (overlay.runtime.runtimeConfig ?? runtimeConfig) as Record<string, unknown>;
+            const entries = overlay.runtime.runtimeConfig
+              ? (pendingRuntime.modelFallbacks as AgentModelFallback[] | undefined) ?? []
+              : agentModelFallbacksSchema.safeParse(runtimeConfig.modelFallbacks).data ?? [];
+            if (pendingRuntime.aiConnection && entries.length === 0) return null;
+            return <AgentModelFallbacks entries={entries}
+              onChange={(modelFallbacks) => mark("runtime", "runtimeConfig", { ...pendingRuntime, modelFallbacks })} />;
+          })()}
 
           {showInlineAdapterTestEnvironmentFeedback && !props.compactTestFeedback && (testActionError || testEnvironment.error) && (
             <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">

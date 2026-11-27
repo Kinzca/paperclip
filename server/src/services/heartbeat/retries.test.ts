@@ -12,6 +12,7 @@ import { createHeartbeatRunState } from "./run-state.js";
 import * as legacyRecovery from "../legacy-execution-recovery.js";
 import * as extracted from "./retries.js";
 import type { HeartbeatRetryDependencies } from "./retries.js";
+import { agentForModelQuotaFallback, readModelQuotaFallback } from "./model-quota-fallback.js";
 
 type Run = typeof heartbeatRuns.$inferSelect;
 type Agent = typeof agents.$inferSelect;
@@ -267,6 +268,63 @@ describePostgres("heartbeat retry module database wiring", () => {
     expect(await boundRetries().retries.scheduleBoundedRetry(run.id, { now })).toMatchObject({ outcome: "scheduled", run: { id: successor.id }, reusedExisting: true });
     expect(first.deps.appendRunEvent).toHaveBeenCalledTimes(1);
     expect(second.deps.appendRunEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it("queues each quota fallback once on the same issue and holds uncertain actions", async () => {
+    const { run, agent, issue } = await fixture();
+    const [configured] = await db.update(agents).set({
+      adapterType: "antigravity_local",
+      adapterConfig: { command: "primary-only-command", cwd: "/workspace", env: { GEMINI_API_KEY: "primary-only-key" } },
+      runtimeConfig: { modelFallbacks: [
+        { adapterType: "codex_local", model: "backup-one", effort: "high" },
+        { adapterType: "codex_local", model: "backup-two" },
+      ] },
+    }).where(eq(agents.id, agent.id)).returning();
+    const quotaEvidence = {
+      modelQuotaFallbackReady: true,
+      quotaLimitedModel: "primary",
+      executionRecovery: { kind: "quota_limited", actionOutcomes: "settled" },
+    };
+    const [quotaRun] = await db.update(heartbeatRuns).set({
+      errorCode: "provider_quota", resultJson: quotaEvidence,
+    }).where(eq(heartbeatRuns.id, run.id)).returning();
+    const outcomes = await Promise.all([boundRetries(), boundRetries()].map(({ retries }) =>
+      retries.scheduleBoundedRetryForRun(quotaRun!, configured!, { now })));
+    expect(outcomes[0]).toMatchObject({ outcome: "scheduled", dueAt: now });
+    expect(outcomes[1]).toMatchObject({ outcome: "scheduled", run: { id: (outcomes[0] as { run: Run }).run.id } });
+    const first = (outcomes[0] as { run: Run }).run;
+    expect(first).toMatchObject({
+      issueId: issue.id,
+      agentId: agent.id,
+      retryOfRunId: run.id,
+      scheduledRetryReason: "model_quota_fallback",
+      sessionIdBefore: null,
+      contextSnapshot: { forceFreshSession: true, previousRunId: run.id },
+      runnerProfileJson: { modelQuotaFallback: { index: 0, model: "backup-one", adapterType: "codex_local" } },
+    });
+    const selected = agentForModelQuotaFallback(configured!, readModelQuotaFallback(first)!);
+    expect(selected).toMatchObject({
+      id: agent.id, companyId: agent.companyId, adapterType: "codex_local",
+      adapterConfig: { cwd: "/workspace", model: "backup-one", modelReasoningEffort: "high", dangerouslyBypassApprovalsAndSandbox: false },
+    });
+    expect(selected.adapterConfig).not.toHaveProperty("env");
+    expect(selected.adapterConfig).not.toHaveProperty("command");
+    expect(await boundRetries().retries.promoteDueScheduledRetries(now)).toMatchObject({ runIds: [first.id] });
+
+    const [failed] = await db.update(heartbeatRuns).set({
+      status: "failed", errorCode: "provider_quota", finishedAt: now,
+      resultJson: { ...quotaEvidence, executionRecovery: undefined },
+    }).where(eq(heartbeatRuns.id, first.id)).returning();
+    expect(await boundRetries().retries.scheduleBoundedRetryForRun(failed!, configured!, { now })).toMatchObject({
+      outcome: "not_scheduled", errorCode: "legacy_execution_requires_reconciliation",
+    });
+    const [settled] = await db.update(heartbeatRuns).set({
+      resultJson: { ...quotaEvidence, quotaLimitedModel: "backup-one" },
+    }).where(eq(heartbeatRuns.id, first.id)).returning();
+    expect(await boundRetries().retries.scheduleBoundedRetryForRun(settled!, configured!, { now })).toMatchObject({
+      outcome: "scheduled",
+      run: { issueId: issue.id, retryOfRunId: first.id, runnerProfileJson: { modelQuotaFallback: { index: 1, model: "backup-two" } } },
+    });
   });
 
   it("promotes only due retries and publishes after commit", async () => {

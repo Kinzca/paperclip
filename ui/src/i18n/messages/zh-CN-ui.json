@@ -1,4 +1,11 @@
 {
+  "Model fallbacks": "备用模型",
+  "On confirmed provider quota exhaustion, try these models in order on the same task when safe to continue. Cross-adapter fallbacks use local sign-in.": "确认服务商额度耗尽且任务可安全接续时，按顺序尝试备用模型。切换执行适配器时使用本机登录。",
+  "Fallback adapter": "备用适配器",
+  "Current adapter": "当前适配器",
+  "Fallback model ID": "备用模型 ID",
+  "Remove fallback": "移除备用模型",
+  "Add fallback model": "添加备用模型",
   "Agent run rules": "Agent 运行规则",
   "Loading agent rules...": "正在加载 Agent 运行规则…",
   "Agent rules could not be loaded. Retry before editing.": "运行规则加载失败，请重试后再编辑。",

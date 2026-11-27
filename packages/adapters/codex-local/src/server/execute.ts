@@ -1560,6 +1560,8 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
             : harnessCrash
             ? "codex_harness_crash"
             : null,
+        ...(providerQuota && !attempt.proc.errorCode && attempt.parsed.quotaContinuationSafe
+          ? { executionRecovery: { kind: "quota_limited", actionOutcomes: "settled" } } : {}),
         errorFamily,
         retryNotBefore: transientRetryNotBefore ? transientRetryNotBefore.toISOString() : null,
         usage: attempt.parsed.usageReported ? attempt.parsed.usage : undefined,

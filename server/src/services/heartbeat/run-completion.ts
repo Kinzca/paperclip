@@ -9,6 +9,7 @@ import { preserveWorkspaceRestoreRecoveryMetadataSql } from "../legacy-workspace
 import { cancellationResultJson, readRunCancellation } from "../run-cancellation.js";
 import { accountRunCost } from "../run-cost-accounting.js";
 import { isConversation, settleConversationTurn } from "../agent-conversations.js";
+import { nextModelQuotaFallback } from "./model-quota-fallback.js";
 import { legacyExecutionNeedsReconciliationWithEvidence } from "../legacy-execution-recovery.js";
 import { isWorkspaceGitScanError } from "../workspace-git-operation-scheduler.js";
 import { and, eq, sql } from "drizzle-orm";
@@ -533,6 +534,14 @@ export function createHeartbeatRunCompletion(db: Db, dependencies: HeartbeatRunC
       ),
     };
 
+    const modelQuotaFallbackReady = outcome === "failed" && runErrorCode === "provider_quota" && !isConversation(issueContext) &&
+      !recordedResponsibleUserDenialCode &&
+      (adapterResult.executionRecovery?.kind === "quota_limited" ||
+        adapterResult.executionRecovery?.kind === "bootstrap") &&
+      !!nextModelQuotaFallback(run, agent, configuredModel ?? adapterResult.model);
+    const adapterResultJson = { ...parseObject(adapterResult.resultJson) };
+    delete adapterResultJson.modelQuotaFallbackReady;
+    delete adapterResultJson.quotaLimitedModel;
     const persistedResultJson = cancellationResultJson(latestRun ?? run, outcome, mergeHeartbeatRunResultJson(
       mergeRunStopMetadataForAgent(agent, outcome, {
         resultJson: mergeAdapterRecoveryMetadata({
@@ -540,10 +549,11 @@ export function createHeartbeatRunCompletion(db: Db, dependencies: HeartbeatRunC
             ...(adapterResult.nativeFinalization || outcome === "cancelled"
               ? parseObject(latestRun?.resultJson)
               : {}),
-            ...parseObject(adapterResult.resultJson),
+            ...adapterResultJson,
             ...(adapterResult.executionRecovery
               ? { executionRecovery: adapterResult.executionRecovery }
               : {}),
+            ...(modelQuotaFallbackReady ? { modelQuotaFallbackReady: true, quotaLimitedModel: configuredModel ?? adapterResult.model } : {}),
             configFreshness: configFreshnessResultMetadata,
           },
           errorFamily: adapterResult.errorFamily ?? null,

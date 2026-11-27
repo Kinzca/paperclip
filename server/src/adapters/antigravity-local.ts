@@ -14,6 +14,13 @@ const accountEnvKeys = /^(?:AGY_|ANTIGRAVITY_|GEMINI_|GOOGLE_|CLOUDSDK_|XDG_|(?:
 const runCommand = promisify(execFile);
 const executeAcpx = createAcpxEngineExecutor({
   adapterType,
+  classifyTerminalSessionFailure: (failure) => {
+    if (failure.category !== "limit") return null;
+    const text = [failure.title, failure.details].filter(Boolean).join("\n");
+    return /\b(?:quota[ _-](?:exhausted|exceeded)|(?:usage|weekly|daily|subscription) limit (?:reached|exceeded)|(?:reached|hit) (?:your|the) (?:usage|weekly|daily|subscription) limit|(?:you(?:'|’)ve|you have) (?:run out of|exhausted) (?:your )?(?:[a-z]+ )?quota)\b/i.test(text)
+      ? { errorCode: "provider_quota", errorFamily: "provider_quota" }
+      : null;
+  },
   resolveBillingIdentity: () => ({ provider: "google", biller: "google", billingType: "subscription" }),
 });
 

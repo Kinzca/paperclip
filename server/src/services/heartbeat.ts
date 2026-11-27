@@ -1,3 +1,4 @@
+import { agentForModelQuotaFallback, hasReadyModelQuotaFallback, readModelQuotaFallback } from "./heartbeat/model-quota-fallback.js";
 import { isPendingInteractionWakeContext } from "./pending-interaction-wake.js";
 import { selectHeartbeatEnvironment } from "./heartbeat/environment-selection.js";
 import { prepareHeartbeatWorkspace } from "./heartbeat/workspace-preparation.js";
@@ -1084,7 +1085,7 @@ export function heartbeatService(
     // or interrupted run that has already consumed every bounded transient
     // attempt cannot be retried again through this lane.
     transientRetryBudgetSpent: (run) =>
-      executionFailureRetryCount(run) >=
+      !hasReadyModelQuotaFallback(run) && executionFailureRetryCount(run) >=
       BOUNDED_TRANSIENT_HEARTBEAT_RETRY_MAX_ATTEMPTS,
   });
   const runDispatch = createRunDispatch(db);
@@ -2136,6 +2137,9 @@ export function heartbeatService(
         return;
       }
 
+      const quotaFallback = readModelQuotaFallback(run);
+      if (quotaFallback) agent = agentForModelQuotaFallback(agent, quotaFallback);
+
       // The claimed adapter identity is immutable recovery evidence. Do not
       // execute a newly selected adapter under a previous adapter's claim.
       const selectedAdapter = claimedAdapterType(run);
@@ -2170,6 +2174,12 @@ export function heartbeatService(
       }
       const runtime = await ensureRuntimeState(agent);
       const context = parseObject(run.contextSnapshot);
+      if (quotaFallback) {
+        delete context.resumeSessionParams;
+        delete context.resumeSessionDisplayId;
+        delete context.executionContinuation;
+        delete context.paperclipContinuationSummary;
+      }
       const authorizeFailedChatRetryExecution = () =>
         db.transaction((tx) =>
           authorizeFailedChatRunRetryWake(db, tx as unknown as Db, {
@@ -3059,6 +3069,12 @@ export function heartbeatService(
         config: { config, issueAssigneeOverrides },
         services: { executionWorkspacesSvc, environmentsSvc, instanceSettings, findSharedWorkspaceHolder },
       });
+      const crossAdapterQuotaFallback = quotaFallback && quotaFallback.adapterType !== quotaFallback.primaryAdapterType;
+      if (crossAdapterQuotaFallback && (selectedEnvironmentForConfig?.driver ?? "local") !== "local") {
+        throw new ConfigurationIncompleteFailure("A cross-adapter model fallback requires a local execution environment.", {
+          configurationIncomplete: { reason: "model_fallback_requires_local_environment", actionUrl: `/agents/${agent.id}/runtime` },
+        });
+      }
       const workspaceManagedConfig = buildExecutionWorkspaceAdapterConfig({
         agentConfig: config,
         projectPolicy: projectExecutionWorkspacePolicy,
@@ -3069,7 +3085,9 @@ export function heartbeatService(
       });
       const mergedConfig = {
         ...workspaceManagedConfig,
-        ...Object.fromEntries(Object.entries(issueAssigneeOverrides?.adapterConfig ?? {}).filter(([key]) => requestedAiBinding?.mode !== "router" || !["provider", "acpxAgent", "model", "modelReasoningEffort", "reasoningEffort", "effort", "variant"].includes(key))),
+        ...Object.fromEntries(Object.entries(issueAssigneeOverrides?.adapterConfig ?? {}).filter(([key]) =>
+          !crossAdapterQuotaFallback && ((!quotaFallback && requestedAiBinding?.mode !== "router") ||
+            !["provider", "acpxAgent", "model", "modelReasoningEffort", "reasoningEffort", "effort", "variant"].includes(key)))),
         ...(requestedAiBinding?.mode === "router" ? parseObject(parseObject(context.aiRouterSelection).runtimeConfig) : {}),
         // The base below is already task-owned. Keep directory transport while
         // preserving isolated mode and the mandatory sandbox preflight.
@@ -3130,6 +3148,7 @@ export function heartbeatService(
           secretsSvc,
           trustPreset,
         });
+      if (crossAdapterQuotaFallback) resolvedConfig.env = stripAiAuthBindings(resolvedConfig.env);
       readFailureReportSecrets = () => collectRunFailureSecretValues(resolvedConfig.env, secretKeys);
       if (aiBinding) {
         try {
@@ -3382,7 +3401,10 @@ export function heartbeatService(
       // dispatch. Built-ins also load lazily if their resume attempt fails.
       if (agent.adapterType !== "paperclip_runner" && !previousSessionParams && getFreshSessionHandoff) {
         const handoff = await getFreshSessionHandoff();
-        if (handoff) context.paperclipFreshSessionHandoffMarkdown = handoff;
+        const quotaHandoff = quotaFallback
+          ? "The previous model ran out of provider quota. Continue this same issue from the current workspace and recorded progress. Check existing work before changing it."
+          : null;
+        if (handoff || quotaHandoff) context.paperclipFreshSessionHandoffMarkdown = [quotaHandoff, handoff].filter(Boolean).join("\n\n");
       }
       const {
         resolvedWorkspace,

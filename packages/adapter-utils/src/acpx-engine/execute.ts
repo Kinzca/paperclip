@@ -5149,6 +5149,9 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
               : terminal.status === "failed"
                 ? classifiedFailure?.errorCode ?? "acpx_turn_failed"
                 : null,
+          ...(classifiedFailure?.errorFamily === "provider_quota" && !incompleteToolInventory
+            && [...interruptionTools.values()].every((tool) => tool.kind === "read" && tool.status === "completed")
+            ? { executionRecovery: { kind: "quota_limited", actionOutcomes: "settled" } } : {}),
           ...(classifiedFailure?.errorFamily ? { errorFamily: classifiedFailure.errorFamily } : {}),
           ...(classifiedFailure?.retryNotBefore ? { retryNotBefore: classifiedFailure.retryNotBefore } : {}),
           sessionId: sessionHandle.backendSessionId ?? sessionHandle.runtimeSessionName,

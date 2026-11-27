@@ -101,7 +101,8 @@ export type AdapterExecutionErrorFamily =
 
 export interface AdapterExecutionResult {
   /** Positive evidence for retrying bootstrap; absent evidence never authorizes replay. */
-  executionRecovery?: { kind: "bootstrap"; providerWorkStarted: false } | {
+  executionRecovery?: { kind: "bootstrap"; providerWorkStarted: false }
+    | { kind: "quota_limited"; actionOutcomes: "settled" } | {
     kind: "interrupted";
     providerStopped: true;
     sessionPreserved: true;

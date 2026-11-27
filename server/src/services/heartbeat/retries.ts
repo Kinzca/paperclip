@@ -1,3 +1,4 @@
+import { hasReadyModelQuotaFallback, MODEL_QUOTA_FALLBACK_REASON, nextModelQuotaFallback, readModelQuotaFallback } from "./model-quota-fallback.js";
 import { deriveTaskKeyWithHeartbeatFallback } from "./run-state.js";
 import {
   WORKSPACE_VALIDATION_FAILURE_CODE,
@@ -410,27 +411,31 @@ export function createHeartbeatRetries(db: Db, dependencies: HeartbeatRetryDepen
         errorCode: "chat_completion_outbox_owns_retry" as const, issueId: readNonEmptyString(run.contextSnapshot.issueId) };
     }
     const now = opts?.now ?? new Date();
+    const quotaFallback = !opts?.retryReason && hasReadyModelQuotaFallback(run)
+      ? nextModelQuotaFallback(run, agent, run.resultJson?.quotaLimitedModel)
+      : undefined;
+    const fallbackSelection = quotaFallback ?? readModelQuotaFallback(run);
     const retryReason =
-      opts?.retryReason ?? BOUNDED_TRANSIENT_HEARTBEAT_RETRY_REASON;
+      opts?.retryReason ?? (quotaFallback ? MODEL_QUOTA_FALLBACK_REASON : BOUNDED_TRANSIENT_HEARTBEAT_RETRY_REASON);
     const wakeReason =
-      opts?.wakeReason ?? BOUNDED_TRANSIENT_HEARTBEAT_RETRY_WAKE_REASON;
+      opts?.wakeReason ?? (quotaFallback ? MODEL_QUOTA_FALLBACK_REASON : BOUNDED_TRANSIENT_HEARTBEAT_RETRY_WAKE_REASON);
+    const consumedAttempts = executionRetryAttemptCount(run, retryReason);
     const maxAttempts = Math.max(
       0,
       Math.floor(
-        opts?.maxAttempts ?? BOUNDED_TRANSIENT_HEARTBEAT_RETRY_MAX_ATTEMPTS,
+        opts?.maxAttempts ?? (quotaFallback ? consumedAttempts + 1 : BOUNDED_TRANSIENT_HEARTBEAT_RETRY_MAX_ATTEMPTS),
       ),
     );
-    const consumedAttempts = executionRetryAttemptCount(run, retryReason);
     const nextAttempt = consumedAttempts + 1;
     const computedBaseSchedule =
-      opts?.delayMs != null
+      quotaFallback || opts?.delayMs != null
         ? nextAttempt <= maxAttempts
           ? {
               attempt: nextAttempt,
-              baseDelayMs: Math.max(0, Math.floor(opts.delayMs)),
-              delayMs: Math.max(0, Math.floor(opts.delayMs)),
+              baseDelayMs: Math.max(0, Math.floor(opts?.delayMs ?? 0)),
+              delayMs: Math.max(0, Math.floor(opts?.delayMs ?? 0)),
               dueAt: new Date(
-                now.getTime() + Math.max(0, Math.floor(opts.delayMs)),
+                now.getTime() + Math.max(0, Math.floor(opts?.delayMs ?? 0)),
               ),
               maxAttempts,
             }
@@ -549,7 +554,7 @@ export function createHeartbeatRetries(db: Db, dependencies: HeartbeatRetryDepen
         : baseSchedule;
 
     const requiresIssueGate =
-      isTransientWorkspaceGitScanCode(run.errorCode) ||
+      Boolean(quotaFallback) || isTransientWorkspaceGitScanCode(run.errorCode) ||
       hasConversationContinuationPolicy(run.resultJson) ||
       (retryReason === AI_CONNECTION_BUSY_RETRY_REASON || retryReason === AI_CONNECTION_POOL_WAIT_RETRY_REASON) ||
       retryReason === MAX_TURN_CONTINUATION_RETRY_REASON ||
@@ -583,7 +588,7 @@ export function createHeartbeatRetries(db: Db, dependencies: HeartbeatRetryDepen
       }
     }
     const taskKey = deriveTaskKeyWithHeartbeatFallback(contextSnapshot, null);
-    const sessionBefore = await resolveSessionBeforeForWakeup(agent, taskKey);
+    const sessionBefore = fallbackSelection ? null : await resolveSessionBeforeForWakeup(agent, taskKey);
     const interactionContinuationPayload =
       retryReason === INTERACTION_CONTINUATION_INFRA_RETRY_REASON
         ? {
@@ -611,6 +616,7 @@ export function createHeartbeatRetries(db: Db, dependencies: HeartbeatRetryDepen
     const retryContextSnapshot: Record<string, unknown> = withRecoveryContext(
       {
         ...contextSnapshot,
+        ...(quotaFallback ? { forceFreshSession: true, previousRunId: run.id } : {}),
         executionRetryAccounting: accountingForScheduledRetry(run, retryReason, schedule.attempt),
         retryOfRunId: run.id,
         wakeReason,
@@ -731,6 +737,22 @@ export function createHeartbeatRetries(db: Db, dependencies: HeartbeatRetryDepen
               run: existing,
               reusedExisting: true,
             };
+        }
+        if (quotaFallback && issueId) {
+          // The issue row is already locked above. Do not create a successor
+          // after reassignment, cancellation or another run acquiring the task.
+          const [owner] = await tx.select({ id: issues.id }).from(issues).where(and(
+            eq(issues.id, issueId), eq(issues.companyId, run.companyId),
+            eq(issues.assigneeAgentId, run.agentId), eq(issues.executionRunId, run.id),
+            notInArray(issues.status, ["cancelled", "done", "blocked"]),
+          ));
+          if (!owner) return {
+            outcome: "not_scheduled",
+            reason: "Model fallback suppressed because the previous run no longer owns executable work.",
+            errorCode: "issue_execution_lock_changed",
+            issueId,
+            details: { issueId },
+          };
         }
         if (retryReason === INTERACTION_CONTINUATION_INFRA_RETRY_REASON) {
           if (issueId) {
@@ -1046,6 +1068,7 @@ export function createHeartbeatRetries(db: Db, dependencies: HeartbeatRetryDepen
             invocationSource: "automation",
             triggerDetail: "system",
             status: "scheduled_retry",
+            ...(fallbackSelection ? { runnerProfileJson: { modelQuotaFallback: fallbackSelection } } : {}),
             wakeupRequestId: wakeupRequest.id,
             contextSnapshot: retryContextSnapshot,
             ...(hasConversationContinuationPolicy(run.resultJson)
@@ -1256,10 +1279,13 @@ export function createHeartbeatRetries(db: Db, dependencies: HeartbeatRetryDepen
       eventType: "lifecycle",
       stream: "system",
       level: "warn",
-      message: `Scheduled bounded retry ${schedule.attempt}/${schedule.maxAttempts} for ${schedule.dueAt.toISOString()}`,
+      message: quotaFallback
+        ? `Provider quota exhausted. Continuing with ${quotaFallback.model} (${quotaFallback.adapterType}).`
+        : `Scheduled bounded retry ${schedule.attempt}/${schedule.maxAttempts} for ${schedule.dueAt.toISOString()}`,
       payload: {
         retryRunId: retryRun.id,
         retryReason,
+        ...(quotaFallback ? { modelFallback: quotaFallback } : {}),
         ...(transientRecovery
           ? { errorFamily: transientRecovery.errorFamily }
           : {}),

@@ -1919,7 +1919,7 @@ export function agentRoutes(
     return normalizeLegacyRunnerProvider(next);
   }
 
-  function assertProviderTraceSettingTransition(
+  function assertAgentRuntimeSettingTransition(
     req: Request,
     nextRuntimeConfig: unknown,
     previousRuntimeConfig?: unknown,
@@ -1929,6 +1929,9 @@ export function agentRoutes(
     const nextRaw =
       asRecord(asRecord(nextRuntimeConfig)?.debug)?.providerTrace === "raw";
     if (previousRaw !== nextRaw) assertInstanceAdmin(req);
+    const previousFallbacks = asRecord(previousRuntimeConfig)?.modelFallbacks ?? [];
+    const nextFallbacks = asRecord(nextRuntimeConfig)?.modelFallbacks ?? [];
+    if (JSON.stringify(previousFallbacks) !== JSON.stringify(nextFallbacks)) assertBoard(req);
   }
 
   async function assertAgentDefaultEnvironmentSelection(
@@ -4056,7 +4059,7 @@ export function agentRoutes(
     if (!rollbackConfig) {
       throw unprocessable("Invalid revision snapshot");
     }
-    assertProviderTraceSettingTransition(
+    assertAgentRuntimeSettingTransition(
       req,
       rollbackConfig.runtimeConfig,
       existing.runtimeConfig,
@@ -4231,7 +4234,7 @@ export function agentRoutes(
     }
     hireInput.adapterType = await assertSelectableAdapterType(hireInput.adapterType, hireInput.adapterConfig);
     const rawHireAdapterConfig = (hireInput.adapterConfig ?? {}) as Record<string, unknown>;
-    assertProviderTraceSettingTransition(req, hireInput.runtimeConfig);
+    assertAgentRuntimeSettingTransition(req, hireInput.runtimeConfig);
     await assertFreshPaperclipRunnerProvider(
       companyId,
       hireInput.adapterType,
@@ -4545,7 +4548,7 @@ export function agentRoutes(
     } = req.body;
     createInput.adapterType = await assertSelectableAdapterType(createInput.adapterType, createInput.adapterConfig);
     const rawCreateAdapterConfig = (createInput.adapterConfig ?? {}) as Record<string, unknown>;
-    assertProviderTraceSettingTransition(req, createInput.runtimeConfig);
+    assertAgentRuntimeSettingTransition(req, createInput.runtimeConfig);
     await assertFreshPaperclipRunnerProvider(
       companyId,
       createInput.adapterType,
@@ -5200,12 +5203,11 @@ export function agentRoutes(
         res.status(422).json({ error: "runtimeConfig must be an object" });
         return;
       }
-      assertProviderTraceSettingTransition(
-        req,
-        runtimeConfig,
-        existing.runtimeConfig,
-      );
       requestedRuntimeConfig = req.actor.source === "mcp_oauth" ? { ...existing.runtimeConfig, ...runtimeConfig } : runtimeConfig;
+      if (existing.runtimeConfig.modelFallbacks && !hasOwn(requestedRuntimeConfig, "modelFallbacks")) {
+        requestedRuntimeConfig.modelFallbacks = existing.runtimeConfig.modelFallbacks;
+      }
+      assertAgentRuntimeSettingTransition(req, requestedRuntimeConfig, existing.runtimeConfig);
     }
     const touchesAdapterConfiguration =
       hasOwn(patchData, "adapterType") ||
