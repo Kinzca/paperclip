@@ -6,6 +6,7 @@ import { createAcpxEngineExecutor } from "@paperclipai/adapter-utils/acpx-engine
 import { sessionCodec } from "@paperclipai/adapter-utils/acpx-engine/session-codec";
 import { readAdapterExecutionTarget } from "@paperclipai/adapter-utils/execution-target";
 import { parseObject } from "@paperclipai/adapter-utils/server-utils";
+import { shellQuote } from "@paperclipai/adapter-utils/ssh";
 import { resolveDeploymentMode } from "../config-file.js";
 import type { AdapterEnvironmentCheck, ServerAdapterModule } from "./types.js";
 
@@ -24,8 +25,8 @@ const executeAcpx = createAcpxEngineExecutor({
   resolveBillingIdentity: () => ({ provider: "google", biller: "google", billingType: "subscription" }),
 });
 
-function accountEnvironment(companyId: string, targetKind?: string) {
-  if (targetKind === "remote" || resolveDeploymentMode() !== "local_trusted") {
+function accountProfile(companyId: string, targetKind?: string) {
+  if ((targetKind && targetKind !== "local") || resolveDeploymentMode() !== "local_trusted") {
     throw new Error("Google subscription sign-in is available only in a trusted local Paperclip environment.");
   }
   const localDir = process.env.PAPERCLIP_LOCAL_DIR;
@@ -36,14 +37,27 @@ function accountEnvironment(companyId: string, targetKind?: string) {
   if (!statSync(home, { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error(`Sign in on the Paperclip host with: node scripts/local/antigravity.mjs login ${companyId}`);
   }
+  if (process.platform === "darwin" &&
+    statSync(path.join(home, "allow-macos-keychain"), { throwIfNoEntry: false })?.isFile()) {
+    // Keep the OS home for Keychain lookup while isolating ACP settings and conversation files.
+    return {
+      home,
+      args: ["--gemini-dir", path.join(home, ".gemini"), "--app-data-dir", "antigravity-cli"],
+      env: { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE },
+    };
+  }
   return {
-    HOME: home,
-    USERPROFILE: home,
-    APPDATA: path.join(home, "AppData", "Roaming"),
-    LOCALAPPDATA: path.join(home, "AppData", "Local"),
-    XDG_CONFIG_HOME: path.join(home, ".config"),
-    XDG_CACHE_HOME: path.join(home, ".cache"),
-    XDG_DATA_HOME: path.join(home, ".local", "share"),
+    home,
+    args: [],
+    env: {
+      HOME: home,
+      USERPROFILE: home,
+      APPDATA: path.join(home, "AppData", "Roaming"),
+      LOCALAPPDATA: path.join(home, "AppData", "Local"),
+      XDG_CONFIG_HOME: path.join(home, ".config"),
+      XDG_CACHE_HOME: path.join(home, ".cache"),
+      XDG_DATA_HOME: path.join(home, ".local", "share"),
+    },
   };
 }
 
@@ -71,10 +85,11 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
   async testEnvironment(ctx) {
     const checks: AdapterEnvironmentCheck[] = [];
     try {
-      const accountEnv = accountEnvironment(ctx.companyId, ctx.executionTarget?.kind);
-      const env = { ...accountEnv, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot };
-      const options = { cwd: accountEnv.HOME, env, timeout: 15_000, windowsHide: true };
-      await runCommand("agy", ["acp", "--process-per-session", "--help"], options);
+      const profile = accountProfile(ctx.companyId, ctx.executionTarget?.kind);
+      const { PATH, SystemRoot, HTTPS_PROXY, HTTP_PROXY, NO_PROXY } = process.env;
+      const env = { ...profile.env, PATH, SystemRoot, HTTPS_PROXY, HTTP_PROXY, NO_PROXY };
+      const options = { cwd: profile.home, env, timeout: 30_000, windowsHide: true };
+      await runCommand("agy", ["acp", "--process-per-session", ...profile.args, "--help"], options);
       const { stdout } = await runCommand("agy", ["models"], options);
       if (!/\bgemini[-\s]/i.test(stdout)) {
         throw new Error(`No Gemini models were listed. Sign in with node scripts/local/antigravity.mjs login ${ctx.companyId}.`);
@@ -96,19 +111,19 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
       executionTarget: ctx.executionTarget,
       legacyRemoteExecution: ctx.executionTransport?.remoteExecution,
     });
-    const accountEnv = accountEnvironment(ctx.agent.companyId, target?.kind);
+    const profile = accountProfile(ctx.agent.companyId, target?.kind);
     const env = Object.fromEntries(Object.entries(parseObject(ctx.config.env)).filter(([key]) => !accountEnvKeys.test(key)));
     return executeAcpx({
       ...ctx,
       config: {
         ...ctx.config,
         agent: "antigravity",
-        agentCommand: "agy acp --process-per-session",
+        agentCommand: ["agy", "acp", "--process-per-session", ...profile.args.map(shellQuote)].join(" "),
         stateDir: undefined,
         warmHandleIdleMs: 0,
         permissionMode: ctx.config.permissionMode === "deny-all" ? "deny-all" : "approve-reads",
         nonInteractivePermissions: "deny",
-        env: { ...env, ...accountEnv },
+        env: { ...env, ...profile.env },
       },
     });
   },
