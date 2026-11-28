@@ -1,9 +1,35 @@
-import { projectDiscoverySchema, createProjectSchema, createIssueSchema, setIssueTitleSchema } from "@paperclipai/shared";
+import { projectDiscoverySchema, createProjectSchema, createIssueSchema, issueDocumentKeySchema, setIssueTitleSchema, upsertIssueDocumentSchema } from "@paperclipai/shared";
 import { z } from "zod";
 import { CAPABILITY_SEMANTIC_TOOL_CATALOG } from "../vendor/paperclip-runner/index.js";
 import { badRequest } from "../errors.js";
 
 export const PROJECT_TOOL_NAMES = ["create_project", "list_project_repositories", "list_projects"];
+
+const emptyToolArguments = z.strictObject({});
+const taskSummary = z.strictObject({
+  summary: z.string().trim().min(1).max(16_000),
+});
+const antigravityTaskSchemas = {
+  get_task_context: emptyToolArguments,
+  get_task_history: z.strictObject({ limit: z.number().int().min(1).max(100).default(30) }),
+  start_task: emptyToolArguments,
+  report_progress: z.strictObject({ body: z.string().trim().min(1).max(16_000) }),
+  write_document: upsertIssueDocumentSchema.pick({ title: true, body: true, changeSummary: true })
+    .extend({ key: issueDocumentKeySchema, baseRevisionId: z.uuid().nullable() }).strict(),
+  request_review: taskSummary,
+  finish_task: taskSummary,
+};
+type AntigravityTaskTool = keyof typeof antigravityTaskSchemas;
+export const ANTIGRAVITY_TASK_TOOL_NAMES = Object.keys(antigravityTaskSchemas) as AntigravityTaskTool[];
+
+export function antigravityTaskToolDefinitions(workMode: string) {
+  return ANTIGRAVITY_TASK_TOOL_NAMES
+    .filter(name => workMode === "standard" || name === "get_task_context" || name === "get_task_history")
+    .map(name => ({ name, description: name === "start_task" ? "Check out the currently assigned task before working."
+      : CAPABILITY_SEMANTIC_TOOL_CATALOG.find(tool => tool.operationId === name)?.description,
+    inputSchema: z.toJSONSchema(antigravityTaskSchemas[name], { io: "input" }),
+    }));
+}
 export function projectToolDefinitions(workMode: string, includeTask = false, includeCompletion = false) {
   return CAPABILITY_SEMANTIC_TOOL_CATALOG.filter(tool =>
     (PROJECT_TOOL_NAMES.includes(tool.operationId) || includeTask && ["create_task", "set_task_title"].includes(tool.operationId)
@@ -67,5 +93,69 @@ export async function callProjectTool(input: {
   });
   const result = await response.json();
   if (!response.ok) throw new Error(typeof result.error === "string" ? result.error : `Project tool failed (${response.status})`);
+  return result;
+}
+
+/** Only the authenticated run supplies task identity, and normal issue routes own all mutations. */
+export async function callAntigravityTaskTool(input: {
+  name: AntigravityTaskTool;
+  arguments: unknown;
+  apiUrl: string;
+  token: string;
+  issueId: string;
+  agentId: string;
+  status: string;
+  updatedAt: string;
+}) {
+  let path = `/issues/${input.issueId}`;
+  let method = "GET";
+  let body: unknown;
+  switch (input.name) {
+    case "get_task_context":
+      emptyToolArguments.parse(input.arguments);
+      break;
+    case "get_task_history": {
+      const { limit } = antigravityTaskSchemas.get_task_history.parse(input.arguments);
+      path += `/comments?limit=${limit}`;
+      break;
+    }
+    case "start_task":
+      emptyToolArguments.parse(input.arguments);
+      path += "/checkout";
+      method = "POST";
+      body = { agentId: input.agentId, expectedStatuses: ["todo", "in_progress"] };
+      break;
+    case "report_progress": {
+      const progress = antigravityTaskSchemas.report_progress.parse(input.arguments);
+      path += "/comments";
+      method = "POST";
+      body = progress;
+      break;
+    }
+    case "write_document": {
+      const { key, ...document } = antigravityTaskSchemas.write_document.parse(input.arguments);
+      path += `/documents/${encodeURIComponent(key)}`;
+      method = "PUT";
+      body = { ...document, format: "markdown" };
+      break;
+    }
+    case "request_review":
+    case "finish_task": {
+      const { summary } = taskSummary.parse(input.arguments);
+      const status = input.name === "finish_task" ? "done" : "in_review";
+      if (input.status === status) return { id: input.issueId, status };
+      method = "PATCH";
+      body = { status, comment: summary, expectedUpdatedAt: input.updatedAt };
+      break;
+    }
+  }
+  const response = await fetch(`${input.apiUrl.replace(/\/+$/, "").replace(/\/api$/, "")}/api${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${input.token}`, "Content-Type": "application/json" },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(60_000),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(typeof result.error === "string" ? result.error : `Task tool failed (${response.status})`);
   return result;
 }

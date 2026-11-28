@@ -167,6 +167,7 @@ import {
 import { getRunLogStore } from "./run-log-store.js";
 import { getDefaultCompanyGoal } from "./goals.js";
 import { assertAssignableAgent } from "./agent-assignability.js";
+import { assertIssueModelOverride } from "./issue-model-override.js";
 import {
   CHAT_RUN_PRESENTATION_AUTHORIZATION_REASON,
   isExternalChatPresentationContext,
@@ -10291,6 +10292,7 @@ export function issueService(db: Db) {
           return withRelations;
         }
 
+        await assertIssueModelOverride(tx, companyId, issueData.assigneeAgentId, issueData.assigneeAdapterOverrides);
         const defaultCompanyGoal = await getDefaultCompanyGoal(tx, companyId);
         let projectWorkspaceId = issueData.projectWorkspaceId ?? null;
         let executionWorkspaceId = issueData.executionWorkspaceId ?? null;
@@ -11412,6 +11414,15 @@ export function issueService(db: Db) {
         }
         if (expectedUpdatedAt !== undefined && receiptExisting.updatedAt.toISOString() !== expectedUpdatedAt) {
           throw conflict("The task changed; reload before applying this handoff.", { code: "issue_changed" });
+        }
+        const reassignedAgentId = issueData.assigneeAgentId;
+        if (issueData.assigneeAdapterOverrides !== undefined) {
+          await assertIssueModelOverride(tx, receiptExisting.companyId,
+            reassignedAgentId === undefined ? receiptExisting.assigneeAgentId : reassignedAgentId,
+            issueData.assigneeAdapterOverrides);
+        } else if (reassignedAgentId && reassignedAgentId !== receiptExisting.assigneeAgentId) {
+          await assertIssueModelOverride(tx, receiptExisting.companyId, reassignedAgentId,
+            receiptExisting.assigneeAdapterOverrides, receiptExisting.assigneeAgentId);
         }
         if (actorAgentId && actorAgentId !== receiptExisting.assigneeAgentId &&
           (patch.status === "backlog" || patch.status === "cancelled")) {

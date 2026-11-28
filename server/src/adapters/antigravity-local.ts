@@ -8,18 +8,29 @@ import { readAdapterExecutionTarget } from "@paperclipai/adapter-utils/execution
 import { parseObject } from "@paperclipai/adapter-utils/server-utils";
 import { shellQuote } from "@paperclipai/adapter-utils/ssh";
 import { waitForAntigravityPermission } from "../services/native-runtime/antigravity-permission-bridge.js";
+import { ANTIGRAVITY_TASK_MCP_CONNECTION, isAntigravityTaskPermission, openAntigravityTaskServer } from "../services/native-runtime/antigravity-task-permissions.js";
 import { resolveDeploymentMode } from "../config-file.js";
-import type { AdapterEnvironmentCheck, ServerAdapterModule } from "./types.js";
+import type { AdapterEnvironmentCheck, AdapterModel, ServerAdapterModule } from "./types.js";
 
 const adapterType = "antigravity_local";
 const accountEnvKeys = /^(?:AGY_|ANTIGRAVITY_|GEMINI_|GOOGLE_|CLOUDSDK_|XDG_|(?:HOME|HOMEDRIVE|HOMEPATH|USERPROFILE|APPDATA|LOCALAPPDATA|PATH|DEFAULT_AUTH_REQUEST)$)/i;
 const runCommand = promisify(execFile);
 const executeAcpx = createAcpxEngineExecutor({
   adapterType,
-  onPermissionRequest: (ctx, request, { signal }) =>
-    ctx.config.antigravityRequestApproval === true
-      ? waitForAntigravityPermission(ctx, request, { signal })
-      : Promise.resolve(undefined),
+  onPermissionRequest: async (ctx, request, { signal }) => {
+    if (ctx.config.antigravityRequestApproval === true) return waitForAntigravityPermission(ctx, request, { signal });
+    // The fixed agy executable emits the structured provider dispatch name. A
+    // run must also have received that exact tool from our authenticated server.
+    // Provider permission kinds, argument strings and titles alone grant nothing.
+    const call = request.raw.toolCall;
+    if (isAntigravityTaskPermission(ctx.runId, {
+      name: call._meta?.["paperclip/antigravityToolName"], kind: call.kind, title: call.title,
+    }) &&
+        request.raw.options.some(option => option.kind === "allow_once")) {
+      return { outcome: "allow_once" };
+    }
+    return undefined;
+  },
   classifyTerminalSessionFailure: (failure) => {
     if (failure.category !== "limit") return null;
     const text = [failure.title, failure.details].filter(Boolean).join("\n");
@@ -66,6 +77,33 @@ function accountProfile(companyId: string, targetKind?: string) {
   };
 }
 
+const modelLists = new Map<string, { expiresAt: number; models: Promise<AdapterModel[]> }>();
+
+export function listAntigravityModels(companyId: string): Promise<AdapterModel[]> {
+  const cached = modelLists.get(companyId);
+  if (cached && cached.expiresAt > Date.now()) return cached.models;
+  const profile = accountProfile(companyId);
+  const { PATH, SystemRoot, HTTPS_PROXY, HTTP_PROXY, NO_PROXY } = process.env;
+  const models = runCommand("agy", ["models"], {
+    cwd: profile.home,
+    env: { ...profile.env, PATH, SystemRoot, HTTPS_PROXY, HTTP_PROXY, NO_PROXY },
+    timeout: 10_000,
+    windowsHide: true,
+  }).then(({ stdout }) => {
+    const entries = stdout.split(/\r?\n/).flatMap(line => {
+      const [id, label] = line.trim().split("\t");
+      return id && label && /^[a-z0-9][a-z0-9._-]*$/i.test(id) ? [{ id, label }] : [];
+    });
+    if (!entries.length) throw new Error("Antigravity returned an empty model list");
+    return entries;
+  }).catch((error: unknown) => {
+    modelLists.delete(companyId);
+    throw error;
+  });
+  modelLists.set(companyId, { expiresAt: Date.now() + 60_000, models });
+  return models;
+}
+
 export const antigravityLocalAdapter: ServerAdapterModule = {
   type: adapterType,
   runtimeToolDelivery: "environment",
@@ -83,6 +121,7 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
       default: "approve-reads",
       options: [
         { value: "approve-reads", label: "Approve reads" },
+        { value: "approve-paperclip", label: "Approve assigned Paperclip task tools" },
         { value: "request-approval", label: "Request Paperclip approval" },
         { value: "deny-all", label: "Deny requests" },
       ],
@@ -96,8 +135,7 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
       const env = { ...profile.env, PATH, SystemRoot, HTTPS_PROXY, HTTP_PROXY, NO_PROXY };
       const options = { cwd: profile.home, env, timeout: 30_000, windowsHide: true };
       await runCommand("agy", ["acp", "--process-per-session", ...profile.args, "--help"], options);
-      const { stdout } = await runCommand("agy", ["models"], options);
-      if (!/\bgemini[-\s]/i.test(stdout)) {
+      if (!(await listAntigravityModels(ctx.companyId)).some(model => model.id.startsWith("gemini-"))) {
         throw new Error(`No Gemini models were listed. Sign in with node scripts/local/antigravity.mjs login ${ctx.companyId}.`);
       }
       checks.push({ code: "antigravity_google_account_ready", level: "info", message: "Antigravity CLI listed Gemini models using the studio's local profile." });
@@ -119,20 +157,48 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
     });
     const profile = accountProfile(ctx.agent.companyId, target?.kind);
     const env = Object.fromEntries(Object.entries(parseObject(ctx.config.env)).filter(([key]) => !accountEnvKeys.test(key)));
-    return executeAcpx({
-      ...ctx,
-      config: {
-        ...ctx.config,
-        agent: "antigravity",
-        agentCommand: ["agy", "acp", "--process-per-session", ...profile.args.map(shellQuote)].join(" "),
-        stateDir: undefined,
-        warmHandleIdleMs: 0,
-        permissionMode: ctx.config.permissionMode === "deny-all" || ctx.config.permissionMode === "request-approval"
-          ? "deny-all" : "approve-reads",
-        antigravityRequestApproval: ctx.config.permissionMode === "request-approval",
-        nonInteractivePermissions: "deny",
-        env: { ...env, ...profile.env },
-      },
-    });
+    const servers = ctx.runtimeMcp?.getServers() ?? [];
+    const taskServer = ctx.config.permissionMode === "approve-paperclip" &&
+      servers.find(server => server.connectionId === ANTIGRAVITY_TASK_MCP_CONNECTION);
+    const binding = taskServer ? openAntigravityTaskServer(ctx.runId) : null;
+    try {
+      let runtimeMcp = ctx.runtimeMcp;
+      let context = ctx.context;
+      if (binding && taskServer) {
+        const url = new URL(taskServer.url);
+        url.searchParams.set("namespace", binding.name);
+        const boundServers = servers.map(server => server === taskServer
+          ? { ...server, name: binding.name, url: url.toString() }
+          : server);
+        runtimeMcp = { getServers: () => boundServers };
+        context = {
+          ...context,
+          paperclipTaskToolGuidance: [
+            `Use the assigned Paperclip MCP tools with the prefix mcp_${binding.name}_.`,
+            "The tool suffixes are get_task_context, get_task_history, start_task, report_progress, write_document, request_review, and finish_task when offered for this task mode.",
+            "Follow the task's existing review requirements. Use these tools instead of shell or HTTP commands for these operations.",
+          ].join(" "),
+        };
+      }
+      return await executeAcpx({
+        ...ctx,
+        context,
+        runtimeMcp,
+        config: {
+          ...ctx.config,
+          agent: "antigravity",
+          agentCommand: ["agy", "acp", "--process-per-session", ...profile.args.map(shellQuote)].join(" "),
+          stateDir: undefined,
+          warmHandleIdleMs: 0,
+          permissionMode: ctx.config.permissionMode === "deny-all" || ctx.config.permissionMode === "request-approval"
+            ? "deny-all" : "approve-reads",
+          antigravityRequestApproval: ctx.config.permissionMode === "request-approval",
+          nonInteractivePermissions: "deny",
+          env: { ...env, ...profile.env },
+        },
+      });
+    } finally {
+      binding?.close();
+    }
   },
 };

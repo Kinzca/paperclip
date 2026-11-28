@@ -95,6 +95,26 @@ diff --git a/dist/live-checkpoint-ClPCSdrW.js b/dist/live-checkpoint-ClPCSdrW.js
  		};
  	}
  	logAgentLaunch(plan) {
+@@ -4028,6 +4048,19 @@
+ 		return requireAgentStdio(spawnedChild);
+ 	}
+ 	createConnection(stream, launch) {
++		// The ACP SDK strips agy's toolCall.name before requestPermission.
++		// Preserve the provider dispatch name in ACP's metadata extension field.
++		if (this.options.onPermissionRequest && /^agy(?:\.exe)?$/i.test(path.basename(launch.spawnCommand))) {
++			stream = { ...stream, readable: stream.readable.pipeThrough(new TransformStream({
++				transform(message, controller) {
++					const call = message.method === "session/request_permission" ? message.params?.toolCall : null;
++					if (call && typeof call === "object" && !Array.isArray(call)) {
++						call._meta = { ...call._meta, "paperclip/antigravityToolName": typeof call.name === "string" ? call.name : null };
++					}
++					controller.enqueue(message);
++				}
++			})) };
++		}
+ 		return new ClientSideConnection(() => ({
+ 			sessionUpdate: async (params) => {
+ 				await this.handleSessionUpdate(params);
 @@ -4729,6 +4749,9 @@
  			return await this.filesystem.readTextFile(params);
  		} catch (error) {

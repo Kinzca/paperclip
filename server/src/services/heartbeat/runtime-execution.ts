@@ -17,6 +17,7 @@ import {
   attachPaperclipSessionMetadataToSessionParams,
 } from "./workspaces.js";
 import { recordLegacyWorkspaceRestoreFailure } from "../legacy-execution-recovery.js";
+import { ANTIGRAVITY_TASK_MCP_CONNECTION } from "../native-runtime/antigravity-task-permissions.js";
 import { configuredEnvironmentProjection } from "../../vendor/paperclip-runner/index.js";
 import { buildAgentIdentityEnv } from "@paperclipai/adapter-utils/server-utils";
 import { externalObjectService } from "../external-objects.js";
@@ -106,7 +107,11 @@ export interface HeartbeatRuntimeExecutionInput {
     pluginWorkerManager?: PluginWorkerManager;
   };
   task: Pick<Selection["task"], "issueContext" | "context" | "executionContinuation"> & {
-    issueRef: (NonNullable<Selection["task"]["issueRef"]> & { projectId: string | null }) | null;
+    issueRef: (NonNullable<Selection["task"]["issueRef"]> & {
+      projectId: string | null;
+      assigneeAgentId: string | null;
+      conversationAgentId: string | null;
+    }) | null;
     issueId: string | null;
     taskKey: string | null;
   };
@@ -768,8 +773,14 @@ export async function executeHeartbeatRuntime(db: Db, input: HeartbeatRuntimeExe
         });
       }
       if (authToken && configuredPaperclipApiBaseUrl() && issueRef) {
-        runtimeMcpServers.unshift({ name: "Paperclip projects", url: `${paperclipApiBaseUrl()}/api/mcp/project-tools`,
-          token: authToken, connectionId: "paperclip-project-tools" });
+        const assignedTools = adapter.type === "antigravity_local" && runtimeConfig.permissionMode === "approve-paperclip" &&
+          !issueRef.conversationAgentId && issueRef.assigneeAgentId === agent.id;
+        runtimeMcpServers.unshift({
+          name: assignedTools ? "Paperclip task" : "Paperclip projects",
+          url: `${paperclipApiBaseUrl()}/api/mcp/project-tools${assignedTools ? "?scope=assigned-task" : ""}`,
+          token: authToken,
+          connectionId: assignedTools ? ANTIGRAVITY_TASK_MCP_CONNECTION : "paperclip-project-tools",
+        });
       }
       const runtimeMcp = createAdapterRuntimeMcpAccess(runtimeMcpServers);
       if (runtimeTools && runtimeToolDelivery === "invocation_context") {

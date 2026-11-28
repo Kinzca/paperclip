@@ -127,6 +127,7 @@ import {
   configuredPaperclipApiBaseUrl,
   createHeartbeatRunPreparation,
 } from "./heartbeat/run-preparation.js";
+import { issueModelOverrideError } from "./issue-model-override.js";
 export {
   ConfigurationIncompleteFailure,
   resolveExecutionRunAdapterConfig,
@@ -2387,6 +2388,17 @@ export function heartbeatService(
               issueContext.assigneeAdapterOverrides,
             )
           : null;
+      const modelOverrideError = await issueModelOverrideError(agent, issueAssigneeOverrides);
+      if (modelOverrideError) {
+        throw new ConfigurationIncompleteFailure(modelOverrideError, {
+          configurationIncomplete: {
+            reason: "invalid_assignee_model_override",
+            companyId: agent.companyId,
+            agentId: agent.id,
+            actionUrl: issueId ? `/issues/${issueId}` : `/agents/${agent.id}/runtime`,
+          },
+        });
+      }
       const experimentalInstanceSettings =
         await instanceSettings.getExperimental();
       const isolatedWorkspacesEnabled =
@@ -2696,6 +2708,7 @@ export function heartbeatService(
             status: issueContext.status,
             priority: issueContext.priority,
             workMode: issueContext.workMode,
+            assigneeAgentId: issueContext.assigneeAgentId,
             conversationAgentId: issueContext.conversationAgentId,
             reviewPolicy: issueContext.reviewPolicy,
             description: issueContext.description,
