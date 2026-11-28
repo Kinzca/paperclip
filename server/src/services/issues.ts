@@ -79,6 +79,8 @@ import {
   issueWorkProducts,
   issueReadStates,
   issueThreadInteractions,
+  issueTreeHolds,
+  issueTreeHoldMembers,
   toolActionRequests,
   toolActionDeliveries,
   toolInvocations,
@@ -7997,6 +7999,7 @@ export function issueService(db: Db) {
       parentId: issues.parentId,
       identifier: issues.identifier,
       title: issues.title,
+      status: issues.status,
       readable: sql<boolean>`(${readCondition}) and (${visibleIssueCondition()})`,
       visible: inboxVisibleForUserCondition(companyId, userId),
       reason: sql<BulkArchiveGroup["reason"]>`case
@@ -8022,14 +8025,14 @@ export function issueService(db: Db) {
           or exists (select 1 from ${toolActionRequests}
             where ${toolActionRequests.companyId} = ${companyId} and ${toolActionRequests.issueId} = ${issues.id}
               and ${toolActionRequests.status} in ('pending', 'approved', 'executing')) then 'approval'
+        when exists (select 1 from ${workflowRuns}
+          where ${workflowRuns.companyId} = ${companyId} and ${workflowRuns.issueId} = ${issues.id}
+            and ${workflowRuns.status} not in ('succeeded', 'cancelled', 'failed')) then 'unfinished'
         when exists (select 1 from ${issueRecoveryActions}
           where ${issueRecoveryActions.companyId} = ${companyId}
             and ${issueRecoveryActions.sourceIssueId} = ${issues.id}
             and (${issueRecoveryActions.status} in ('active', 'escalated') or ${executionBlockerPredicate()})) then 'recovery'
-        when ${issues.status} not in ('done', 'cancelled')
-          or exists (select 1 from ${workflowRuns}
-            where ${workflowRuns.companyId} = ${companyId} and ${workflowRuns.issueId} = ${issues.id}
-              and ${workflowRuns.status} not in ('succeeded', 'cancelled', 'failed')) then 'unfinished'
+        when ${issues.status} not in ('done', 'cancelled') then 'unfinished'
         end`,
     }).from(issues).innerJoin(scope, sql`archive_members.id = ${issues.id}`)
       .where(eq(issues.companyId, companyId))
@@ -8677,6 +8680,7 @@ export function issueService(db: Db) {
 
     archiveSelectedIssues: (
       companyId: string, userId: string, readCondition: SQL, confirmed: Array<Pick<ArchiveSelectionTask, "id" | "parentId">>,
+      stopHoldIds: string[],
     ) => db.transaction(async (tx) => {
       const expectedParents = new Map(confirmed.map(({ id, parentId }) => [id, parentId]));
       const requestedIssueIds = [...expectedParents.keys()];
@@ -8686,6 +8690,20 @@ export function issueService(db: Db) {
         .where(eq(issues.companyId, companyId)).orderBy(asc(issues.id)).for("update", { of: issues });
       const lockedIds = new Set(locked.map(({ id }) => id));
       const rows = await readArchiveRows(tx, companyId, userId, readCondition, scope);
+      if (stopHoldIds.length > 0) {
+        // An explicitly stopped, terminal task can be hidden while its
+        // recovery history is retained. Active executions and approvals still gate archive.
+        const stopped = await tx.select({ id: issueTreeHoldMembers.issueId }).from(issueTreeHoldMembers)
+          .innerJoin(issueTreeHolds, eq(issueTreeHoldMembers.holdId, issueTreeHolds.id))
+          .where(and(eq(issueTreeHolds.companyId, companyId), eq(issueTreeHolds.createdByUserId, userId),
+            eq(issueTreeHolds.mode, "cancel"), eq(issueTreeHolds.status, "active"),
+            inArray(issueTreeHolds.id, stopHoldIds),
+            sql`${issueTreeHoldMembers.skipReason} is distinct from 'retained'`));
+        const stoppedIds = new Set(stopped.map(({ id }) => id));
+        for (const row of rows) {
+          if (row.reason === "recovery" && ["done", "cancelled"].includes(row.status) && stoppedIds.has(row.id)) row.reason = null;
+        }
+      }
       const unchanged = rows.filter(({ id, parentId }) => expectedParents.get(id) === parentId).map(({ id }) => id);
       const eligible = archiveSelection(rows, unchanged, false, lockedIds)
         .filter(({ id, reason }) => !reason && lockedIds.has(id));

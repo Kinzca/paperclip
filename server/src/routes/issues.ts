@@ -437,6 +437,7 @@ const confirmArchiveSelectionSchema = z.object({
     id: z.string().uuid(),
     parentId: z.string().uuid().nullable(),
   }).strict()).min(1).max(10000),
+  stopHoldIds: z.array(z.string().uuid()).max(10000).optional(),
 }).strict();
 const bulkArchiveBodySchema = z.object({
   filters: bulkArchiveFiltersSchema,
@@ -8458,7 +8459,7 @@ export function issueRoutes(
     assertCompanyAccess(req, companyId);
     if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Board user required");
     const result = await svc.archiveSelectedIssues(companyId, req.actor.userId,
-      await issueReadSqlCondition(db, req.actor), req.body.tasks);
+      await issueReadSqlCondition(db, req.actor), req.body.tasks, req.body.stopHoldIds ?? []);
     if (result.undo) {
       const actor = getActorInfo(req);
       await logActivity(db, {

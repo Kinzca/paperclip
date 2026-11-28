@@ -12,6 +12,7 @@ import { uiText } from "@/i18n/ui";
 import { invalidateInboxIssueQueries } from "@/lib/inboxArchiveCache";
 import { buildIssueTree } from "@/lib/issue-tree";
 import { queryKeys } from "@/lib/queryKeys";
+import { prepareTaskArchive, stopTaskForArchive, type TaskArchivePreparation } from "@/lib/task-archive";
 
 const reasonLabels = {
   unfinished: "Task is not closed",
@@ -25,6 +26,34 @@ const reasonLabels = {
 
 type SelectionRow = Pick<Issue, "id" | "parentId" | "identifier" | "title">;
 type PreviewTask = ArchiveSelectionTask & { depth: number };
+type StopPlan = { preparation: TaskArchivePreparation; taskIds: string[]; retainedIds: string[] };
+
+async function prepareStops(companyId: string, tasks: PreviewTask[]) {
+  const candidates = tasks.filter((task) => task.reason && !["archived", "restricted"].includes(task.reason));
+  const plans: StopPlan[] = [];
+  const blocked = new Map<string, string>();
+  if (candidates.length === 0) return { plans, blocked };
+
+  const selected = new Set(tasks.filter((task) => !["archived", "restricted"].includes(task.reason ?? "")).map((task) => task.id));
+  const descendants = await issuesApi.previewArchiveSelection(companyId, [...selected], true);
+  const archived = new Set(descendants.filter((task) => task.reason === "archived").map((task) => task.id));
+  const planned = new Set<string>();
+  for (const task of candidates) {
+    if (planned.has(task.id)) continue;
+    try {
+      const preparation = await prepareTaskArchive(task.id, selected, archived);
+      if (preparation.task.conversationAgentId) throw new Error("Use the conversation’s archive action.");
+      const ids = preparation.tree.issues.map(({ id }) => id);
+      const taskIds = ids.filter((id) => selected.has(id));
+      if (taskIds.some((id) => planned.has(id))) throw new Error("Stopping would affect tasks outside the selection.");
+      plans.push({ preparation, taskIds, retainedIds: ids.filter((id) => !selected.has(id)) });
+      for (const id of taskIds) planned.add(id);
+    } catch (error) {
+      blocked.set(task.id, error instanceof Error ? error.message : "Unable to prepare task stop.");
+    }
+  }
+  return { plans, blocked };
+}
 
 function markAncestors(id: string, parents: Map<string, string | null>, target: Set<string>) {
   let parent = parents.get(id);
@@ -40,6 +69,7 @@ export function useTaskArchiveSelection(companyId: string | null, currentIssues:
   const [selected, setSelected] = useState<Map<string, SelectionRow>>(() => new Map());
   const [family, setFamily] = useState<Map<string, string | null>>(() => new Map());
   const [preview, setPreview] = useState<PreviewTask[] | null>(null);
+  const [stopPreview, setStopPreview] = useState<Awaited<ReturnType<typeof prepareStops>> | null>(null);
   const [restored, setRestored] = useState<number | null>(null);
   const parents = useMemo(() => {
     const links = new Map(family);
@@ -67,7 +97,7 @@ export function useTaskArchiveSelection(companyId: string | null, currentIssues:
   });
   const readPreview = useMutation({
     mutationFn: (ids: string[]) => issuesApi.previewArchiveSelection(companyId!, ids),
-    onSuccess: (tasks) => {
+    onSuccess: async (tasks) => {
       const byId = new Map(tasks.map((task) => [task.id, task]));
       const { roots, childMap } = buildIssueTree<ArchiveSelectionTask>(
         [...selected.values()].map((row) => byId.get(row.id) ?? { ...row, reason: "restricted" }),
@@ -83,6 +113,13 @@ export function useTaskArchiveSelection(companyId: string | null, currentIssues:
         }
       }
       setPreview(ordered);
+      setStopPreview(null);
+      try {
+        setStopPreview(await prepareStops(companyId!, ordered));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unable to prepare task stop.";
+        setStopPreview({ plans: [], blocked: new Map(ordered.filter(({ reason }) => reason).map(({ id }) => [id, message])) });
+      }
     },
   });
   const refresh = (ids: string[]) => Promise.all([
@@ -92,15 +129,40 @@ export function useTaskArchiveSelection(companyId: string | null, currentIssues:
     ...ids.map((id) => client.invalidateQueries({ queryKey: queryKeys.issues.detail(id) })),
   ]);
   const archive = useMutation({
-    mutationFn: (tasks: ArchiveSelectionTask[]) => issuesApi.archiveSelectedIssues(companyId!,
-      tasks.map(({ id, parentId }) => ({ id, parentId }))),
+    mutationFn: async ({ tasks, plans }: { tasks: PreviewTask[]; plans: StopPlan[] }) => {
+      const stopped = new Set<string>();
+      const failures = new Map<string, string>();
+      const holds: string[] = [];
+      for (const plan of plans) {
+        try {
+          const holdId = await stopTaskForArchive(plan.preparation, plan.retainedIds);
+          if (holdId) holds.push(holdId);
+          for (const id of plan.taskIds) stopped.add(id);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "Task stop was not confirmed.";
+          for (const id of plan.taskIds) failures.set(id, message);
+        }
+      }
+      const eligible = tasks.filter((task) => !failures.has(task.id) && (!task.reason || stopped.has(task.id)));
+      let outcome = { archivedIssueIds: [] as string[], skippedIssueIds: [] as string[], undo: null as InboxArchiveUndo | null };
+      let archiveError: string | null = null;
+      if (eligible.length > 0) {
+        try {
+          outcome = await issuesApi.archiveSelectedIssues(companyId!,
+            eligible.map(({ id, parentId }) => ({ id, parentId })), holds);
+        } catch (error) {
+          archiveError = error instanceof Error ? error.message : "Archive result could not be confirmed.";
+        }
+      }
+      return { ...outcome, stopped, failures, archiveError };
+    },
     onSuccess: async (result) => {
       setSelected((current) => {
         const next = new Map(current);
         for (const id of result.archivedIssueIds) next.delete(id);
         return next;
       });
-      await refresh(result.archivedIssueIds);
+      await refresh([...new Set([...result.archivedIssueIds, ...result.stopped, ...result.failures.keys()])]);
     },
   });
   const undo = useMutation({
@@ -113,6 +175,9 @@ export function useTaskArchiveSelection(companyId: string | null, currentIssues:
   const busy = expand.isPending || readPreview.isPending || archive.isPending || undo.isPending;
   const outsideCount = selected.size - filteredIssues.filter((issue) => selected.has(issue.id)).length;
   const eligible = preview?.filter((task) => !task.reason) ?? [];
+  const stopPlans = stopPreview?.plans ?? [];
+  const stoppingIds = new Set(stopPlans.flatMap((plan) => plan.taskIds));
+  const stoppedAndDirectCount = (preview ?? []).filter((task) => !task.reason || stoppingIds.has(task.id)).length;
   const result = archive.data;
 
   function setChecked(issue: SelectionRow, checked: boolean) {
@@ -136,6 +201,7 @@ export function useTaskArchiveSelection(companyId: string | null, currentIssues:
   function closePreview() {
     if (busy) return;
     setPreview(null);
+    setStopPreview(null);
     setRestored(null);
     archive.reset();
     undo.reset();
@@ -197,14 +263,16 @@ export function useTaskArchiveSelection(companyId: string | null, currentIssues:
                   ? uiText("{{archived}} archived · {{skipped}} skipped", {
                     archived: result.archivedIssueIds.length, skipped: (preview?.length ?? 0) - result.archivedIssueIds.length,
                   })
-                  : uiText("{{eligible}} will be archived · {{skipped}} will be skipped", {
-                    eligible: eligible.length, skipped: (preview?.length ?? 0) - eligible.length,
-                  })}
+                  : readPreview.isPending ? uiText("Checking which selected tasks can be stopped…")
+                    : stopPlans.length > 0 ? uiText("Selected work will be stopped before archiving. Undo only restores visibility.")
+                      : uiText("{{eligible}} will be archived · {{skipped}} will be skipped", {
+                        eligible: eligible.length, skipped: (preview?.length ?? 0) - eligible.length,
+                      })}
               </DialogDescription>
             </DialogHeader>
             <div className="min-h-0 space-y-2 overflow-y-auto p-1">
-              {(archive.error || undo.error) && <p role="alert" className="text-sm text-destructive">
-                {uiText((undo.error ?? archive.error)!.message)}
+              {(archive.error || undo.error || result?.archiveError) && <p role="alert" className="text-sm text-destructive">
+                {uiText(undo.error?.message ?? archive.error?.message ?? result?.archiveError ?? "")}
               </p>}
               {restored !== null && <p role="status" className="rounded-md border p-3 text-sm">
                 {uiText("Restored {{count}} tasks", { count: restored })}
@@ -212,13 +280,20 @@ export function useTaskArchiveSelection(companyId: string | null, currentIssues:
               <ul className="divide-y rounded-md border">
                 {preview?.map((task) => {
                   const didArchive = result?.archivedIssueIds.includes(task.id);
-                  const reason = task.reason ? uiText(reasonLabels[task.reason])
-                    : result ? uiText(didArchive ? "Archived" : "Task changed after preview") : uiText("Will be archived");
+                  const obstacle = result?.failures.get(task.id) ?? (!result ? stopPreview?.blocked.get(task.id) : undefined);
+                  const reason = didArchive ? uiText("Archived")
+                    : result?.failures.has(task.id) ? uiText("Task stop was not confirmed.")
+                      : result?.stopped.has(task.id) ? uiText("Stopped · archive not confirmed")
+                        : !result && task.reason && stoppingIds.has(task.id) ? uiText("Will stop and archive")
+                          : task.reason ? uiText(reasonLabels[task.reason])
+                            : uiText(result ? "Task changed after preview" : "Will be archived");
                   return <li key={task.id} className="flex items-start justify-between gap-3 p-3 text-sm">
                     <span className="min-w-0 break-words" style={{ paddingInlineStart: Math.min(task.depth, 4) * 16 }}>
                       {task.identifier} {task.title}
                     </span>
-                    <span className="max-w-48 shrink-0 text-right text-xs text-muted-foreground">{reason}</span>
+                    <span className="max-w-48 shrink-0 text-right text-xs text-muted-foreground">
+                      {reason}{obstacle && <span className="mt-1 block">{uiText(obstacle)}</span>}
+                    </span>
                   </li>;
                 })}
               </ul>
@@ -227,11 +302,17 @@ export function useTaskArchiveSelection(companyId: string | null, currentIssues:
               <Button variant="outline" disabled={busy} onClick={closePreview}>{uiText(result ? "Close" : "Back")}</Button>
               {result ? result.undo && restored === null && (
                 <Button disabled={busy} onClick={() => result.undo && undo.mutate(result.undo)}>{uiText("Undo archive")}</Button>
-              ) : (
-                <Button disabled={busy || eligible.length === 0} onClick={() => archive.mutate(eligible)}>
-                  {busy ? uiText("Archiving…") : uiText("Archive {{count}} tasks", { count: eligible.length })}
+              ) : stopPlans.length > 0 ? <>
+                {eligible.length > 0 && <Button variant="outline" disabled={busy}
+                  onClick={() => archive.mutate({ tasks: eligible, plans: [] })}>
+                  {uiText("Only archive closed tasks")}
+                </Button>}
+                <Button disabled={busy} onClick={() => archive.mutate({ tasks: preview ?? [], plans: stopPlans })}>
+                  {busy ? uiText("Archiving…") : uiText("Stop and archive up to {{count}} tasks", { count: stoppedAndDirectCount })}
                 </Button>
-              )}
+              </> : <Button disabled={busy || eligible.length === 0} onClick={() => archive.mutate({ tasks: eligible, plans: [] })}>
+                {busy ? uiText("Archiving…") : uiText("Archive {{count}} tasks", { count: eligible.length })}
+              </Button>}
             </DialogFooter>
           </DialogContent>
         </Dialog>

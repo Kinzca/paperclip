@@ -706,6 +706,7 @@ export function issueTreeControlService(db: Db) {
     input: {
       mode: IssueTreeControlMode;
       expectedIssueIds?: string[];
+      retainedIssueIds?: string[];
       reason?: string | null;
       releasePolicy?: IssueTreeHoldReleasePolicy | null;
       actor: ActorInput;
@@ -731,6 +732,16 @@ export function issueTreeControlService(db: Db) {
       const expected = new Set(input.expectedIssueIds);
       if (expected.size !== holdPreview.issues.length || holdPreview.issues.some(issue => !expected.has(issue.id))) {
         throw conflict("The task scope changed. Review and confirm the archive again.");
+      }
+    }
+
+    if (input.retainedIssueIds?.length) {
+      const retained = new Set(input.retainedIssueIds);
+      const rows = holdPreview.issues.filter((issue) => retained.has(issue.id));
+      if (input.mode !== "cancel" || !input.expectedIssueIds || retained.has(rootIssueId)
+        || rows.length !== retained.size || rows.some((issue) => !isTerminalIssue(issue.status))
+        || holdPreview.activeRuns.some((run) => run.issueId && retained.has(run.issueId))) {
+        throw conflict("Retained tasks changed. Review and confirm the archive again.");
       }
     }
 
@@ -848,7 +859,7 @@ export function issueTreeControlService(db: Db) {
         activeRunId: issue.activeRun?.id ?? null,
         activeRunStatus: issue.activeRun?.status ?? null,
         skipped: issue.skipped,
-        skipReason: issue.skipReason,
+        skipReason: input.retainedIssueIds?.includes(issue.id) ? "retained" : issue.skipReason,
       }));
 
       const createdMembers = memberRows.length > 0
@@ -1179,9 +1190,10 @@ export function issueTreeControlService(db: Db) {
     return toHold(updated, members);
   }
 
-  async function cancelUnclaimedWakeupsForTree(companyId: string, rootIssueId: string, reason: string) {
-    const treeIssues = await listTreeIssues(companyId, rootIssueId);
-    const issueIds = treeIssues.map((issue) => issue.id);
+  async function cancelUnclaimedWakeupsForTree(
+    companyId: string, rootIssueId: string, reason: string, confirmedIssueIds?: string[],
+  ) {
+    const issueIds = confirmedIssueIds ?? (await listTreeIssues(companyId, rootIssueId)).map((issue) => issue.id);
     if (issueIds.length === 0) return [];
     const now = new Date();
     return db

@@ -221,6 +221,9 @@ export function issueTreeControlRoutes(
         result.hold.mode === "pause"
           ? "Cancelled because an active subtree pause hold was created"
           : "Cancelled because a subtree cancel operation was applied",
+        result.hold.mode === "cancel" && req.body.expectedIssueIds
+          ? result.preview.issues.filter((issue) => !req.body.retainedIssueIds?.includes(issue.id)).map((issue) => issue.id)
+          : undefined,
       );
       for (const wakeup of cancelledWakeups) {
         await logActivity(db, {

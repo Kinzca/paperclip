@@ -129,6 +129,7 @@ export function workflowEngine(db: Db, effects: Effects) {
     tx: Transaction,
     run: Run,
     selected = Object.keys(run.nodes),
+    archiveScope?: Set<string>,
   ) {
     const selectedStates = selected.map((id) => run.nodes[id]);
     const ids: string[] = [];
@@ -136,15 +137,14 @@ export function workflowEngine(db: Db, effects: Effects) {
     for (const state of selectedStates) {
       if (!state.issueId) continue;
       if (state.status === "running" && state.agentId) state.interrupted = true;
-      ids.push(
-        ...(await treeControl.listTreeIssues(run.companyId, state.issueId)).map(
-          (task) => task.id,
-        ),
-      );
+      const affectedIds = (await treeControl.listTreeIssues(run.companyId, state.issueId))
+        .map((task) => task.id).filter((id) => !archiveScope || archiveScope.has(id));
+      ids.push(...affectedIds);
       await treeControl.cancelUnclaimedWakeupsForTree(
         run.companyId,
         state.issueId,
         "Workflow stopped or superseded this attempt",
+        archiveScope ? affectedIds : undefined,
       );
     }
     if (ids.length) {
@@ -473,12 +473,12 @@ export function workflowEngine(db: Db, effects: Effects) {
     return true;
   }
 
-  async function cancelNodes(context: WorkflowTransaction, run: Run) {
+  async function cancelNodes(context: WorkflowTransaction, run: Run, archiveScope?: Set<string>) {
     const tree = await issueTreeControlService(
       context.tx as unknown as Db,
     ).listTreeIssues(run.companyId, run.issueId);
     for (const task of tree) {
-      if (!["done", "cancelled"].includes(task.status))
+      if ((!archiveScope || archiveScope.has(task.id)) && !["done", "cancelled"].includes(task.status))
         await context.updateIssue(task.id, {
           status: "cancelled",
           companyGuard: run.companyId,
@@ -1803,13 +1803,31 @@ export function workflowEngine(db: Db, effects: Effects) {
           throw conflict("Workflow changed or has finished");
         settleHumanWait(run);
         if (input.action === "pause" || input.action === "cancel") {
+          let archiveScope: Set<string> | undefined;
+          if (input.archiveHoldId) {
+            const control = issueTreeControlService(tx as unknown as Db);
+            const hold = await control.getHold(companyId, input.archiveHoldId);
+            if (hold?.mode !== "cancel" || hold.status !== "active" || hold.createdByUserId !== userId) {
+              throw conflict("The confirmed archive stop is no longer available.");
+            }
+            const members = new Map((hold.members ?? []).map((member) => [member.issueId, member]));
+            archiveScope = new Set([...members.values()].filter((member) => member.skipReason !== "retained").map((member) => member.issueId));
+            const tree = await control.listTreeIssues(companyId, run.issueId);
+            if (!archiveScope.has(run.issueId)
+              || tree.some((task) => !archiveScope!.has(task.id)
+                && !(members.get(task.id)?.skipReason === "retained" && ["done", "cancelled"].includes(task.status)))
+              || Object.values(run.nodes).some((node) => node.issueId && !archiveScope!.has(node.issueId)
+                && !(members.get(node.issueId)?.skipReason === "retained" && ["passed", "cancelled"].includes(node.status)))) {
+              throw conflict("Stopping would affect tasks outside the selection.");
+            }
+          }
           run.status = input.action === "pause" ? "paused" : "cancelled";
           run.stopReason = input.reason;
-          await holdWorkflow(tx, run, input.reason);
-          await queueStops(tx, run);
+          if (!archiveScope) await holdWorkflow(tx, run, input.reason);
+          await queueStops(tx, run, undefined, archiveScope);
           if (run.status === "cancelled") {
             run.finishedAt = new Date();
-            await cancelNodes(context, run);
+            await cancelNodes(context, run, archiveScope);
           }
         } else {
           if (!["paused", "waiting_human"].includes(run.status))

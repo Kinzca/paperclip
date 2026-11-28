@@ -10,7 +10,9 @@ export interface TaskArchivePreparation {
   workflows: WorkflowRunDetail[];
 }
 
-export async function prepareTaskArchive(id: string): Promise<TaskArchivePreparation> {
+export async function prepareTaskArchive(
+  id: string, selectedIds?: ReadonlySet<string>, archivedIds?: ReadonlySet<string>,
+): Promise<TaskArchivePreparation> {
   const task = await issuesApi.get(id);
   const preview = await issuesApi.previewTreeControl(id, { mode: "cancel" });
   const tree = task.conversationAgentId ? { ...preview,
@@ -19,10 +21,18 @@ export async function prepareTaskArchive(id: string): Promise<TaskArchivePrepara
   } : preview;
   const workflows = new Map<string, WorkflowRunDetail>();
   const scope = new Set(tree.issues.map(issue => issue.id));
-  for (const issue of tree.issues) {
-    const run = await workflowsApi.run(issue.id);
+  const retained = tree.issues.filter((issue) => selectedIds && !selectedIds.has(issue.id));
+  if (retained.some((issue) => !archivedIds?.has(issue.id) || !["done", "cancelled"].includes(issue.status)
+    || tree.activeRuns.some((run) => run.issueId === issue.id))) {
+    throw new Error("Stopping would affect tasks outside the selection.");
+  }
+  const runs = await Promise.all(tree.issues.map((issue) => workflowsApi.run(issue.id)));
+  const retainedIds = new Set(retained.map((issue) => issue.id));
+  for (const run of runs) {
     if (!run || terminalWorkflow(run)) continue;
-    if (!scope.has(run.issueId)) {
+    if (!scope.has(run.issueId) || (selectedIds && (!selectedIds.has(run.issueId)
+      || Object.values(run.nodes).some((node) => node.issueId && !selectedIds.has(node.issueId)
+        && !(retainedIds.has(node.issueId) && ["passed", "cancelled"].includes(node.status)))))) {
       throw new Error("This task belongs to a workflow outside this scope. Stop that workflow from its parent task first.");
     }
     workflows.set(run.id, run);
@@ -33,19 +43,22 @@ export async function prepareTaskArchive(id: string): Promise<TaskArchivePrepara
 /** Called only after the inline second click. Never archives on a stop failure.
  * Workflow versions and the native hold's confirmed membership protect scope.
  */
-export async function stopTaskForArchive(preparation: TaskArchivePreparation): Promise<void> {
+export async function stopTaskForArchive(preparation: TaskArchivePreparation, retainedIssueIds?: string[]): Promise<string | undefined> {
   const { task, tree, workflows } = preparation;
+  let holdId: string | undefined;
   if (task.conversationAgentId) {
     for (const run of tree.activeRuns) await heartbeatsApi.cancel(run.id);
   } else {
-    await issuesApi.createTreeHold(task.id, { mode: "cancel", reason: "Confirmed stop before archiving.",
-      expectedIssueIds: tree.issues.map(issue => issue.id) });
+    const result = await issuesApi.createTreeHold(task.id, { mode: "cancel", reason: "Confirmed stop before archiving.",
+      expectedIssueIds: tree.issues.map(issue => issue.id), retainedIssueIds });
+    if (retainedIssueIds) holdId = result.hold.id;
   }
   for (const run of workflows) {
     const current = await workflowsApi.run(run.issueId);
     if (!current || current.id !== run.id) throw new Error("The workflow changed. Review and confirm the archive again.");
     if (terminalWorkflow(current)) continue;
-    await workflowsApi.control(run.issueId, { action: "cancel", expectedVersion: run.version, reason: "Confirmed stop before archiving." });
+    await workflowsApi.control(run.issueId, { action: "cancel", expectedVersion: run.version, reason: "Confirmed stop before archiving.",
+      archiveHoldId: retainedIssueIds ? holdId : undefined });
   }
   const deadline = Date.now() + 20_000;
   while (true) {
@@ -63,7 +76,7 @@ export async function stopTaskForArchive(preparation: TaskArchivePreparation): P
       const run = await workflowsApi.run(issue.id);
       if (run && !terminalWorkflow(run)) stopped = false;
     }
-    if (stopped) return;
+    if (stopped) return holdId;
     if (Date.now() >= deadline) throw new Error("Stopping is not yet confirmed. The task has not been archived. Review its execution before retrying.");
     await new Promise(resolve => setTimeout(resolve, 500));
   }

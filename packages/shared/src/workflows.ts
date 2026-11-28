@@ -286,11 +286,14 @@ export const workflowControlSchema = z
   .object({
     action: z.enum(["pause", "resume", "resume_unlimited", "cancel", "retry", "extend"]),
     expectedVersion: z.number().int().positive(),
+    archiveHoldId: z.string().uuid().optional(),
     reason: z.string().trim().min(1).max(2000),
     extension: workflowBudgetExtensionSchema.optional(),
   })
   .strict()
   .superRefine((input, ctx) => {
+    if (input.archiveHoldId && input.action !== "cancel")
+      ctx.addIssue({ code: "custom", path: ["archiveHoldId"], message: "An archive hold only scopes cancellation" });
     if ((input.action === "extend") !== !!input.extension)
       ctx.addIssue({
         code: "custom",

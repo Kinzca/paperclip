@@ -1,3 +1,4 @@
+import { TaskTreeToggle } from "./TaskTreeToggle";
 import { useTaskArchiveSelection } from "./TaskArchiveSelection";
 import { useTaskArchive } from "@/hooks/useTaskArchive";
 import { uiText, useUiLocale } from "@/i18n/ui";
@@ -2006,6 +2007,10 @@ function StreamlinedIssuesList({
                 </div>
               </PopoverContent>
             </Popover>
+          )}
+          {viewState.viewMode === "list" && viewState.nestingEnabled && (
+            <TaskTreeToggle issues={filtered} collapsedParents={viewState.collapsedParents}
+              onChange={(collapsedParents) => updateView({ collapsedParents })} />
           )}
           </>
         )}

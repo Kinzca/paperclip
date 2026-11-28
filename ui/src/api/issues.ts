@@ -271,8 +271,8 @@ export const issuesApi = {
     api.post<BulkArchiveResult>(`/companies/${companyId}/issues/bulk-archive`, { filters, groups }),
   previewArchiveSelection: (companyId: string, issueIds: string[], includeDescendants = false) =>
     api.post<ArchiveSelectionTask[]>(`/companies/${companyId}/issues/archive-selection/preview`, { issueIds, includeDescendants }),
-  archiveSelectedIssues: (companyId: string, tasks: Array<Pick<ArchiveSelectionTask, "id" | "parentId">>) =>
-    api.post<ArchiveSelectionResult>(`/companies/${companyId}/issues/archive-selection`, { tasks }),
+  archiveSelectedIssues: (companyId: string, tasks: Array<Pick<ArchiveSelectionTask, "id" | "parentId">>, stopHoldIds?: string[]) =>
+    api.post<ArchiveSelectionResult>(`/companies/${companyId}/issues/archive-selection`, { tasks, stopHoldIds }),
   listArchivedChats: (companyId: string, filters: { q?: string; projectId?: string; offset?: number; limit?: number }) => {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(filters)) {
