@@ -7,6 +7,7 @@ import { sessionCodec } from "@paperclipai/adapter-utils/acpx-engine/session-cod
 import { readAdapterExecutionTarget } from "@paperclipai/adapter-utils/execution-target";
 import { parseObject } from "@paperclipai/adapter-utils/server-utils";
 import { shellQuote } from "@paperclipai/adapter-utils/ssh";
+import { waitForAntigravityPermission } from "../services/native-runtime/antigravity-permission-bridge.js";
 import { resolveDeploymentMode } from "../config-file.js";
 import type { AdapterEnvironmentCheck, ServerAdapterModule } from "./types.js";
 
@@ -15,6 +16,10 @@ const accountEnvKeys = /^(?:AGY_|ANTIGRAVITY_|GEMINI_|GOOGLE_|CLOUDSDK_|XDG_|(?:
 const runCommand = promisify(execFile);
 const executeAcpx = createAcpxEngineExecutor({
   adapterType,
+  onPermissionRequest: (ctx, request, { signal }) =>
+    ctx.config.antigravityRequestApproval === true
+      ? waitForAntigravityPermission(ctx, request, { signal })
+      : Promise.resolve(undefined),
   classifyTerminalSessionFailure: (failure) => {
     if (failure.category !== "limit") return null;
     const text = [failure.title, failure.details].filter(Boolean).join("\n");
@@ -78,6 +83,7 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
       default: "approve-reads",
       options: [
         { value: "approve-reads", label: "Approve reads" },
+        { value: "request-approval", label: "Request Paperclip approval" },
         { value: "deny-all", label: "Deny requests" },
       ],
     }],
@@ -121,7 +127,9 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
         agentCommand: ["agy", "acp", "--process-per-session", ...profile.args.map(shellQuote)].join(" "),
         stateDir: undefined,
         warmHandleIdleMs: 0,
-        permissionMode: ctx.config.permissionMode === "deny-all" ? "deny-all" : "approve-reads",
+        permissionMode: ctx.config.permissionMode === "deny-all" || ctx.config.permissionMode === "request-approval"
+          ? "deny-all" : "approve-reads",
+        antigravityRequestApproval: ctx.config.permissionMode === "request-approval",
         nonInteractivePermissions: "deny",
         env: { ...env, ...profile.env },
       },

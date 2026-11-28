@@ -74,6 +74,30 @@ export function parseAcpxStdoutLine(line: string, ts: string): TranscriptEntry[]
     }];
   }
 
+  if (type === "acpx.permission_approval") {
+    const requestId = asString(parsed.requestId);
+    const status = parsed.status;
+    const action = asString(parsed.action);
+    if (!requestId || (status !== "pending" && status !== "resolved"
+      && status !== "expired" && status !== "cancelled")) return [];
+    return [{
+      kind: "runtime_request",
+      ts,
+      requestId,
+      requestKind: "permission_approval",
+      turnId: requestId,
+      requestType: "permission",
+      status: action === "decline" || action === "cancel" ? "cancelled" : status,
+      prompt: asString(parsed.prompt),
+      choices: (Array.isArray(parsed.choices) ? parsed.choices : [])
+        .map(asRecord)
+        .flatMap(choice => choice && typeof choice.key === "string" && typeof choice.label === "string"
+          ? [{ key: choice.key, label: choice.label }] : []),
+      fields: [],
+      resolvedAction: action || null,
+    }];
+  }
+
   if (type === "acpx.text_delta") {
     const text = asString(parsed.text);
     if (!text) return [];

@@ -173,6 +173,8 @@ import {
   readPendingNativeRuntimeRequest,
   type NativeRuntimeRequestResolver,
 } from "../services/native-runtime/runtime-request-resolution-authority.js";
+import { issueTreeControlService } from "../services/issue-tree-control.js";
+import { resolveAntigravityPermission } from "../services/native-runtime/antigravity-permission-bridge.js";
 import {
   NativeRuntimeRequestResolutionError,
   resolveNativeRuntimeRequest,
@@ -6837,7 +6839,7 @@ export function agentRoutes(
         "Heartbeat run not found",
       );
       if (!existing) return;
-      if (existing.runtimeMode !== "native" || existing.status !== "running") {
+      if (existing.status !== "running") {
         throw conflict(
           "This runner session is no longer accepting runtime responses.",
         );
@@ -6853,6 +6855,55 @@ export function agentRoutes(
         isInstanceAdmin:
           req.actor.source === "local_implicit" || req.actor.isInstanceAdmin === true,
       };
+      if (existing.runtimeMode !== "native") {
+        try {
+          const decision = parseHarnessRuntimeRequestResolution("permission_approval", req.body?.resolution);
+          const result = await resolveAntigravityPermission({
+            companyId: existing.companyId,
+            runId,
+            requestId,
+            actor: resolutionActor,
+            action: decision.action,
+            audit: async (action) => {
+              const current = await heartbeat.getRun(runId);
+              if (current?.status !== "running") throw conflict("This runner session is no longer accepting runtime responses.");
+              const issueId = current.contextSnapshot?.issueId;
+              if (action === "accept" && typeof issueId === "string"
+                && await issueTreeControlService(db).getActivePauseHoldGate(current.companyId, issueId)) {
+                throw conflict("Resume the paused task before approving this request.");
+              }
+              await logActivity(db, {
+                companyId: existing.companyId,
+                actorType: "user",
+                actorId: req.actor.userId ?? "board",
+                action: "heartbeat.runtime_request_resolution_queued",
+                entityType: "heartbeat_run",
+                entityId: runId,
+                details: {
+                  requestId,
+                  requestKind: "permission_approval",
+                  resolverPolicy: "instance_admin",
+                  resolvedByUserId: resolutionActor.userId,
+                  action,
+                },
+              });
+            },
+          });
+          if (result === "invalid") throw badRequest("Invalid runtime request response.");
+          if (result === "stale") throw conflict("This runtime request is stale or is no longer pending.");
+          res.status(202).json({ accepted: true, commandId: requestId });
+          return;
+        } catch (error) {
+          if (error instanceof HarnessRuntimeRequestResolutionError) {
+            throw badRequest("Invalid runtime request response.");
+          }
+          if (error instanceof NativeRuntimeRequestResolutionAuthorizationError) {
+            throw forbidden("Instance admin access is required to resolve privileged runtime approvals.");
+          }
+          throw error;
+        }
+      }
+
       const pendingRequest = await readPendingNativeRuntimeRequest(db, {
         companyId: existing.companyId,
         runId,

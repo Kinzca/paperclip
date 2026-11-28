@@ -374,6 +374,10 @@ export type AcpxTerminalFailureClassification = Pick<
 
 export interface AcpxEngineExecutorOptions {
   createRuntime?: AcpxRuntimeFactory;
+  onPermissionRequest?: (
+    ctx: AdapterExecutionContext,
+    ...args: Parameters<NonNullable<AcpRuntimeOptions["onPermissionRequest"]>>
+  ) => ReturnType<NonNullable<AcpRuntimeOptions["onPermissionRequest"]>>;
   now?: () => number;
   /** Inspect terminal provider text in memory; return only recovery labels and a timestamp. */
   classifyTerminalSessionFailure?: (
@@ -4328,6 +4332,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
         // Resume with this run's launch environment; keep it out of the saved
         // conversation record without mutating the live runtime's options.
         const runtimeStore = createEphemeralSessionEnvironmentStore(persistedRuntimeStore, prepared.env);
+        const onPermissionRequest = deps.onPermissionRequest;
         const runtimeOptions: PaperclipAcpRuntimeOptions = {
           cwd: prepared.cwd,
           // Host-only spawn cwd for the relay proxy on the remote process-session
@@ -4340,6 +4345,8 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           agentRegistry: prepared.agentRegistry,
           permissionMode: prepared.permissionMode,
           nonInteractivePermissions: prepared.nonInteractivePermissions,
+          onPermissionRequest: onPermissionRequest
+            && ((request, control) => onPermissionRequest(ctx, request, control)),
           mcpServers: prepared.mcpServers,
           timeoutMs: prepared.timeoutSec > 0 ? prepared.timeoutSec * 1000 : undefined,
           // Scope ACPX runtime verbose logs to the claude agent only. Codex
