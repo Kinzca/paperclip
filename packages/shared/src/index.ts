@@ -2880,7 +2880,7 @@ export type { AgentLifecycleRequest, AgentLifecycleResult } from "./types/agent-
 export * from "./fast-response.js";
 export * from "./workflows.js";
 export type { StorageUsage, StorageCleanupKind, StorageCleanupItem, StorageCleanupInventory, StorageCleanupPreview, StorageCleanupResult } from "./types/storage-usage.js";
-export type { BulkArchiveFilters, BulkArchiveGroup, BulkArchiveResult, InboxArchiveResult, InboxArchiveUndo } from "./types/inbox-archive.js";
+export type { ArchiveSelectionResult, ArchiveSelectionTask, BulkArchiveFilters, BulkArchiveGroup, BulkArchiveResult, InboxArchiveResult, InboxArchiveUndo } from "./types/inbox-archive.js";
 export type { ArchivedChatCleanupFile, ArchivedChatCleanupPlan, ArchivedChatCleanupJob, ArchivedChatCleanupResult, ArchivedChatCleanupPreview, CleanupProtection, ProjectSpaceUsage } from "./types/cleanup-preview.js";
 
 export { resolveArchivedChatCleanupSelection } from "./archived-chat-cleanup.js";

@@ -1,8 +1,8 @@
 import type { Issue } from "@paperclipai/shared";
 
-export interface IssueTree {
-  roots: Issue[];
-  childMap: Map<string, Issue[]>;
+export interface IssueTree<T = Issue> {
+  roots: T[];
+  childMap: Map<string, T[]>;
 }
 
 /**
@@ -12,10 +12,10 @@ export interface IssueTree {
  *   parent at all), so orphaned sub-tasks are always visible at root level.
  * - `childMap` maps each parent id to its direct children in list order.
  */
-export function buildIssueTree(items: Issue[]): IssueTree {
+export function buildIssueTree<T extends Pick<Issue, "id" | "parentId">>(items: T[]): IssueTree<T> {
   const itemIds = new Set(items.map((i) => i.id));
   const roots = items.filter((i) => !i.parentId || !itemIds.has(i.parentId));
-  const childMap = new Map<string, Issue[]>();
+  const childMap = new Map<string, T[]>();
   for (const item of items) {
     if (item.parentId && itemIds.has(item.parentId)) {
       const arr = childMap.get(item.parentId) ?? [];

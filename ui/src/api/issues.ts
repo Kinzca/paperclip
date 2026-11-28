@@ -1,6 +1,6 @@
 import { resolveArchivedChatCleanupSelection } from "@paperclipai/shared";
 import type { SetIssueTitle } from "@paperclipai/shared";
-import type { BulkArchiveFilters, BulkArchiveGroup, BulkArchiveResult, InboxArchiveResult, InboxArchiveUndo } from "@paperclipai/shared";
+import type { ArchiveSelectionResult, ArchiveSelectionTask, BulkArchiveFilters, BulkArchiveGroup, BulkArchiveResult, InboxArchiveResult, InboxArchiveUndo } from "@paperclipai/shared";
 import type { ArchivedChatCleanupPreview, ArchivedChatCleanupResult, ArchivedChatCleanupJob } from "@paperclipai/shared";
 import type { ExecutionReconciliation } from "@paperclipai/shared";
 import type {
@@ -269,6 +269,10 @@ export const issuesApi = {
   },
   archiveBulkGroups: (companyId: string, filters: BulkArchiveFilters, groups: Array<{ id: string; taskIds: string[] }>) =>
     api.post<BulkArchiveResult>(`/companies/${companyId}/issues/bulk-archive`, { filters, groups }),
+  previewArchiveSelection: (companyId: string, issueIds: string[], includeDescendants = false) =>
+    api.post<ArchiveSelectionTask[]>(`/companies/${companyId}/issues/archive-selection/preview`, { issueIds, includeDescendants }),
+  archiveSelectedIssues: (companyId: string, tasks: Array<Pick<ArchiveSelectionTask, "id" | "parentId">>) =>
+    api.post<ArchiveSelectionResult>(`/companies/${companyId}/issues/archive-selection`, { tasks }),
   listArchivedChats: (companyId: string, filters: { q?: string; projectId?: string; offset?: number; limit?: number }) => {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(filters)) {

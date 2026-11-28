@@ -429,6 +429,15 @@ const bulkArchiveFiltersSchema = z.object({
 const bulkArchiveQuerySchema = bulkArchiveFiltersSchema.extend({
   includeArchived: z.enum(["true", "false"]).transform((value) => value === "true").optional(),
 });
+const archiveSelectionSchema = z.object({
+  issueIds: z.array(z.string().uuid()).min(1).max(10000),
+}).strict();
+const confirmArchiveSelectionSchema = z.object({
+  tasks: z.array(z.object({
+    id: z.string().uuid(),
+    parentId: z.string().uuid().nullable(),
+  }).strict()).min(1).max(10000),
+}).strict();
 const bulkArchiveBodySchema = z.object({
   filters: bulkArchiveFiltersSchema,
   groups: z.array(z.object({
@@ -8426,6 +8435,40 @@ export function issueRoutes(
         entityType: "company",
         entityId: companyId,
         details: { archivedGroupIds: result.archivedGroupIds, ...result.undo },
+      });
+    }
+    res.json(result);
+  });
+
+  router.post("/companies/:companyId/issues/archive-selection/preview", validate(archiveSelectionSchema.extend({
+    includeDescendants: z.boolean().optional(),
+  })), async (req, res) => {
+    assertBoard(req);
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Board user required");
+    const tasks = await svc.previewArchiveSelection(companyId, req.actor.userId,
+      await issueReadSqlCondition(db, req.actor), req.body.issueIds, req.body.includeDescendants === true);
+    res.json(tasks);
+  });
+
+  router.post("/companies/:companyId/issues/archive-selection", validate(confirmArchiveSelectionSchema), async (req, res) => {
+    assertBoard(req);
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Board user required");
+    const result = await svc.archiveSelectedIssues(companyId, req.actor.userId,
+      await issueReadSqlCondition(db, req.actor), req.body.tasks);
+    if (result.undo) {
+      const actor = getActorInfo(req);
+      await logActivity(db, {
+        companyId,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        action: "issue.inbox_bulk_archived",
+        entityType: "company",
+        entityId: companyId,
+        details: { archivedIssueIds: result.archivedIssueIds, ...result.undo },
       });
     }
     res.json(result);

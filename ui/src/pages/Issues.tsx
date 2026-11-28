@@ -313,6 +313,7 @@ function OrganizationIssues({
 
   return (
     <IssuesList
+      key={selectedCompanyId}
       issues={issues ?? []}
       isLoading={isLoading}
       isLoadingMoreIssues={isFetchingNextPage}

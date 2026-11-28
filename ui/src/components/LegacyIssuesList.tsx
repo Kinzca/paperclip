@@ -1,3 +1,4 @@
+import { useTaskArchiveSelection } from "./TaskArchiveSelection";
 import { useTaskArchive } from "@/hooks/useTaskArchive";
 import { uiText, useUiLocale } from "@/i18n/ui";
 import { AgentIdentity } from "@/components/AgentIdentity";
@@ -1134,6 +1135,7 @@ export function IssuesList({
     liveIssueIds,
     issueFilterContext,
   ]);
+  const archiveSelection = useTaskArchiveSelection(selectedCompanyId, issues, filtered);
 
   const progressSummary = useMemo(
     () => shouldRenderSubIssueProgressSummary(showProgressSummary, issues.length)
@@ -1669,6 +1671,7 @@ export function IssuesList({
             <span className="hidden sm:inline">{createButtonLabel}</span>
           </Button>
           {bulkArchiveAction}
+            {bulkArchiveAction && viewState.viewMode === "list" && archiveSelection.button}
           <IssueSearchInput
             value={issueSearch}
             onDebouncedChange={(nextSearch) => {
@@ -2094,7 +2097,8 @@ export function IssuesList({
                         : undefined}
                     >
                       <IssueRow
-                        onArchive={() => archiveTask.mutateAsync({ id: issue.id, companyId: issue.companyId })}
+                        onArchive={archiveSelection.enabled ? undefined : () => archiveTask.mutateAsync({ id: issue.id, companyId: issue.companyId })}
+                        selectionControl={archiveSelection.checkbox(issue)}
                         archiveDisabled={archiveTask.isPending}
                         issue={issue}
                         issueLinkState={issueLinkState}
@@ -2363,6 +2367,7 @@ export function IssuesList({
           )}
         </>
       )}
+      {bulkArchiveAction && viewState.viewMode === "list" && archiveSelection.controls}
     </div>
   );
 }

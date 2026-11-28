@@ -34,6 +34,7 @@ export interface IssueRowProps {
   issue: Issue;
   issueLinkState?: unknown;
   selected?: boolean;
+  selectionControl?: ReactNode;
   /** Opt-in canonical collection layout. Legacy remains the default until each surface migrates. */
   presentation?: IssueRowPresentation;
   /** Interactive disclosure or selection control before the canonical status glyph. */
@@ -165,6 +166,7 @@ export function IssueRow({
   issue,
   issueLinkState,
   selected = false,
+  selectionControl,
   presentation = "legacy",
   leadingControl,
   statusSlot,
@@ -296,6 +298,7 @@ export function IssueRow({
           </span>
         ) : null}
 
+        {selectionControl}
         <span data-slot="task-row-leading" className="flex shrink-0 items-start self-stretch gap-1 pt-px sm:items-center sm:pt-0">
           {treeGuides > 0
             ? Array.from({ length: treeGuides }, (_, level) => {
@@ -428,6 +431,7 @@ export function IssueRow({
       >
         <span className="sr-only">{uiText("Open ")}{identifier}: {issue.title}</span>
       </Link>
+      {selectionControl}
       <span className="flex shrink-0 items-center gap-1 pt-px sm:hidden">
         {mobileLeading ?? <StatusIcon status={issue.status} externalConversationState={issue.externalConversationState} blockerAttention={issue.blockerAttention} size="md" className={selectedStatusClass} />}
         {parkedBlockerIndicator}

@@ -30,3 +30,17 @@ export interface BulkArchiveResult {
   skippedGroupIds: string[];
   undo: InboxArchiveUndo | null;
 }
+
+export interface ArchiveSelectionTask {
+  id: string;
+  parentId: string | null;
+  identifier: string | null;
+  title: string;
+  reason: BulkArchiveGroup["reason"] | "descendants" | "archived";
+}
+
+export interface ArchiveSelectionResult {
+  archivedIssueIds: string[];
+  skippedIssueIds: string[];
+  undo: InboxArchiveUndo | null;
+}

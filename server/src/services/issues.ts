@@ -90,6 +90,7 @@ import {
   workspaceOperations,
 } from "@paperclipai/db";
 import type {
+  ArchiveSelectionTask,
   BulkArchiveFilters,
   BulkArchiveGroup,
   AcceptedPlanDecomposition,
@@ -7964,7 +7965,7 @@ export function issueService(db: Db) {
     return sql`(
       with recursive archive_scope(id) as (
         select ${issues.id} from ${issues}
-        where ${issues.companyId} = ${companyId} and ${issues.parentId} is null and ${rootCondition}
+        where ${issues.companyId} = ${companyId} and ${rootCondition}
         union
         select ${issues.id} from ${issues} join archive_scope on ${issues.parentId} = archive_scope.id
         where ${issues.companyId} = ${companyId}
@@ -7973,7 +7974,7 @@ export function issueService(db: Db) {
   }
 
   function bulkArchiveRootFilter(filters: BulkArchiveFilters) {
-    return and(visibleIssueCondition(),
+    return and(isNull(issues.parentId), visibleIssueCondition(),
       inArray(issues.status, filters.status ? [filters.status] : ["done", "cancelled"]),
       filters.includeArchived ? undefined : notExists(
         db.select({ id: projects.id }).from(projects).where(and(
@@ -7984,14 +7985,14 @@ export function issueService(db: Db) {
         : filters.projectId ? eq(issues.projectId, filters.projectId) : undefined);
   }
 
-  async function listBulkArchiveGroups(
+  async function readArchiveRows(
     dbOrTx: Db | DbTransaction,
     companyId: string,
     userId: string,
     readCondition: SQL,
     scope: SQL,
-  ): Promise<BulkArchiveGroup[]> {
-    const rows = await dbOrTx.select({
+  ) {
+    return dbOrTx.select({
       id: issues.id,
       parentId: issues.parentId,
       identifier: issues.identifier,
@@ -8033,6 +8034,16 @@ export function issueService(db: Db) {
     }).from(issues).innerJoin(scope, sql`archive_members.id = ${issues.id}`)
       .where(eq(issues.companyId, companyId))
       .orderBy(desc(issues.updatedAt), asc(issues.id));
+  }
+
+  async function listBulkArchiveGroups(
+    dbOrTx: Db | DbTransaction,
+    companyId: string,
+    userId: string,
+    readCondition: SQL,
+    scope: SQL,
+  ): Promise<BulkArchiveGroup[]> {
+    const rows = await readArchiveRows(dbOrTx, companyId, userId, readCondition, scope);
 
     const children = new Map<string, typeof rows>();
     for (const row of rows) {
@@ -8057,6 +8068,40 @@ export function issueService(db: Db) {
       groups.push({ id: root.id, identifier: root.identifier, title: root.title, reason, tasks });
     }
     return groups;
+  }
+
+  function archiveSelectionScope(companyId: string, readCondition: SQL, issueIds: string[]) {
+    return bulkArchiveScope(companyId, and(readCondition, inArray(issues.id, issueIds))!);
+  }
+
+  function archiveSelection(
+    rows: Awaited<ReturnType<typeof readArchiveRows>>,
+    issueIds: string[],
+    includeDescendants: boolean,
+    lockedIds?: Set<string>,
+  ): ArchiveSelectionTask[] {
+    const selected = new Set(issueIds);
+    if (includeDescendants) {
+      for (const row of rows) if (row.readable) selected.add(row.id);
+    }
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const blockedParents = new Set<string>();
+    for (const row of rows) {
+      if (row.readable && !row.reason && (!row.visible || (selected.has(row.id) && (!lockedIds || lockedIds.has(row.id))))) continue;
+      let parentId = row.parentId;
+      while (parentId && byId.has(parentId) && !blockedParents.has(parentId)) {
+        blockedParents.add(parentId);
+        parentId = byId.get(parentId)!.parentId;
+      }
+    }
+    return rows.filter((row) => row.readable && selected.has(row.id))
+      .map((row) => ({
+        id: row.id,
+        parentId: row.parentId,
+        identifier: row.identifier,
+        title: row.title,
+        reason: !row.visible ? "archived" : row.reason ?? (blockedParents.has(row.id) ? "descendants" : null),
+      }));
   }
 
   async function archiveInbox(
@@ -8624,6 +8669,38 @@ export function issueService(db: Db) {
     },
 
     archiveInbox,
+
+    previewArchiveSelection: async (
+      companyId: string, userId: string, readCondition: SQL, issueIds: string[], includeDescendants: boolean,
+    ) => archiveSelection(await readArchiveRows(db, companyId, userId, readCondition,
+      archiveSelectionScope(companyId, readCondition, issueIds)), issueIds, includeDescendants),
+
+    archiveSelectedIssues: (
+      companyId: string, userId: string, readCondition: SQL, confirmed: Array<Pick<ArchiveSelectionTask, "id" | "parentId">>,
+    ) => db.transaction(async (tx) => {
+      const expectedParents = new Map(confirmed.map(({ id, parentId }) => [id, parentId]));
+      const requestedIssueIds = [...expectedParents.keys()];
+      const scope = archiveSelectionScope(companyId, readCondition, requestedIssueIds);
+      const locked = await tx.select({ id: issues.id }).from(issues)
+        .innerJoin(scope, sql`archive_members.id = ${issues.id}`)
+        .where(eq(issues.companyId, companyId)).orderBy(asc(issues.id)).for("update", { of: issues });
+      const lockedIds = new Set(locked.map(({ id }) => id));
+      const rows = await readArchiveRows(tx, companyId, userId, readCondition, scope);
+      const unchanged = rows.filter(({ id, parentId }) => expectedParents.get(id) === parentId).map(({ id }) => id);
+      const eligible = archiveSelection(rows, unchanged, false, lockedIds)
+        .filter(({ id, reason }) => !reason && lockedIds.has(id));
+      const archivedAt = new Date();
+      const archivedIssueIds = eligible.map(({ id }) => id);
+      for (const id of archivedIssueIds) {
+        await archiveInbox(companyId, id, userId, archivedAt, { archivedByActorType: "user" }, tx);
+      }
+      const archived = new Set(archivedIssueIds);
+      return {
+        archivedIssueIds,
+        skippedIssueIds: requestedIssueIds.filter((id) => !archived.has(id)),
+        undo: archivedIssueIds.length > 0 ? { archivedAt: archivedAt.toISOString(), issueIds: archivedIssueIds } : null,
+      };
+    }),
 
     listBulkArchiveGroups: (
       companyId: string, userId: string, readCondition: SQL, filters: BulkArchiveFilters,
