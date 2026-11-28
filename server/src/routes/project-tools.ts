@@ -5,7 +5,7 @@ import { projectToolContext } from "../services/project-tool-context.js";
 import { antigravityTaskToolDefinitions, callAntigravityTaskTool, callProjectTool, projectToolDefinitions } from "../services/project-tools.js";
 import { assertCompanyAccess } from "./authz.js";
 import { forbidden } from "../errors.js";
-import { bindAntigravityTaskTools } from "../services/native-runtime/antigravity-task-permissions.js";
+import { allowsAntigravityTaskTools, bindAntigravityTaskTools } from "../services/native-runtime/antigravity-task-permissions.js";
 
 /** Mounted after actor middleware; connection-scoped tokens cannot authenticate here. */
 export function projectToolRoutes(db: Db) {
@@ -28,7 +28,7 @@ export function projectToolRoutes(db: Db) {
     const includeCompletion = agent?.adapterConfig?.permissionMode === "request-approval"
       && !context.issue.conversationAgentId;
     if (req.query.scope === "assigned-task") {
-      if (agent?.adapterConfig?.permissionMode !== "approve-paperclip" || context.issue.conversationAgentId ||
+      if (!agent || !allowsAntigravityTaskTools(agent.adapterConfig?.permissionMode) || context.issue.conversationAgentId ||
           context.issue.assigneeAgentId !== context.run.agentId) {
         throw forbidden("Assigned-task tools require the current Antigravity assignee");
       }

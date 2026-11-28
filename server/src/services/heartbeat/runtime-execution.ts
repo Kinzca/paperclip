@@ -17,7 +17,7 @@ import {
   attachPaperclipSessionMetadataToSessionParams,
 } from "./workspaces.js";
 import { recordLegacyWorkspaceRestoreFailure } from "../legacy-execution-recovery.js";
-import { ANTIGRAVITY_TASK_MCP_CONNECTION } from "../native-runtime/antigravity-task-permissions.js";
+import { ANTIGRAVITY_TASK_MCP_CONNECTION, allowsAntigravityTaskTools } from "../native-runtime/antigravity-task-permissions.js";
 import { configuredEnvironmentProjection } from "../../vendor/paperclip-runner/index.js";
 import { buildAgentIdentityEnv } from "@paperclipai/adapter-utils/server-utils";
 import { externalObjectService } from "../external-objects.js";
@@ -773,7 +773,7 @@ export async function executeHeartbeatRuntime(db: Db, input: HeartbeatRuntimeExe
         });
       }
       if (authToken && configuredPaperclipApiBaseUrl() && issueRef) {
-        const assignedTools = adapter.type === "antigravity_local" && runtimeConfig.permissionMode === "approve-paperclip" &&
+        const assignedTools = adapter.type === "antigravity_local" && allowsAntigravityTaskTools(runtimeConfig.permissionMode) &&
           !issueRef.conversationAgentId && issueRef.assigneeAgentId === agent.id;
         runtimeMcpServers.unshift({
           name: assignedTools ? "Paperclip task" : "Paperclip projects",

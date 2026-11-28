@@ -374,6 +374,8 @@ export type AcpxTerminalFailureClassification = Pick<
 
 export interface AcpxEngineExecutorOptions {
   createRuntime?: AcpxRuntimeFactory;
+  /** This provider sends its completed reply as assistant text deltas instead of returning a body. */
+  useStreamedAgentReply?: boolean;
   onPermissionRequest?: (
     ctx: AdapterExecutionContext,
     ...args: Parameters<NonNullable<AcpRuntimeOptions["onPermissionRequest"]>>
@@ -1957,6 +1959,9 @@ async function buildRuntime(input: {
     name: server.name,
     url: server.url,
     headers: [{ name: "Authorization", value: `Bearer ${server.token}` }],
+    ...(acpxAgent === "antigravity" && server.loadToolsEagerly
+      ? { _meta: { antigravity: { forceAllToolsEager: true } } }
+      : {}),
   }));
   // Resolve the wall-clock timeout through the shared execution-target
   // resolver so sandbox-backed runs pick up the 4h backstop default while
@@ -4972,7 +4977,9 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
                 });
               }
             }
-            if (event.type === "text_delta" && event.stream !== "thought") {
+            if (event.type === "text_delta" && (deps.useStreamedAgentReply
+              ? event.stream === "output" && event.tag === "agent_message_chunk"
+              : event.stream !== "thought")) {
               currentOutputChunk.push(event.text);
             } else if (event.type === "tool_call" && event.tag !== "tool_call_update") {
               // ACP makes tool-call status optional. The normalized event tag is
@@ -4989,7 +4996,9 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
               await ctx.onUsage?.({ ...billingFields, usage: checkpoint.usage ?? undefined, costUsd: checkpoint.costUsd,
                 model: accountingModel, usageBasis: "per_run", complete: false });
             }
-            await emitRuntimeEvent(ctx, event, toolTitles, prepared.coalescePlaceholderToolUpdates);
+            if (!deps.useStreamedAgentReply || event.type !== "done") {
+              await emitRuntimeEvent(ctx, event, toolTitles, prepared.coalescePlaceholderToolUpdates);
+            }
           }
         })();
         // A latched loss already asked the agent to cancel (above, in
@@ -5131,6 +5140,10 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
             ? channelLostMessage
             : formatTerminalSessionFailure(resultErrorMessage(terminal), failureDiagnostic);
         const terminalStopReason = terminal.status === "failed" ? terminal.error.message : terminal.stopReason;
+        const isStreamedReplyTurn = deps.useStreamedAgentReply && turnSucceeded && terminalStopReason === "end_turn";
+        const streamedReply = isStreamedReplyTurn
+          ? outputSegments.map(segment => segment.trim()).filter(Boolean).join("\n\n") || null
+          : null;
         const classifiedFailure = !timedOut && !channelLost && terminal.status === "failed"
           ? terminalFailureClassification
           : null;
@@ -5138,7 +5151,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           type: turnSucceeded ? "acpx.result" : "acpx.error",
           summary: channelLost ? "duplex_channel_lost" : terminal.status,
           stopReason: terminalStopReason,
-          message: errorMessage,
+          message: streamedReply ?? errorMessage,
         });
         // The one clean-completion path clears the run failure flag; every other
         // path keeps it set, so the run root span closes with error status. A
@@ -5172,6 +5185,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           usageComplete,
           resultJson: {
             status: channelLost ? "failed" : terminal.status,
+            ...(streamedReply ? { finalResponse: { disposition: "final", text: streamedReply } } : {}),
             ...activityDiagnostics,
             ...(failureDiagnostic ? { terminalSessionFailure: failureDiagnostic } : {}),
             ...(classifiedFailure?.errorFamily ? { errorFamily: classifiedFailure.errorFamily } : {}),
@@ -5194,7 +5208,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
               ? { cumulativeCostUsd: turnUsage.cumulativeCostUsd }
               : {}),
           },
-          summary: buildAcpxRunSummary({
+          summary: isStreamedReplyTurn ? streamedReply : buildAcpxRunSummary({
             outputSegments,
             fallback: terminalStopReason || terminal.status,
           }),

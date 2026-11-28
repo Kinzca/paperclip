@@ -75,7 +75,7 @@ describe.skipIf(!embedded.supported)("Antigravity task dispatch and tool authori
     });
     const [agent] = await db.insert(agents).values({
       companyId: company!.id, name: "Gemini tester", role: "designer", status: "idle",
-      adapterType: "antigravity_local", adapterConfig: { model: "gemini-4-neon-high", permissionMode: "approve-paperclip" },
+      adapterType: "antigravity_local", adapterConfig: { model: "gemini-4-neon-high", permissionMode: "approve-reads" },
     }).returning();
     return { company: company!, agent: agent! };
   }
@@ -153,8 +153,16 @@ describe.skipIf(!embedded.supported)("Antigravity task dispatch and tool authori
       ]) {
         await rpc("tools/call", params).expect(200).expect(res => expect(res.body.result.isError).toBe(true));
       }
-      await db.update(agents).set({ adapterConfig: { permissionMode: "deny-all" } }).where(eq(agents.id, agent.id));
-      await rpc("tools/list").expect(403);
+      await db.update(issues).set({ workMode: "ask" }).where(eq(issues.id, issue.id));
+      await rpc("tools/list").expect(200).expect(res => {
+        expect(res.body.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["get_task_context", "get_task_history"]);
+      });
+      await rpc("tools/call", { name: "finish_task", arguments: { summary: "Ask mode cannot finish" } })
+        .expect(200).expect(res => expect(res.body.result.isError).toBe(true));
+      for (const permissionMode of ["deny-all", "request-approval"]) {
+        await db.update(agents).set({ adapterConfig: { permissionMode } }).where(eq(agents.id, agent.id));
+        await rpc("tools/list").expect(403);
+      }
       const [unchanged] = await db.select().from(issues).where(eq(issues.id, issue.id));
       expect(unchanged?.status).toBe("todo");
     } finally {
@@ -175,7 +183,7 @@ describe.skipIf(!embedded.supported)("Antigravity task dispatch and tool authori
       runId: run.id, agent, authToken: token,
       runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: issue.id },
       config: { ...agent.adapterConfig, cwd, timeoutSec: 90,
-        promptTemplate: "Use the fully qualified MCP tool names with the assigned Paperclip prefix in the runtime instructions. Call the tool ending in get_task_context, then start_task, report_progress with body Gemini isolated progress, write_document with key deliverable, title Isolated delivery, body Gemini isolated deliverable, and baseRevisionId null, then finish_task with summary Gemini isolated handoff complete. Verify tool success, then stop." },
+        promptTemplate: "Call the exact assigned Paperclip tools listed above. Call get_task_context, start_task, report_progress with body Gemini isolated progress, write_document with key deliverable, title Isolated delivery, body Gemini isolated deliverable, and baseRevisionId null, then finish_task with summary Gemini isolated handoff complete. Verify tool success, then stop." },
       context: { issueId: issue.id, taskId: issue.id },
       runtimeMcp: { getServers: () => [{ name: "Paperclip task", url: `${apiUrl}/api/mcp/project-tools?scope=assigned-task`,
         token, connectionId: ANTIGRAVITY_TASK_MCP_CONNECTION }] },

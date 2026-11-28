@@ -2,6 +2,10 @@ import { randomBytes } from "node:crypto";
 
 export const ANTIGRAVITY_TASK_MCP_CONNECTION = "paperclip-antigravity-task";
 
+export function allowsAntigravityTaskTools(permissionMode: unknown): boolean {
+  return permissionMode === undefined || permissionMode === "approve-reads" || permissionMode === "approve-paperclip";
+}
+
 const activeTaskServers = new Map<string, { name: string; advertised: ReadonlySet<string> }>();
 
 export function openAntigravityTaskServer(runId: string) {

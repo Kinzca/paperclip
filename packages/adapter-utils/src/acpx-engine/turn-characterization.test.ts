@@ -343,6 +343,49 @@ describe("ACPX engine turn characterization", () => {
     expect(result.summary).toBe("end_turn");
   });
 
+  it.each([true, false])("materializes only streamed assistant replies (has reply: %s)", async (hasReply) => {
+    const stateDir = path.join(await makeTempRoot(), "state");
+    const logs: Record<string, unknown>[] = [];
+    const execute = createAcpxEngineExecutor({
+      useStreamedAgentReply: true,
+      createRuntime: () =>
+        turnRuntime({
+          events: async function* () {
+            yield { type: "text_delta", text: "private reasoning", stream: "thought", tag: "agent_thought_chunk" };
+            if (hasReply) {
+              yield { type: "text_delta", text: "First ", stream: "output", tag: "agent_message_chunk" };
+              yield { type: "text_delta", text: "section", stream: "output", tag: "agent_message_chunk" };
+            }
+            yield { type: "tool_call", title: "run_command", toolCallId: "command", tag: "tool_call" };
+            yield { type: "text_delta", text: "untyped diagnostic", stream: "output" };
+            if (hasReply) {
+              yield { type: "text_delta", text: "Second section", stream: "output", tag: "agent_message_chunk" };
+            }
+            yield { type: "done", stopReason: "end_turn" };
+          },
+          result: Promise.resolve({ status: "completed", stopReason: "end_turn" }),
+        }) as never,
+    });
+    const result = await execute({
+      runId: "run-streamed-reply",
+      agent: { id: "agent-1", companyId: "company-1" },
+      runtime: {},
+      config: { agent: "custom", agentCommand: "node ./fake-acp.js", stateDir },
+      context: {},
+      onLog: async (stream: string, chunk: string) => {
+        if (stream === "stdout") logs.push(JSON.parse(chunk));
+      },
+    } as never);
+
+    const text = hasReply ? "First section\n\nSecond section" : null;
+    expect(result.exitCode).toBe(0);
+    expect(result.summary).toBe(text);
+    expect(result.resultJson?.finalResponse).toEqual(text ? { disposition: "final", text } : undefined);
+    expect(logs.filter(log => log.type === "acpx.result")).toEqual([
+      { type: "acpx.result", summary: "completed", stopReason: "end_turn", message: text },
+    ]);
+  });
+
   it("pins one event sequence across the log transcript and structured event transports", async () => {
     const root = await makeTempRoot();
     const stateDir = path.join(root, "state");

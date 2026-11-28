@@ -8,7 +8,7 @@ import { readAdapterExecutionTarget } from "@paperclipai/adapter-utils/execution
 import { parseObject } from "@paperclipai/adapter-utils/server-utils";
 import { shellQuote } from "@paperclipai/adapter-utils/ssh";
 import { waitForAntigravityPermission } from "../services/native-runtime/antigravity-permission-bridge.js";
-import { ANTIGRAVITY_TASK_MCP_CONNECTION, isAntigravityTaskPermission, openAntigravityTaskServer } from "../services/native-runtime/antigravity-task-permissions.js";
+import { ANTIGRAVITY_TASK_MCP_CONNECTION, allowsAntigravityTaskTools, isAntigravityTaskPermission, openAntigravityTaskServer } from "../services/native-runtime/antigravity-task-permissions.js";
 import { resolveDeploymentMode } from "../config-file.js";
 import type { AdapterEnvironmentCheck, AdapterModel, ServerAdapterModule } from "./types.js";
 
@@ -17,6 +17,7 @@ const accountEnvKeys = /^(?:AGY_|ANTIGRAVITY_|GEMINI_|GOOGLE_|CLOUDSDK_|XDG_|(?:
 const runCommand = promisify(execFile);
 const executeAcpx = createAcpxEngineExecutor({
   adapterType,
+  useStreamedAgentReply: true,
   onPermissionRequest: async (ctx, request, { signal }) => {
     if (ctx.config.antigravityRequestApproval === true) return waitForAntigravityPermission(ctx, request, { signal });
     // The fixed agy executable emits the structured provider dispatch name. A
@@ -158,7 +159,7 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
     const profile = accountProfile(ctx.agent.companyId, target?.kind);
     const env = Object.fromEntries(Object.entries(parseObject(ctx.config.env)).filter(([key]) => !accountEnvKeys.test(key)));
     const servers = ctx.runtimeMcp?.getServers() ?? [];
-    const taskServer = ctx.config.permissionMode === "approve-paperclip" &&
+    const taskServer = allowsAntigravityTaskTools(ctx.config.permissionMode) &&
       servers.find(server => server.connectionId === ANTIGRAVITY_TASK_MCP_CONNECTION);
     const binding = taskServer ? openAntigravityTaskServer(ctx.runId) : null;
     try {
@@ -168,15 +169,17 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
         const url = new URL(taskServer.url);
         url.searchParams.set("namespace", binding.name);
         const boundServers = servers.map(server => server === taskServer
-          ? { ...server, name: binding.name, url: url.toString() }
+          ? { ...server, name: binding.name, url: url.toString(), loadToolsEagerly: true }
           : server);
         runtimeMcp = { getServers: () => boundServers };
         context = {
           ...context,
           paperclipTaskToolGuidance: [
-            `Use the assigned Paperclip MCP tools with the prefix mcp_${binding.name}_.`,
-            "The tool suffixes are get_task_context, get_task_history, start_task, report_progress, write_document, request_review, and finish_task when offered for this task mode.",
-            "Follow the task's existing review requirements. Use these tools instead of shell or HTTP commands for these operations.",
+            "Call the assigned Paperclip MCP tools directly by their names below when offered.",
+            `Read the task with mcp_${binding.name}_get_task_context and mcp_${binding.name}_get_task_history. Check out the task with mcp_${binding.name}_start_task.`,
+            `Post progress with mcp_${binding.name}_report_progress and save long reports with mcp_${binding.name}_write_document.`,
+            `Hand off with mcp_${binding.name}_request_review when human review is required, or mcp_${binding.name}_finish_task when permitted. Include a concise summary.`,
+            "Use these tools even when the assignment requires read-only workspace access. The tool server provides no MCP resources to list. Shell or HTTP commands cannot update the task from the workspace sandbox.",
           ].join(" "),
         };
       }

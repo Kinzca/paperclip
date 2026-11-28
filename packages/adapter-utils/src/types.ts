@@ -198,6 +198,7 @@ export interface AdapterRuntimeMcpServer {
   url: string;
   token: string;
   connectionId: string;
+  loadToolsEagerly?: boolean;
 }
 
 export interface AdapterRuntimeMcpAccess {
