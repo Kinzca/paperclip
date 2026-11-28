@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { root, localDir, pnpm, env, port, run, runNode } from "./common.mjs";
 import {
@@ -108,6 +109,15 @@ try {
       "--frozen-lockfile",
       "--ignore-scripts",
     ]);
+    // The cached npm bundle predates workspace ACPX patches. Stage the
+    // locked workspace build while keeping the bundle's dependency layout.
+    const adapterRequire = createRequire(path.join(root, "packages/adapter-utils/package.json"));
+    const workspaceAcpx = path.dirname(path.dirname(adapterRequire.resolve("acpx/runtime")));
+    const bundledAcpxPath = "runtime/node_modules/@paperclipai/adapter-utils/node_modules/acpx";
+    const bundledAcpx = path.join(stage, bundledAcpxPath);
+    if (json(path.join(workspaceAcpx, "package.json")).version !== json(path.join(bundledAcpx, "package.json")).version)
+      throw new Error("工作区与发布包的适配器 ACPX 版本不一致。");
+    copy(path.join(workspaceAcpx, "dist"), path.join(bundledAcpx, "dist"));
     // 锁定发布依赖提供 runner 声明与原生程序；当前 Fork 的宿主核心从源码重编译。
     function seedDeclarations(dir) {
       if (!fs.existsSync(dir)) return;
@@ -283,6 +293,7 @@ try {
           `runtime/node_modules/${json(path.join(root, folder, "package.json")).name}/dist`,
       ),
       "runtime/node_modules/@paperclipai/server/ui-dist",
+      `${bundledAcpxPath}/dist`,
       "plugins/office",
       "plugins/wiki",
       "plugins/workspace-diff",
