@@ -22,6 +22,7 @@ import { CHAT_RUN_PRESENTATION_AUTHORIZATION_REASON, isExternalChatPresentationC
 import { normalizeMaxTurnStopReason } from "../heartbeat-stop-metadata.js";
 import { CHAT_CONTROL_RECOVERY_UNRESOLVED_CODE } from "../chat-control-recovery-stop.js";
 import { logActivity } from "../activity-log.js";
+import { assertWorkflowIssueExecutionAllowed } from "../workflows/execution-gate.js";
 import { isUnresolvedWorkspaceBaseRefError, readUnresolvedWorkspaceBaseRefDiagnostic, type UnresolvedWorkspaceBaseRefError } from "../workspace-runtime.js";
 import { runnerGoalService } from "../runner-goals.js";
 import { resolveChatRunPresentationAuthorizationReason } from "../chat-run-publications.js";
@@ -65,7 +66,7 @@ export interface HeartbeatRunCompletionDependencies extends Pick<RunState,
   Pick<ReturnType<typeof createHeartbeatRunControl>, "releaseIssueExecutionAndPromote">,
   Pick<HeartbeatRetryDependencies, "finalizeAgentStatus">,
   Pick<ReturnType<typeof createHeartbeatQueue>, "enqueueWakeup"> {
-  issuesSvc: Pick<ReturnType<typeof issueService>, "addComment">;
+  issuesSvc: Pick<ReturnType<typeof issueService>, "addComment" | "update">;
   recovery: Pick<ReturnType<typeof recoveryService>, "reconcileLegacyContinuation" | "reconcileResolvedDependencyWakeBackstop">;
   getCurrentUserRedactionOptions: () => Promise<CurrentUserRedactionOptions>;
   budgetHooks: BudgetServiceHooks;
@@ -366,6 +367,10 @@ export function createHeartbeatRunCompletion(db: Db, dependencies: HeartbeatRunC
       failedProcessRunCancellations.get(run.id);
     await processCancellation?.settled;
     let outcome: RunSessionOutcome;
+    let deniedWithoutProgress = false;
+    let deniedIssueRevision: string | null = null;
+    const deniedPermission = agent.adapterType === "antigravity_local"
+      ? readNonEmptyString(adapterResult.resultJson?.deniedPermission) : null;
     const latestRun = await getRun(run.id);
     if (isHeartbeatRunTerminalStatus(latestRun?.status)) {
       outcome = latestRun.status;
@@ -395,6 +400,28 @@ export function createHeartbeatRunCompletion(db: Db, dependencies: HeartbeatRunC
       outcome = "failed";
     }
 
+    if (outcome === "succeeded" && deniedPermission && !readNonEmptyString(adapterResult.summary)) {
+      const currentIssue = issueId
+        ? await db.select({
+            status: issues.status, assigneeAgentId: issues.assigneeAgentId,
+            executionRunId: issues.executionRunId, checkoutRunId: issues.checkoutRunId,
+            updatedAt: issues.updatedAt,
+          }).from(issues).where(and(eq(issues.id, issueId), eq(issues.companyId, run.companyId)))
+            .then(rows => rows[0] ?? null)
+        : null;
+      const stillAssigned = currentIssue?.assigneeAgentId === agent.id
+        && (currentIssue.status === "in_progress" || currentIssue.status === "todo");
+      if ((!issueId || stillAssigned)
+        && !(issueId && await findRunIssueComment(run.id, run.companyId, issueId, adapterResult.resultJson))) {
+        outcome = "failed";
+        deniedWithoutProgress = true;
+        if (currentIssue && issueRef?.workMode === "standard" && !isConversation(issueContext)
+          && (currentIssue.executionRunId === run.id || currentIssue.checkoutRunId === run.id)) {
+          deniedIssueRevision = currentIssue.updatedAt.toISOString();
+        }
+      }
+    }
+
     const nextSessionState = resolveNextSessionState({
       adapterType: agent.adapterType,
       codec: sessionCodec,
@@ -420,7 +447,9 @@ export function createHeartbeatRunCompletion(db: Db, dependencies: HeartbeatRunC
         : outcome === "succeeded"
           ? null
           : redactCurrentUserText(
-              adapterResult.errorMessage ??
+              (deniedWithoutProgress
+                ? `Antigravity permission denied (${deniedPermission}). The run ended without a reply, comment, or task handoff. Check the tool permissions before retrying.`
+                : adapterResult.errorMessage) ??
                 (outcome === "timed_out" ? "Timed out" : "Adapter failed"),
               currentUserRedactionOptions,
             );
@@ -432,7 +461,7 @@ export function createHeartbeatRunCompletion(db: Db, dependencies: HeartbeatRunC
         : outcome === "cancelled"
           ? (latestRun?.errorCode ?? "cancelled")
           : outcome === "failed"
-            ? (adapterResult.errorCode ??
+            ? (deniedWithoutProgress ? "antigravity_permission_denied" : adapterResult.errorCode ??
               recordedResponsibleUserDenialCode ??
               "adapter_failed")
             : null;
@@ -869,6 +898,7 @@ export function createHeartbeatRunCompletion(db: Db, dependencies: HeartbeatRunC
         await scheduleBoundedRetryForRun(livenessRun, agent);
       } else if (
         outcome === "failed" &&
+        !deniedWithoutProgress &&
         !(await legacyExecutionNeedsReconciliationWithEvidence(db, livenessRun))
       ) {
         await scheduleInteractionContinuationInfrastructureRetryIfEligible(
@@ -881,6 +911,21 @@ export function createHeartbeatRunCompletion(db: Db, dependencies: HeartbeatRunC
         agent,
         resolvedPresentationDecision,
       );
+      if (issueId && deniedIssueRevision && runErrorMessage) {
+        try {
+          await assertWorkflowIssueExecutionAllowed(db, livenessRun.companyId, issueId);
+          const blocked = await issuesSvc.update(issueId, {
+            status: "blocked", companyGuard: livenessRun.companyId, expectedUpdatedAt: deniedIssueRevision,
+          });
+          if (blocked) {
+            await issuesSvc.addComment(issueId, runErrorMessage, { runId: livenessRun.id }, { authorType: "system" });
+          }
+        } catch (error) {
+          if (!(error instanceof HttpError && (error.status === 403 || error.status === 409))) {
+            logger.warn({ error, issueId, runId: livenessRun.id }, "Could not record Antigravity permission blocker on the task");
+          }
+        }
+      }
       const conversationSettled = await settleConversationTurn(db, livenessRun);
       await releaseIssueExecutionAndPromote(livenessRun, {
         suppressImmediateRecovery: conversationSettled ||
@@ -1012,7 +1057,7 @@ export function createHeartbeatRunCompletion(db: Db, dependencies: HeartbeatRunC
         ((finalizedRun
           ? readHeartbeatRunErrorFamily(finalizedRun) === "provider_quota"
           : runErrorCode === "provider_quota") ||
-          isWorkspaceSyncConflictFailure(adapterResult.errorMessage)),
+          isWorkspaceSyncConflictFailure(adapterResult.errorMessage) || deniedWithoutProgress),
       wasFirstHeartbeat: timerClaimWasFirstHeartbeat(run),
     });
   }

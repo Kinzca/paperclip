@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { createAcpxEngineExecutor } from "@paperclipai/adapter-utils/acpx-engine/execute";
@@ -15,6 +15,12 @@ import type { AdapterEnvironmentCheck, AdapterModel, ServerAdapterModule } from 
 const adapterType = "antigravity_local";
 const accountEnvKeys = /^(?:AGY_|ANTIGRAVITY_|GEMINI_|GOOGLE_|CLOUDSDK_|XDG_|(?:HOME|HOMEDRIVE|HOMEPATH|USERPROFILE|APPDATA|LOCALAPPDATA|PATH|DEFAULT_AUTH_REQUEST)$)/i;
 const runCommand = promisify(execFile);
+const workspaceProfile = "paperclip-workspace";
+const workspaceSettings = JSON.stringify({
+  enableTerminalSandbox: true,
+  toolPermission: "proceed-in-sandbox",
+  permissions: { deny: ["unsandboxed(*)"] },
+}, null, 2) + "\n";
 const executeAcpx = createAcpxEngineExecutor({
   adapterType,
   useStreamedAgentReply: true,
@@ -123,6 +129,7 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
       options: [
         { value: "approve-reads", label: "Approve reads" },
         { value: "approve-paperclip", label: "Approve assigned Paperclip task tools" },
+        { value: "approve-workspace", label: "Allow workspace edits and sandboxed commands" },
         { value: "request-approval", label: "Request Paperclip approval" },
         { value: "deny-all", label: "Deny requests" },
       ],
@@ -157,6 +164,18 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
       legacyRemoteExecution: ctx.executionTransport?.remoteExecution,
     });
     const profile = accountProfile(ctx.agent.companyId, target?.kind);
+    const workspaceWrites = ctx.config.permissionMode === "approve-workspace";
+    if (workspaceWrites) {
+      const directory = path.join(profile.home, ".gemini", "antigravity-cli", workspaceProfile);
+      const settings = path.join(directory, "settings.json");
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+      if (!statSync(settings, { throwIfNoEntry: false })) {
+        writeFileSync(settings, workspaceSettings, { flag: "wx", mode: 0o600 });
+      }
+      if (readFileSync(settings, "utf8") !== workspaceSettings) {
+        throw new Error("The managed Antigravity workspace settings have changed. Restore the Paperclip profile before running this agent.");
+      }
+    }
     const env = Object.fromEntries(Object.entries(parseObject(ctx.config.env)).filter(([key]) => !accountEnvKeys.test(key)));
     const servers = ctx.runtimeMcp?.getServers() ?? [];
     const taskServer = allowsAntigravityTaskTools(ctx.config.permissionMode) &&
@@ -190,12 +209,17 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
         config: {
           ...ctx.config,
           agent: "antigravity",
-          agentCommand: ["agy", "acp", "--process-per-session", ...profile.args.map(shellQuote)].join(" "),
+          agentCommand: [
+            "agy", "acp", "--process-per-session",
+            ...(workspaceWrites ? ["--sandbox", "--cli_dir_name", workspaceProfile] : []),
+            ...profile.args.map(shellQuote),
+          ].join(" "),
           stateDir: undefined,
           warmHandleIdleMs: 0,
           permissionMode: ctx.config.permissionMode === "deny-all" || ctx.config.permissionMode === "request-approval"
             ? "deny-all" : "approve-reads",
           antigravityRequestApproval: ctx.config.permissionMode === "request-approval",
+          antigravityWorkspaceWrites: workspaceWrites,
           nonInteractivePermissions: "deny",
           env: { ...env, ...profile.env },
         },

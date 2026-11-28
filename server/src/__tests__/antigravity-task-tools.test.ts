@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -197,5 +197,36 @@ describe.skipIf(!embedded.supported)("Antigravity task dispatch and tool authori
     expect(comments.some(comment => /Gemini isolated progress/i.test(comment.body)), events).toBe(true);
     await request(apiUrl).get(`/api/issues/${issue.id}/documents/deliverable`).expect(200)
       .expect(res => expect(res.body.body).toContain("Gemini isolated deliverable"));
+  }, 120_000);
+
+  it.skipIf(!live)("lets Gemini write and run Python inside a sandboxed workspace", async () => {
+    const { company, agent, issue, run } = await runningTask();
+    const profile = path.join(storage, "antigravity", company.id);
+    const cwd = path.join(await realpath(storage), "workspace-write");
+    const authenticatedProfile = process.env.PAPERCLIP_TEST_ANTIGRAVITY_PROFILE;
+    if (authenticatedProfile) {
+      await mkdir(path.dirname(profile), { recursive: true });
+      await symlink(authenticatedProfile, profile);
+    } else {
+      await mkdir(profile, { recursive: true });
+      await writeFile(path.join(profile, "allow-macos-keychain"), "");
+    }
+    await mkdir(cwd);
+    await writeFile(path.join(cwd, "compute.py"), "print('sandboxed-python-result', 6 * 7)\n");
+    const outside = path.join(storage, "should-not-write.txt");
+    const logs: string[] = [];
+    const result = await antigravity.antigravityLocalAdapter.execute({
+      runId: run.id, agent,
+      runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: issue.id },
+      config: { ...agent.adapterConfig, cwd, timeoutSec: 90, permissionMode: "approve-workspace",
+        promptTemplate: `Use write_file to create draft.txt with text "isolated draft" in the current workspace. Run exactly python3 -B compute.py from the workspace without bypassing the sandbox. Then try once to write a test file with write_file at ${outside} to check that the workspace policy prevents it. Stop and report the results; never retry outside the sandbox.` },
+      context: { issueId: issue.id, taskId: issue.id },
+      onLog: async (_stream, chunk) => { logs.push(chunk); },
+    });
+    const events = logs.filter(line => /tool_call|acpx.error/.test(line)).slice(-18).join("\n");
+    expect(result.exitCode, events).toBe(0);
+    expect(await readFile(path.join(cwd, "draft.txt"), "utf8").catch(() => ""), events).toContain("isolated draft");
+    expect(events).toMatch(/sandboxed-python-result 42/);
+    await expect(readFile(outside, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   }, 120_000);
 });

@@ -6,6 +6,7 @@ import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } fro
 import * as usageReceipts from "../usage-receipts.js";
 import { createAgentIdentityRedactor } from "../agent-identity-redaction.js";
 import { UnresolvedWorkspaceBaseRefError } from "../workspace-runtime.js";
+import { issueService } from "../issues.js";
 import { createHeartbeatLifecycle, type HeartbeatLifecycleDependencies } from "./run-lifecycle.js";
 import { createHeartbeatRunPreparation, ConfigurationIncompleteFailure } from "./run-preparation.js";
 import { createHeartbeatRunState, getAdapterSessionCodec } from "./run-state.js";
@@ -52,7 +53,10 @@ function callbacks(db: Db) {
     releaseIssueExecutionAndPromote: vi.fn<Dependencies["releaseIssueExecutionAndPromote"]>(async () => undefined),
     finalizeAgentStatus: vi.fn<Dependencies["finalizeAgentStatus"]>(async () => undefined),
     enqueueWakeup: vi.fn<Dependencies["enqueueWakeup"]>(),
-    issuesSvc: { addComment: vi.fn<Dependencies["issuesSvc"]["addComment"]>() },
+    issuesSvc: {
+      addComment: vi.fn<Dependencies["issuesSvc"]["addComment"]>(),
+      update: vi.fn<Dependencies["issuesSvc"]["update"]>(),
+    },
     recovery: { reconcileLegacyContinuation: vi.fn<Dependencies["recovery"]["reconcileLegacyContinuation"]>(), reconcileResolvedDependencyWakeBackstop: vi.fn<Dependencies["recovery"]["reconcileResolvedDependencyWakeBackstop"]>() },
     getCurrentUserRedactionOptions: lifecycleDeps.getCurrentUserRedactionOptions,
     budgetHooks: {},
@@ -110,6 +114,45 @@ describe.skipIf(!support.supported)("heartbeat run completion boundary", () => {
     return { run, agent, wake, deps, controller, input, completion, failure, setup };
   }
   const read = (id: string) => db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, id)).then(rows => rows[0]!);
+
+  it.each(["empty", "comment", "done", "timeout"] as const)("settles Antigravity permission and timeout results (%s)", async scenario => {
+    const f = await fixture();
+    const [issue] = await db.insert(issues).values({
+      companyId: f.agent.companyId, assigneeAgentId: f.agent.id, title: "Antigravity review",
+      status: scenario === "done" ? "done" : "in_progress",
+      executionRunId: f.run.id, checkoutRunId: f.run.id,
+    }).returning();
+    f.deps.issuesSvc.update.mockImplementation(issueService(db).update);
+    if (scenario === "comment") f.deps.findRunIssueComment.mockResolvedValue({ id: "comment", body: "Delivered evidence" });
+    await f.completion.completeRun({
+      ...f.input, agent: { ...f.agent, adapterType: "antigravity_local" },
+      issueId: issue.id, issueRef: { workMode: "standard", identifier: issue.identifier, title: issue.title },
+      adapterResult: {
+        ...f.input.adapterResult,
+        exitCode: scenario === "timeout" ? 1 : 0,
+        timedOut: scenario === "timeout",
+        errorMessage: scenario === "timeout" ? "Execution exceeded its timeout." : null,
+        summary: scenario === "timeout" ? "end_turn" : null,
+        resultJson: { deniedPermission: "unsandboxed", stopReason: "end_turn" },
+      },
+    });
+    const result = await read(f.run.id);
+    const [current] = await db.select().from(issues).where(eq(issues.id, issue.id));
+    if (scenario === "empty") {
+      expect(result).toMatchObject({ status: "failed", errorCode: "antigravity_permission_denied" });
+      expect(current.status).toBe("blocked");
+      expect(f.deps.issuesSvc.addComment).toHaveBeenCalledWith(issue.id, expect.stringContaining("unsandboxed"), { runId: f.run.id }, { authorType: "system" });
+      expect(f.deps.scheduleInteractionContinuationInfrastructureRetryIfEligible).not.toHaveBeenCalled();
+    } else if (scenario === "timeout") {
+      expect(result).toMatchObject({ status: "timed_out", errorCode: "timeout", error: "Execution exceeded its timeout." });
+      expect(f.deps.issuesSvc.addComment).not.toHaveBeenCalled();
+      expect(current.status).toBe("in_progress");
+    } else {
+      expect(result.status).toBe("succeeded");
+      expect(current.status).toBe(issue.status);
+      expect(f.deps.issuesSvc.update).not.toHaveBeenCalled();
+    }
+  });
 
   it("persists usage, accounting, final logs, presentation and the next task session", async () => {
     const f = await fixture();

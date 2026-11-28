@@ -4701,6 +4701,10 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
       }
       const configureSessionStart = now();
       try {
+        if (prepared.acpxAgent === "antigravity" && ctx.config.antigravityWorkspaceWrites === true) {
+          if (!runtime.setMode) throw new Error("Antigravity runtime does not support the required workspace editing mode.");
+          await runtime.setMode({ handle: sessionHandle, mode: "accept-edits" });
+        }
         await applySessionConfigOptions({
           runtime,
           handle: sessionHandle,
@@ -4783,6 +4787,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
       let observedUsage: Pick<AdapterExecutionResult, "usage" | "usageBasis" | "costUsd" | "usageComplete"> = { usageComplete: false };
       let lastRuntimeEventAt: number | null = null;
       let observedRuntimeEvents = 0;
+      let deniedPermission: string | null = null;
       let turnDispatchAttempted = false;
       // The turn-local state the sequence steps share. `promptBuild` sets the
       // prompt, `preTurnUsage` sets the pre-turn status, `turnStart` sets the
@@ -4968,6 +4973,10 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
             // into status text. They cannot establish complete action outcomes.
             if (event.type === "status" && /^(fs|terminal)\//.test(event.text)) incompleteToolInventory = true;
             if (event.type === "tool_call") {
+              if (deps.useStreamedAgentReply && event.status === "failed" && !deniedPermission) {
+                deniedPermission = /\bpermission check failed for (unsandboxed|command|write_file|edit_file|read_file|mcp)\b/i
+                  .exec(event.text ?? "")?.[1]?.toLowerCase() ?? null;
+              }
               if (!event.toolCallId) incompleteToolInventory = true;
               else {
                 const previous = interruptionTools.get(event.toolCallId);
@@ -5185,6 +5194,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           usageComplete,
           resultJson: {
             status: channelLost ? "failed" : terminal.status,
+            ...(turnSucceeded && deniedPermission ? { deniedPermission } : {}),
             ...(streamedReply ? { finalResponse: { disposition: "final", text: streamedReply } } : {}),
             ...activityDiagnostics,
             ...(failureDiagnostic ? { terminalSessionFailure: failureDiagnostic } : {}),
@@ -5208,7 +5218,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
               ? { cumulativeCostUsd: turnUsage.cumulativeCostUsd }
               : {}),
           },
-          summary: isStreamedReplyTurn ? streamedReply : buildAcpxRunSummary({
+          summary: deps.useStreamedAgentReply ? streamedReply : buildAcpxRunSummary({
             outputSegments,
             fallback: terminalStopReason || terminal.status,
           }),

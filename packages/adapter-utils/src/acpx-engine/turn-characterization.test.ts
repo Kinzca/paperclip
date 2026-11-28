@@ -357,6 +357,10 @@ describe("ACPX engine turn characterization", () => {
               yield { type: "text_delta", text: "section", stream: "output", tag: "agent_message_chunk" };
             }
             yield { type: "tool_call", title: "run_command", toolCallId: "command", tag: "tool_call" };
+            yield {
+              type: "tool_call", toolCallId: "command", tag: "tool_call_update", status: "failed",
+              text: "Run command (failed): permission check failed for unsandboxed",
+            };
             yield { type: "text_delta", text: "untyped diagnostic", stream: "output" };
             if (hasReply) {
               yield { type: "text_delta", text: "Second section", stream: "output", tag: "agent_message_chunk" };
@@ -380,6 +384,7 @@ describe("ACPX engine turn characterization", () => {
     const text = hasReply ? "First section\n\nSecond section" : null;
     expect(result.exitCode).toBe(0);
     expect(result.summary).toBe(text);
+    expect(result.resultJson?.deniedPermission).toBe("unsandboxed");
     expect(result.resultJson?.finalResponse).toEqual(text ? { disposition: "final", text } : undefined);
     expect(logs.filter(log => log.type === "acpx.result")).toEqual([
       { type: "acpx.result", summary: "completed", stopReason: "end_turn", message: text },
@@ -452,6 +457,7 @@ describe("ACPX engine turn characterization", () => {
     });
 
     const execute = createAcpxEngineExecutor({
+      useStreamedAgentReply: true,
       createRuntime: () =>
         turnRuntime({
           // The stream never yields on its own. Only the wall-clock timer's cancel
@@ -459,7 +465,7 @@ describe("ACPX engine turn characterization", () => {
           events: async function* () {
             await turnCancelled;
           },
-          result: turnCancelled.then(() => ({ status: "cancelled", stopReason: "cancelled" })),
+          result: turnCancelled.then(() => ({ status: "completed", stopReason: "end_turn" })),
           onCancel: (reason) => {
             cancelReasons.push(reason);
             releaseTurn?.();
@@ -484,6 +490,7 @@ describe("ACPX engine turn characterization", () => {
     expect(result.signal).toBe("SIGTERM");
     expect(result.errorCode).toBe("acpx_timeout");
     expect(result.errorMessage).toBe(expectedMessage);
+    expect(result.summary).toBeNull();
     // The cancel ran with the formatted timeout message.
     expect(cancelReasons).toContain(expectedMessage);
   }, 15_000);

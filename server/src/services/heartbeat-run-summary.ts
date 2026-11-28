@@ -62,6 +62,12 @@ export function mergeHeartbeatRunResultJson(
   };
 }
 
+function readLegacyResponseText(resultJson: Record<string, unknown>) {
+  const text = readCommentText(resultJson.summary) ??
+    readCommentText(resultJson.result) ?? readCommentText(resultJson.message);
+  return text?.trim() === "end_turn" ? null : text;
+}
+
 export function summarizeHeartbeatRunResultJson(
   resultJson: Record<string, unknown> | null | undefined,
 ): Record<string, unknown> | null {
@@ -456,10 +462,7 @@ export function resolveHeartbeatRunResponse(input: {
       } satisfies ResolvedHeartbeatRunResponse;
     }
 
-    const legacyText =
-      readCommentText(resultJson.summary) ??
-      readCommentText(resultJson.result) ??
-      readCommentText(resultJson.message);
+    const legacyText = readLegacyResponseText(resultJson);
     if (legacyText && !NARRATION_OPENERS.test(legacyText.trimStart())) {
       return {
         text: legacyText,
@@ -553,10 +556,7 @@ export function resolveHeartbeatRunResponse(input: {
   const upstream = resolveCompletedUpstreamResponse();
   if (upstream) return upstream;
 
-  const legacyText =
-    readCommentText(resultJson.summary) ??
-    readCommentText(resultJson.result) ??
-    readCommentText(resultJson.message);
+  const legacyText = readLegacyResponseText(resultJson);
 
   return {
     text: null,
