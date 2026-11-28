@@ -498,6 +498,7 @@ interface IssuesListProps {
   issueBadgeById?: Map<string, string>;
   onLoadMoreIssues?: () => void;
   onSearchChange?: (search: string) => void;
+  bulkArchiveAction?: ReactNode;
   onUpdateIssue: (id: string, data: Record<string, unknown>) => void;
 }
 
@@ -702,6 +703,7 @@ export function IssuesList({
   issueBadgeById,
   onLoadMoreIssues,
   onSearchChange,
+  bulkArchiveAction,
   onUpdateIssue,
 }: IssuesListProps) {
   useUiLocale();
@@ -1666,6 +1668,7 @@ export function IssuesList({
             <Plus className="h-4 w-4 sm:mr-1" />
             <span className="hidden sm:inline">{createButtonLabel}</span>
           </Button>
+          {bulkArchiveAction}
           <IssueSearchInput
             value={issueSearch}
             onDebouncedChange={(nextSearch) => {

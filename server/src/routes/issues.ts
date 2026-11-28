@@ -421,6 +421,20 @@ const inboxArchiveBodySchema = z
       issueIds: z.array(z.string().uuid()).min(1).max(10000),
     }).strict().optional(),
 }).strict().default({});
+const bulkArchiveFiltersSchema = z.object({
+  projectId: z.union([z.string().uuid(), z.literal("none")]).optional(),
+  status: z.enum(["done", "cancelled"]).optional(),
+}).strict();
+const bulkArchiveBodySchema = z.object({
+  filters: bulkArchiveFiltersSchema,
+  groups: z.array(z.object({
+    id: z.string().uuid(),
+    taskIds: z.array(z.string().uuid()).min(1).max(10000),
+  }).strict()).min(1).max(10000),
+}).strict().refine(({ groups }) =>
+  new Set(groups.map(({ id }) => id)).size === groups.length
+  && groups.reduce((total, { taskIds }) => total + taskIds.length, 0) <= 10000,
+{ message: "Select distinct groups containing at most 10000 tasks" });
 const externalObjectSummariesSchema = z.object({
   issueIds: z.array(z.string().uuid()).max(1000),
 }).strict();
@@ -8377,6 +8391,39 @@ export function issueRoutes(
     const actor = getActorInfo(req);
     await logActivity(db, { companyId, actorType: actor.actorType, actorId: actor.actorId,
       action: "issue.file_cleanup_retried", entityType: "archive_cleanup_job", entityId: jobId.data });
+    res.json(result);
+  });
+
+  router.get("/companies/:companyId/issues/bulk-archive", async (req, res) => {
+    assertBoard(req);
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Board user required");
+    const filters = bulkArchiveFiltersSchema.safeParse(req.query);
+    if (!filters.success) throw badRequest("Invalid archive filters");
+    res.json(await svc.listBulkArchiveGroups(companyId, req.actor.userId,
+      await issueReadSqlCondition(db, req.actor), filters.data));
+  });
+
+  router.post("/companies/:companyId/issues/bulk-archive", validate(bulkArchiveBodySchema), async (req, res) => {
+    assertBoard(req);
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Board user required");
+    const result = await svc.archiveBulkGroups(companyId, req.actor.userId,
+      await issueReadSqlCondition(db, req.actor), req.body.filters, req.body.groups);
+    if (result.undo) {
+      const actor = getActorInfo(req);
+      await logActivity(db, {
+        companyId,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        action: "issue.inbox_bulk_archived",
+        entityType: "company",
+        entityId: companyId,
+        details: { archivedGroupIds: result.archivedGroupIds, ...result.undo },
+      });
+    }
     res.json(result);
   });
 

@@ -1,6 +1,6 @@
 import { resolveArchivedChatCleanupSelection } from "@paperclipai/shared";
 import type { SetIssueTitle } from "@paperclipai/shared";
-import type { InboxArchiveResult, InboxArchiveUndo } from "@paperclipai/shared";
+import type { BulkArchiveFilters, BulkArchiveGroup, BulkArchiveResult, InboxArchiveResult, InboxArchiveUndo } from "@paperclipai/shared";
 import type { ArchivedChatCleanupPreview, ArchivedChatCleanupResult, ArchivedChatCleanupJob } from "@paperclipai/shared";
 import type { ExecutionReconciliation } from "@paperclipai/shared";
 import type {
@@ -260,6 +260,14 @@ export const issuesApi = {
       `/issues/${id}/inbox-archive`,
       includeDescendants ? { includeDescendants: true } : {},
     ),
+  listBulkArchiveGroups: (companyId: string, filters: BulkArchiveFilters) => {
+    const params = new URLSearchParams();
+    if (filters.projectId) params.set("projectId", filters.projectId);
+    if (filters.status) params.set("status", filters.status);
+    return api.get<BulkArchiveGroup[]>(`/companies/${companyId}/issues/bulk-archive?${params}`);
+  },
+  archiveBulkGroups: (companyId: string, filters: BulkArchiveFilters, groups: Array<{ id: string; taskIds: string[] }>) =>
+    api.post<BulkArchiveResult>(`/companies/${companyId}/issues/bulk-archive`, { filters, groups }),
   listArchivedChats: (companyId: string, filters: { q?: string; projectId?: string; offset?: number; limit?: number }) => {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(filters)) {

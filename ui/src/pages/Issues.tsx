@@ -15,6 +15,7 @@ import { queryKeys } from "../lib/queryKeys";
 import { createIssueDetailLocationState } from "../lib/issueDetailBreadcrumb";
 import { EmptyState } from "../components/EmptyState";
 import { IssuesList } from "../components/IssuesList";
+import { BulkTaskArchive } from "../components/BulkTaskArchive";
 import { TaskViewsMenu } from "../components/TaskViewsMenu";
 import { Button } from "@/components/ui/button";
 import { CircleDot, Plus } from "lucide-react";
@@ -151,6 +152,7 @@ function StreamlinedTasks() {
               <Plus className="h-4 w-4 sm:mr-1" />
               <span className="hidden sm:inline">{uiText("New Task")}</span>
             </Button>
+            {selectedCompanyId && <BulkTaskArchive key={selectedCompanyId} companyId={selectedCompanyId} />}
           </div>
         )}
       />
@@ -326,6 +328,7 @@ function OrganizationIssues({
       initialWorkspaces={initialWorkspaces.length > 0 ? initialWorkspaces : undefined}
       initialStatuses={initialStatuses}
       toolbarContext={toolbarContext}
+      bulkArchiveAction={<BulkTaskArchive key={selectedCompanyId} companyId={selectedCompanyId} />}
       initialSearch={syncedSearch}
       onSearchChange={handleSearchChange}
       enableRoutineVisibilityFilter

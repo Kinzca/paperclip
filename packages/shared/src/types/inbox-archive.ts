@@ -10,3 +10,22 @@ export interface InboxArchiveResult {
   skippedActiveCount?: number;
   undo?: InboxArchiveUndo;
 }
+
+export interface BulkArchiveFilters {
+  projectId?: string;
+  status?: "done" | "cancelled";
+}
+
+export interface BulkArchiveGroup {
+  id: string;
+  identifier: string | null;
+  title: string;
+  reason: "unfinished" | "active" | "approval" | "recovery" | "restricted" | null;
+  tasks: Array<{ id: string; identifier: string | null; title: string }>;
+}
+
+export interface BulkArchiveResult {
+  archivedGroupIds: string[];
+  skippedGroupIds: string[];
+  undo: InboxArchiveUndo | null;
+}

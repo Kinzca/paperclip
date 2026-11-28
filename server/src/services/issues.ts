@@ -90,6 +90,8 @@ import {
   workspaceOperations,
 } from "@paperclipai/db";
 import type {
+  BulkArchiveFilters,
+  BulkArchiveGroup,
   AcceptedPlanDecomposition,
   IssueComment,
   IssueCommentAuthorType,
@@ -106,6 +108,8 @@ import type {
   LowTrustBoundary,
   SuccessfulRunHandoffState,
 } from "@paperclipai/shared";
+import { executionBlockerPredicate } from "./execution-blocker.js";
+import { activeIssueInteractionCondition } from "./issue-question-context.js";
 import {
   clampIssueRequestDepth,
   extractAgentMentionIds,
@@ -7955,6 +7959,100 @@ export function issueService(db: Db) {
     return { comment, parent };
   }
 
+  function bulkArchiveScope(companyId: string, rootCondition: SQL) {
+    return sql`(
+      with recursive archive_scope(id) as (
+        select ${issues.id} from ${issues}
+        where ${issues.companyId} = ${companyId} and ${issues.parentId} is null and ${rootCondition}
+        union
+        select ${issues.id} from ${issues} join archive_scope on ${issues.parentId} = archive_scope.id
+        where ${issues.companyId} = ${companyId}
+      ) select id from archive_scope
+    ) as archive_members`;
+  }
+
+  function bulkArchiveRootFilter(filters: BulkArchiveFilters) {
+    return and(visibleIssueCondition(),
+      inArray(issues.status, filters.status ? [filters.status] : ["done", "cancelled"]),
+      filters.projectId === "none" ? isNull(issues.projectId)
+        : filters.projectId ? eq(issues.projectId, filters.projectId) : undefined);
+  }
+
+  async function listBulkArchiveGroups(
+    dbOrTx: Db | DbTransaction,
+    companyId: string,
+    userId: string,
+    readCondition: SQL,
+    scope: SQL,
+  ): Promise<BulkArchiveGroup[]> {
+    const rows = await dbOrTx.select({
+      id: issues.id,
+      parentId: issues.parentId,
+      identifier: issues.identifier,
+      title: issues.title,
+      readable: sql<boolean>`(${readCondition}) and (${visibleIssueCondition()})`,
+      visible: inboxVisibleForUserCondition(companyId, userId),
+      reason: sql<BulkArchiveGroup["reason"]>`case
+        when exists (select 1 from ${heartbeatRuns}
+          where ${heartbeatRuns.companyId} = ${companyId}
+            and ${heartbeatRuns.status} in ('queued', 'running')
+            and (${heartbeatRuns.issueId} = ${issues.id}
+              or ${heartbeatRuns.id} in (${issues.checkoutRunId}, ${issues.executionRunId})
+              or ${heartbeatRuns.contextSnapshot}->>'issueId' = ${issues.id}::text))
+          or exists (select 1 from ${agentWakeupRequests}
+            where ${agentWakeupRequests.companyId} = ${companyId}
+              and ${agentWakeupRequests.status} in ('queued', 'deferred_issue_execution')
+              and ${agentWakeupRequests.payload}->>'issueId' = ${issues.id}::text) then 'active'
+        when exists (select 1 from ${issueApprovals} join ${approvals}
+          on ${issueApprovals.approvalId} = ${approvals.id}
+          where ${issueApprovals.companyId} = ${companyId} and ${approvals.companyId} = ${companyId}
+            and ${issueApprovals.issueId} = ${issues.id}
+            and ${approvals.status} in ('pending', 'revision_requested'))
+          or exists (select 1 from ${issueThreadInteractions}
+            where ${issueThreadInteractions.companyId} = ${companyId}
+              and ${issueThreadInteractions.issueId} = ${issues.id}
+              and ${issueThreadInteractions.status} = 'pending' and ${activeIssueInteractionCondition()})
+          or exists (select 1 from ${toolActionRequests}
+            where ${toolActionRequests.companyId} = ${companyId} and ${toolActionRequests.issueId} = ${issues.id}
+              and ${toolActionRequests.status} in ('pending', 'approved', 'executing')) then 'approval'
+        when exists (select 1 from ${issueRecoveryActions}
+          where ${issueRecoveryActions.companyId} = ${companyId}
+            and ${issueRecoveryActions.sourceIssueId} = ${issues.id}
+            and (${issueRecoveryActions.status} in ('active', 'escalated') or ${executionBlockerPredicate()})) then 'recovery'
+        when ${issues.status} not in ('done', 'cancelled')
+          or exists (select 1 from ${workflowRuns}
+            where ${workflowRuns.companyId} = ${companyId} and ${workflowRuns.issueId} = ${issues.id}
+              and ${workflowRuns.status} not in ('succeeded', 'cancelled', 'failed')) then 'unfinished'
+        end`,
+    }).from(issues).innerJoin(scope, sql`archive_members.id = ${issues.id}`)
+      .where(eq(issues.companyId, companyId))
+      .orderBy(desc(issues.updatedAt), asc(issues.id));
+
+    const children = new Map<string, typeof rows>();
+    for (const row of rows) {
+      if (!row.parentId) continue;
+      const siblings = children.get(row.parentId) ?? [];
+      siblings.push(row);
+      children.set(row.parentId, siblings);
+    }
+
+    const groups: BulkArchiveGroup[] = [];
+    for (const root of rows) {
+      if (root.parentId || !root.readable) continue;
+      const tree = [root];
+      for (let index = 0; index < tree.length; index++) {
+        for (const child of children.get(tree[index].id) ?? []) tree.push(child);
+      }
+      if (!tree.some((task) => task.readable && task.visible)) continue;
+      const reason = tree.some((task) => !task.readable)
+        ? "restricted" : tree.find((task) => task.reason)?.reason ?? null;
+      const tasks = reason ? [] : tree.filter((task) => task.visible)
+        .map(({ id, identifier, title }) => ({ id, identifier, title }));
+      groups.push({ id: root.id, identifier: root.identifier, title: root.title, reason, tasks });
+    }
+    return groups;
+  }
+
   async function archiveInbox(
     companyId: string,
     issueId: string,
@@ -8520,6 +8618,51 @@ export function issueService(db: Db) {
     },
 
     archiveInbox,
+
+    listBulkArchiveGroups: (
+      companyId: string, userId: string, readCondition: SQL, filters: BulkArchiveFilters,
+    ) => listBulkArchiveGroups(db, companyId, userId, readCondition,
+      bulkArchiveScope(companyId, and(readCondition, bulkArchiveRootFilter(filters))!)),
+
+    archiveBulkGroups: (
+      companyId: string, userId: string, readCondition: SQL,
+      filters: BulkArchiveFilters,
+      confirmedGroups: Array<{ id: string; taskIds: string[] }>,
+    ) => db.transaction(async (tx) => {
+      const scope = bulkArchiveScope(companyId, and(readCondition, bulkArchiveRootFilter(filters),
+        inArray(issues.id, confirmedGroups.map(({ id }) => id)))!);
+      // Lock the whole tree in issue order. A second read checks the current
+      // descendants and execution after any concurrent checkout or update.
+      const locked = await tx.select({ id: issues.id }).from(issues)
+        .innerJoin(scope, sql`archive_members.id = ${issues.id}`)
+        .where(eq(issues.companyId, companyId)).orderBy(asc(issues.id)).for("update", { of: issues });
+      const lockedIds = new Set(locked.map(({ id }) => id));
+      const groups = new Map((await listBulkArchiveGroups(tx, companyId, userId, readCondition, scope))
+        .map((group) => [group.id, group]));
+      const archivedAt = new Date();
+      const archivedGroupIds: string[] = [];
+      const skippedGroupIds: string[] = [];
+      const issueIds: string[] = [];
+      for (const { id, taskIds } of confirmedGroups) {
+        const group = groups.get(id);
+        const expected = new Set(taskIds);
+        if (!group || group.reason || group.tasks.length !== expected.size
+          || group.tasks.some((task) => !expected.has(task.id) || !lockedIds.has(task.id))) {
+          skippedGroupIds.push(id);
+          continue;
+        }
+        for (const task of group.tasks) {
+          await archiveInbox(companyId, task.id, userId, archivedAt, { archivedByActorType: "user" }, tx);
+          issueIds.push(task.id);
+        }
+        archivedGroupIds.push(id);
+      }
+      return {
+        archivedGroupIds,
+        skippedGroupIds,
+        undo: issueIds.length > 0 ? { archivedAt: archivedAt.toISOString(), issueIds } : null,
+      };
+    }),
 
     archiveInboxTree: async (
       companyId: string,
