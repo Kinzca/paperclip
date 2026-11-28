@@ -39,6 +39,7 @@ function ProjectSpaceContent({ initialCompanyId }: { initialCompanyId: string })
   const usage = useQuery({ queryKey: ["project-space", companyId, true], queryFn: () => instanceSettingsApi.getProjectSpaceUsage(companyId, true),
     enabled: !!companyId, staleTime: 30_000, refetchOnWindowFocus: false, retry: false });
   const visible = (usage.data?.projects ?? []).filter((project) => projectId === "all" || project.id === projectId);
+  const archived = visible.filter((project) => project.archived);
   return <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
     <header className="flex flex-col gap-2">
       <h1 className="flex items-center gap-2 text-lg font-semibold"><Building2 className="size-5 text-muted-foreground" />{uiText("Company and project space")}</h1>
@@ -49,7 +50,11 @@ function ProjectSpaceContent({ initialCompanyId }: { initialCompanyId: string })
         onValueChange={(value) => { setCompanyId(value); setProjectId("all"); setPreview(null); }}
         options={(companies ?? []).map((company) => ({ value: company.id, label: company.name }))} />
       <SelectField className="w-full sm:w-auto" value={projectId} onValueChange={setProjectId} aria-label={uiText("Project")}
-        options={[{ value: "all", label: uiText("All projects") }, ...(usage.data?.projects ?? []).map((project) => ({ value: project.id, label: project.name }))]} />
+        options={[{ value: "all", label: uiText("All projects") }, ...(usage.data?.projects ?? []).map((project) => ({
+          value: project.id,
+          label: project.archived ? `${project.name} · ${uiText("Archived")}` : project.name,
+          group: project.archived ? uiText("Archived projects") : undefined,
+        }))]} />
       <Button className="sm:ml-auto" size="sm" variant="secondary" disabled={usage.isFetching || !companyId} onClick={() => void usage.refetch()}>
         <RefreshCw className={usage.isFetching ? "size-4 animate-spin" : "size-4"} />{uiText("Refresh")}
       </Button>
@@ -75,38 +80,23 @@ function ProjectSpaceContent({ initialCompanyId }: { initialCompanyId: string })
       </div>}
       <p className="text-xs text-muted-foreground">{uiText("Measured {{value0}}", { value0: formatDateTime(usage.data.measuredAt) })}</p>
       {visible.length === 0 && <p className="text-sm text-muted-foreground">{uiText("No registered projects match this selection.")}</p>}
-      {visible.map((project) => <details key={project.id} className="rounded-lg border bg-card" open={visible.length === 1}>
-        <summary className="cursor-pointer p-4 text-sm font-medium">
-          {project.name}<span className="ml-3 font-mono text-muted-foreground">{!project.roots.length ? uiText("No local directory registered")
-            : <>{project.roots.some((root) => !["measured", "covered"].includes(root.status)) && uiText("At least ")}{formatBytes(project.exclusiveBytes)}{uiText(" exclusive")} · {formatBytes(project.sharedBytes)}{uiText(" shared")}</>}</span>
-        </summary>
-        <div className="flex flex-col gap-4 border-t p-4">
-          {project.activeOrPaused && <p className="text-sm text-muted-foreground">{uiText("Unfinished or paused work protects this project's files.")}</p>}
-          <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-            <span>{uiText("Registered attachment bytes: {{value0}}", { value0: formatBytes(project.registeredAttachmentBytes) })}</span>
-            <span>{uiText("Registered run-log bytes: {{value0}}", { value0: formatBytes(project.registeredLogBytes) })}</span>
-            <Button className="sm:ml-auto" size="sm" variant="secondary" onClick={() => setPreview(project)}>{uiText("Preview cleanup protection")}</Button>
+      {visible.filter((project) => !project.archived).map((project) => (
+        <ProjectSpaceCard key={project.id} project={project} open={visible.length === 1}
+          onPreview={() => setPreview(project)} />
+      ))}
+      {archived.length > 0 && (
+        <details key={`${companyId}:${projectId}`} className="rounded-lg border bg-muted/15" open={projectId !== "all"}>
+          <summary className="cursor-pointer p-4 text-sm font-medium">
+            {uiText("Archived projects")} <span className="ml-2 text-muted-foreground">{archived.length}</span>
+          </summary>
+          <div className="space-y-3 border-t p-4">
+            {archived.map((project) => (
+              <ProjectSpaceCard key={project.id} project={project} open={projectId === project.id}
+                onPreview={() => setPreview(project)} />
+            ))}
           </div>
-          {!project.roots.length && <p className="text-sm text-muted-foreground">{uiText("No local directory registered. Nothing was scanned; this does not mean zero usage.")}</p>}
-          {project.roots.map((root) => <div key={root.path} className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <FolderOpen className="size-4" /><span className="break-all font-mono">{root.path}</span>
-              <span>{uiText(statuses[root.status])}</span>
-              {root.shared && <span>{uiText("Shared; do not add this path to each project total.")}</span>}
-              {["measured", "partial"].includes(root.status) && <span className="font-mono">{root.status === "partial" && uiText("At least ")}{formatBytes(root.bytes)}</span>}
-            </div>
-            <div className="divide-y rounded-md border">
-              {root.directories.map((directory) => <div key={directory.path} className="flex flex-wrap items-center gap-3 p-3 text-sm">
-                <span className="min-w-0 flex-1 break-all font-mono">{directory.name}</span>
-                <span className="text-xs text-muted-foreground">{uiText(kinds[directory.kind])}</span>
-                <span className="rounded-md bg-muted px-2 py-1 text-xs" title={uiText(directory.reason)}>{uiText(levels[directory.protection])}</span>
-                <span className="font-mono">{directory.complete ? formatBytes(directory.bytes) : directory.bytes > 0
-                  ? uiText("At least {{value0}}", { value0: formatBytes(directory.bytes) }) : uiText("Not fully measured")}</span>
-              </div>)}
-            </div>
-          </div>)}
-        </div>
-      </details>)}
+        </details>
+      )}
       <p className="text-xs text-muted-foreground">{uiText("Unattributed registered resources: attachments {{value0}}; run logs {{value1}}. These metadata values are not included in local directory totals.", {
         value0: formatBytes(usage.data.unattributedRegisteredAttachmentBytes), value1: formatBytes(usage.data.unattributedRegisteredLogBytes),
       })}</p>
@@ -132,4 +122,43 @@ function ProjectSpaceContent({ initialCompanyId }: { initialCompanyId: string })
       </AlertDialogContent>
     </AlertDialog>
   </div>;
+}
+
+function ProjectSpaceCard({ project, open, onPreview }: {
+  project: ProjectUsage;
+  open: boolean;
+  onPreview: () => void;
+}) {
+  return <details className="rounded-lg border bg-card" open={open}>
+    <summary className="cursor-pointer p-4 text-sm font-medium">
+      {project.name}<span className="ml-3 font-mono text-muted-foreground">{!project.roots.length ? uiText("No local directory registered")
+        : <>{project.roots.some((root) => !["measured", "covered"].includes(root.status)) && uiText("At least ")}{formatBytes(project.exclusiveBytes)}{uiText(" exclusive")} · {formatBytes(project.sharedBytes)}{uiText(" shared")}</>}</span>
+    </summary>
+    <div className="flex flex-col gap-4 border-t p-4">
+      {project.activeOrPaused && <p className="text-sm text-muted-foreground">{uiText("Unfinished or paused work protects this project's files.")}</p>}
+      <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+        <span>{uiText("Registered attachment bytes: {{value0}}", { value0: formatBytes(project.registeredAttachmentBytes) })}</span>
+        <span>{uiText("Registered run-log bytes: {{value0}}", { value0: formatBytes(project.registeredLogBytes) })}</span>
+        <Button className="sm:ml-auto" size="sm" variant="secondary" onClick={onPreview}>{uiText("Preview cleanup protection")}</Button>
+      </div>
+      {!project.roots.length && <p className="text-sm text-muted-foreground">{uiText("No local directory registered. Nothing was scanned; this does not mean zero usage.")}</p>}
+      {project.roots.map((root) => <div key={root.path} className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <FolderOpen className="size-4" /><span className="break-all font-mono">{root.path}</span>
+          <span>{uiText(statuses[root.status])}</span>
+          {root.shared && <span>{uiText("Shared; do not add this path to each project total.")}</span>}
+          {["measured", "partial"].includes(root.status) && <span className="font-mono">{root.status === "partial" && uiText("At least ")}{formatBytes(root.bytes)}</span>}
+        </div>
+        <div className="divide-y rounded-md border">
+          {root.directories.map((directory) => <div key={directory.path} className="flex flex-wrap items-center gap-3 p-3 text-sm">
+            <span className="min-w-0 flex-1 break-all font-mono">{directory.name}</span>
+            <span className="text-xs text-muted-foreground">{uiText(kinds[directory.kind])}</span>
+            <span className="rounded-md bg-muted px-2 py-1 text-xs" title={uiText(directory.reason)}>{uiText(levels[directory.protection])}</span>
+            <span className="font-mono">{directory.complete ? formatBytes(directory.bytes) : directory.bytes > 0
+              ? uiText("At least {{value0}}", { value0: formatBytes(directory.bytes) }) : uiText("Not fully measured")}</span>
+          </div>)}
+        </div>
+      </div>)}
+    </div>
+  </details>;
 }

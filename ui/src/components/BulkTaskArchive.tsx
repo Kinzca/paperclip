@@ -1,13 +1,15 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive } from "lucide-react";
 import type { BulkArchiveFilters, BulkArchiveGroup, InboxArchiveUndo } from "@paperclipai/shared";
 import { issuesApi } from "@/api/issues";
 import { projectsApi } from "@/api/projects";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
 } from "@/components/ui/dialog";
+import { SelectField } from "@/components/ui/select-field";
 import { uiText, useUiLocale } from "@/i18n/ui";
 import { invalidateInboxIssueQueries } from "@/lib/inboxArchiveCache";
 import { queryKeys } from "@/lib/queryKeys";
@@ -23,6 +25,7 @@ const skipLabels = {
 export function BulkTaskArchive({ companyId }: { companyId: string }) {
   useUiLocale();
   const client = useQueryClient();
+  const archivedOptionId = useId();
   const [open, setOpen] = useState(false);
   const [filters, setFilters] = useState<BulkArchiveFilters>({});
   const [selected, setSelected] = useState<string[]>([]);
@@ -144,24 +147,42 @@ export function BulkTaskArchive({ companyId }: { companyId: string }) {
           ) : (
             <>
               <div className="grid grid-cols-2 gap-3">
-                <label className="space-y-1.5 text-sm">
+                <div className="space-y-1.5 text-sm">
                   <span className="block font-medium">{uiText("Project")}</span>
-                  <select aria-label={uiText("Project")} className="h-9 w-full rounded-md border bg-background px-2" value={filters.projectId ?? ""}
-                    onChange={(event) => changeFilters({ ...filters, projectId: event.target.value || undefined })}>
-                    <option value="">{uiText("All projects")}</option>
-                    <option value="none">{uiText("No project")}</option>
-                    {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-                  </select>
-                </label>
-                <label className="space-y-1.5 text-sm">
+                  <SelectField aria-label={uiText("Project")} value={filters.projectId ?? ""}
+                    onValueChange={(value) => changeFilters({ ...filters, projectId: value || undefined })}
+                    options={[
+                      { value: "", label: uiText("All projects") },
+                      { value: "none", label: uiText("No project") },
+                      ...projects.filter((project) => filters.includeArchived || !project.archivedAt).map((project) => ({
+                        value: project.id,
+                        label: project.archivedAt ? `${project.name} · ${uiText("Archived")}` : project.name,
+                        group: project.archivedAt ? uiText("Archived projects") : undefined,
+                      })),
+                    ]} />
+                </div>
+                <div className="space-y-1.5 text-sm">
                   <span className="block font-medium">{uiText("Status")}</span>
-                  <select aria-label={uiText("Status")} className="h-9 w-full rounded-md border bg-background px-2" value={filters.status ?? ""}
-                    onChange={(event) => changeFilters({ ...filters, status: (event.target.value || undefined) as BulkArchiveFilters["status"] })}>
-                    <option value="">{uiText("Completed and cancelled")}</option>
-                    <option value="done">{uiText("Completed")}</option>
-                    <option value="cancelled">{uiText("Cancelled")}</option>
-                  </select>
-                </label>
+                  <SelectField aria-label={uiText("Status")} value={filters.status ?? ""}
+                    onValueChange={(value) => changeFilters({
+                      ...filters, status: value === "done" || value === "cancelled" ? value : undefined,
+                    })}
+                    options={[
+                      { value: "", label: uiText("Completed and cancelled") },
+                      { value: "done", label: uiText("Completed") },
+                      { value: "cancelled", label: uiText("Cancelled") },
+                    ]} />
+                </div>
+              </div>
+              <div className="flex items-center gap-2 text-sm">
+                <Checkbox id={archivedOptionId} checked={!!filters.includeArchived} onCheckedChange={(checked) => {
+                  const includeArchived = checked === true;
+                  const projectIsArchived = projects.some((project) => project.id === filters.projectId && project.archivedAt);
+                  changeFilters({
+                    ...filters, includeArchived, projectId: !includeArchived && projectIsArchived ? undefined : filters.projectId,
+                  });
+                }} />
+                <label className="cursor-pointer" htmlFor={archivedOptionId}>{uiText("Include archived projects")}</label>
               </div>
               {groupsQuery.isPending ? <p className="text-sm text-muted-foreground">{uiText("Loading…")}</p>
                 : !groupsQuery.isError && groups.length === 0 ? <p className="text-sm text-muted-foreground">

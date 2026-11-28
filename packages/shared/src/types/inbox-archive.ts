@@ -14,6 +14,7 @@ export interface InboxArchiveResult {
 export interface BulkArchiveFilters {
   projectId?: string;
   status?: "done" | "cancelled";
+  includeArchived?: boolean;
 }
 
 export interface BulkArchiveGroup {

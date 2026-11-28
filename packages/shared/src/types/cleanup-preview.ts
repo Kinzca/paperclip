@@ -65,6 +65,7 @@ export interface ProjectSpaceUsage {
   projects: Array<{
     id: string;
     name: string;
+    archived: boolean;
     exclusiveBytes: number;
     sharedBytes: number;
     activeOrPaused: boolean;

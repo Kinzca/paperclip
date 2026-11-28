@@ -424,7 +424,11 @@ const inboxArchiveBodySchema = z
 const bulkArchiveFiltersSchema = z.object({
   projectId: z.union([z.string().uuid(), z.literal("none")]).optional(),
   status: z.enum(["done", "cancelled"]).optional(),
+  includeArchived: z.boolean().optional(),
 }).strict();
+const bulkArchiveQuerySchema = bulkArchiveFiltersSchema.extend({
+  includeArchived: z.enum(["true", "false"]).transform((value) => value === "true").optional(),
+});
 const bulkArchiveBodySchema = z.object({
   filters: bulkArchiveFiltersSchema,
   groups: z.array(z.object({
@@ -8399,7 +8403,7 @@ export function issueRoutes(
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
     if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Board user required");
-    const filters = bulkArchiveFiltersSchema.safeParse(req.query);
+    const filters = bulkArchiveQuerySchema.safeParse(req.query);
     if (!filters.success) throw badRequest("Invalid archive filters");
     res.json(await svc.listBulkArchiveGroups(companyId, req.actor.userId,
       await issueReadSqlCondition(db, req.actor), filters.data));

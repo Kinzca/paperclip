@@ -264,6 +264,7 @@ export const issuesApi = {
     const params = new URLSearchParams();
     if (filters.projectId) params.set("projectId", filters.projectId);
     if (filters.status) params.set("status", filters.status);
+    if (filters.includeArchived) params.set("includeArchived", "true");
     return api.get<BulkArchiveGroup[]>(`/companies/${companyId}/issues/bulk-archive?${params}`);
   },
   archiveBulkGroups: (companyId: string, filters: BulkArchiveFilters, groups: Array<{ id: string; taskIds: string[] }>) =>

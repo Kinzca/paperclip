@@ -7975,6 +7975,11 @@ export function issueService(db: Db) {
   function bulkArchiveRootFilter(filters: BulkArchiveFilters) {
     return and(visibleIssueCondition(),
       inArray(issues.status, filters.status ? [filters.status] : ["done", "cancelled"]),
+      filters.includeArchived ? undefined : notExists(
+        db.select({ id: projects.id }).from(projects).where(and(
+          eq(projects.id, issues.projectId), eq(projects.companyId, issues.companyId), isNotNull(projects.archivedAt),
+        )),
+      ),
       filters.projectId === "none" ? isNull(issues.projectId)
         : filters.projectId ? eq(issues.projectId, filters.projectId) : undefined);
   }

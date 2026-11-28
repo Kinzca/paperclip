@@ -86,7 +86,7 @@ export async function scanProjectDirectory(
 /** No file writes or cleanup operations are exposed by this inventory. */
 export async function companyProjectSpaceUsage(db: Db, companyId: string, readCondition: SQL, options: { expanded?: boolean } = {}): Promise<ProjectSpaceUsage> {
   const [projectRows, workspaceRows, executionRows, activityRows, attachments, logs] = await Promise.all([
-    db.select({ id: projects.id, name: projects.name, pausedAt: projects.pausedAt }).from(projects)
+    db.select({ id: projects.id, name: projects.name, pausedAt: projects.pausedAt, archivedAt: projects.archivedAt }).from(projects)
       .where(and(eq(projects.companyId, companyId), readCondition)).orderBy(projects.name),
     db.select({ projectId: projectWorkspaces.projectId, companyId: projectWorkspaces.companyId, cwd: projectWorkspaces.cwd })
       .from(projectWorkspaces).where(and(isNotNull(projectWorkspaces.cwd), sql`${projectWorkspaces.sourceType} IN ('local_path', 'non_git_path', 'git_repo')`)),
@@ -120,7 +120,7 @@ export async function companyProjectSpaceUsage(db: Db, companyId: string, readCo
     const roots = [...new Set(registered.filter((row) => row.companyId === companyId && row.projectId === project.id).map((row) => row.cwd!))].sort((a, b) => a.length - b.length);
     const activeOrPaused = !!project.pausedAt || activityRows.some((row) => row.projectId === project.id)
       || executionRows.some((row) => row.companyId === companyId && row.projectId === project.id && !["archived", "closed", "deleted"].includes(row.status));
-    const entry: ProjectSpaceUsage["projects"][number] = { id: project.id, name: project.name, activeOrPaused,
+    const entry: ProjectSpaceUsage["projects"][number] = { id: project.id, name: project.name, archived: project.archivedAt !== null, activeOrPaused,
       exclusiveBytes: 0, sharedBytes: 0, roots: [],
       registeredAttachmentBytes: attachments.find((row) => row.projectId === project.id)?.bytes ?? 0,
       registeredLogBytes: logs.find((row) => row.projectId === project.id)?.bytes ?? 0 };
