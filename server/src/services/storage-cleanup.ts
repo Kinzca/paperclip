@@ -12,6 +12,7 @@ import { invalidateStorageUsage } from "./storage-usage.js";
 
 const exec = promisify(execFile);
 const within = (file: string, root: string) => file === root || file.startsWith(root + path.sep);
+const cleanupReleaseName = /^(?:[a-f0-9]{12,40}|\.building-[a-f0-9]{12}\.interrupted-(?:\d{10}|\d{13}))$/;
 type Stamp = { path: string; dev: number; ino: number; size: number; mtimeMs: number; mode: number };
 type Plan = { owner: string; expires: number; items: StorageCleanupItem[]; stamps: Map<string, Stamp[]> };
 const plans = new Map<string, Plan>();
@@ -85,7 +86,7 @@ async function candidates(config: Config, db: Db): Promise<StorageCleanupInvento
           else if (stateStrings.some(value => value === entry.name || value === target || within(value, target)))
             reason = "当前、上一版本或部署状态仍引用此项";
           else if (registered.some(root => within(root, target) || within(target, root))) reason = "已登记工作区仍引用此目录";
-          else if (kind === "releases" && !/^[a-f0-9]{12,40}$/.test(entry.name)) reason = "未完成构建或未知版本目录";
+          else if (kind === "releases" && !cleanupReleaseName.test(entry.name)) reason = "未完成构建或未知版本目录";
           else if (kind === "checkpoints" && !/^\d+-[a-f0-9]{12,40}-to-[a-f0-9]{12,40}$/.test(entry.name)) reason = "未知检查点目录";
         }
         items.push({ id: `${kind}:${entry.name}`, kind, name: entry.name, path: target,

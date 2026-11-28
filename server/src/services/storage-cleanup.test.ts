@@ -7,12 +7,12 @@ import type { Config } from "../config.js";
 import { withBackupDirectoryLock } from "@paperclipai/db";
 import { previewStorageCleanup, executeStorageCleanup, storageCleanupInventory } from "./storage-cleanup.js";
 
-const processScan = vi.hoisted(() => ({ referenced: false }));
+const processScan = vi.hoisted(() => ({ referenced: "" }));
 vi.mock("node:child_process", async importOriginal => {
   const actual = await importOriginal<typeof import("node:child_process")>();
   const { promisify } = await import("node:util");
   const fake = Object.assign(vi.fn(), { [promisify.custom]: async (command: string) => {
-    if (command === "ps") return { stdout: processScan.referenced ? process.env.PAPERCLIP_LOCAL_DIR + "/releases/cccccccccccc/runtime" : "", stderr: "" };
+    if (command === "ps") return { stdout: processScan.referenced, stderr: "" };
     throw Object.assign(new Error("no open files"), { code: 1, stdout: "", stderr: "" });
   } });
   return { ...actual, execFile: fake };
@@ -43,7 +43,7 @@ beforeEach(async () => {
   const library = path.join(root, "lock.mjs");
   await writeFile(library, 'import fs from "node:fs"; export function lock(root) { const file=root+"/deployment.lock"; fs.writeFileSync(file,"locked",{flag:"wx"}); return ()=>fs.unlinkSync(file); }');
   vi.stubEnv("PAPERCLIP_RELEASE_LIB", library);
-  audit.mockClear(); processScan.referenced = false;
+  audit.mockClear(); processScan.referenced = "";
 });
 afterEach(async () => { vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); });
 
@@ -93,11 +93,34 @@ describe("explicit storage deletion boundaries", () => {
   });
   it("protects process references; deletes an unreferenced selected release", async () => {
     const plan = await previewStorageCleanup(config, db, [releaseId], "user");
-    processScan.referenced = true;
+    processScan.referenced = path.join(plan.items[0].path, "runtime");
     expect((await executeStorageCleanup(config, db, plan.token, "user", audit)).results[0].status).toBe("failed");
-    processScan.referenced = false;
+    processScan.referenced = "";
     const next = await previewStorageCleanup(config, db, [releaseId], "user");
     expect((await executeStorageCleanup(config, db, next.token, "user", audit)).results[0].status).toBe("deleted");
+  });
+  it("cleans interrupted builds after process checks while protecting active staging and unknown directories", async () => {
+    const interrupted = ".building-aaaaaaaaaaaa.interrupted-1795855942";
+    const staging = ".building-aaaaaaaaaaaa";
+    const unknown = `${interrupted}.backup`;
+    for (const name of [interrupted, staging, unknown]) {
+      const directory = path.join(root, "releases", name);
+      await mkdir(directory);
+      await writeFile(path.join(directory, "program.js"), name);
+    }
+    for (const name of [staging, unknown]) {
+      await expect(previewStorageCleanup(config, db, [`releases:${name}`], "user")).rejects.toThrow("未完成构建或未知版本目录");
+    }
+    const ids = [`releases:${interrupted}`];
+    const plan = await previewStorageCleanup(config, db, ids, "user");
+    processScan.referenced = path.join(plan.items[0].path, "program.js");
+    expect((await executeStorageCleanup(config, db, plan.token, "user", audit)).results[0].status).toBe("failed");
+    processScan.referenced = "";
+    const next = await previewStorageCleanup(config, db, ids, "user");
+    expect((await executeStorageCleanup(config, db, next.token, "user", audit)).results[0].status).toBe("deleted");
+    for (const name of [staging, unknown]) {
+      expect(await readFile(path.join(root, "releases", name, "program.js"), "utf8")).toBe(name);
+    }
   });
   it("expires previews and retains a backup replaced with a symlink", async () => {
     const plan = await previewStorageCleanup(config, db, [oldId], "user");
