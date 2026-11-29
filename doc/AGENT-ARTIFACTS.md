@@ -34,6 +34,14 @@ as an uploaded file.
 
 ## Legacy adapters
 
+On the local Antigravity adapter, enable **Attach images to assigned tasks**
+for an agent that needs to return generated images. In a standard assigned
+task, that agent can call the served `attach_image` tool with the basename
+returned by Antigravity or the ID of an existing image attachment the run can
+read. The tool submits the file to the current task's normal attachment
+endpoint using the run's credentials. It supports JPEG, PNG, and WebP. The
+agent can link the returned `contentPath` in its handoff.
+
 Use Bash to run the helper bundled with the Paperclip skill from the repo root; installed skill files may not retain executable permissions:
 
 ```sh

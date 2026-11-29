@@ -133,6 +133,12 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
         { value: "request-approval", label: "Request Paperclip approval" },
         { value: "deny-all", label: "Deny requests" },
       ],
+    }, {
+      key: "antigravityImageAttachments",
+      label: "Attach images to assigned tasks",
+      type: "toggle",
+      default: false,
+      hint: "Allow the isolated local session to attach its generated images using the current task's authority.",
     }],
   }),
   async testEnvironment(ctx) {
@@ -193,7 +199,10 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
     const servers = ctx.runtimeMcp?.getServers() ?? [];
     const taskServer = allowsAntigravityTaskTools(ctx.config.permissionMode) &&
       servers.find(server => server.connectionId === ANTIGRAVITY_TASK_MCP_CONNECTION);
-    const binding = taskServer ? openAntigravityTaskServer(ctx.runId) : null;
+    const imageDirectory = ctx.config.antigravityImageAttachments === true && !workspaceWrites && !profile.args.length
+      ? path.join(profile.home, ".gemini", "antigravity-cli", "brain")
+      : undefined;
+    const binding = taskServer ? openAntigravityTaskServer(ctx.runId, imageDirectory) : null;
     try {
       let runtimeMcp = ctx.runtimeMcp;
       let context = ctx.context;
@@ -210,6 +219,9 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
             "Call the assigned Paperclip MCP tools directly by their names below when offered.",
             `Read the task with mcp_${binding.name}_get_task_context and mcp_${binding.name}_get_task_history. Check out the task with mcp_${binding.name}_start_task.`,
             `Post progress with mcp_${binding.name}_report_progress and save long reports with mcp_${binding.name}_write_document.`,
+            ...(imageDirectory ? [
+              `Attach generated images before finishing with mcp_${binding.name}_attach_image. Pass the basename returned by the built-in image generator, not its absolute path.`,
+            ] : []),
             `Hand off with mcp_${binding.name}_request_review when human review is required, or mcp_${binding.name}_finish_task when permitted. Include a concise summary.`,
             "Use these tools even when the assignment requires read-only workspace access. The tool server provides no MCP resources to list. Shell or HTTP commands cannot update the task from the workspace sandbox.",
           ].join(" "),
@@ -217,6 +229,12 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
       }
       return await executeAcpx({
         ...ctx,
+        ...(binding && imageDirectory ? {
+          onLog: async (stream, chunk) => {
+            if (stream === "stdout") binding.observeSession(chunk);
+            await ctx.onLog(stream, chunk);
+          },
+        } : {}),
         context,
         runtimeMcp,
         config: {

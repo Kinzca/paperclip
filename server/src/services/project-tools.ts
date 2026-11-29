@@ -2,6 +2,7 @@ import { projectDiscoverySchema, createProjectSchema, createIssueSchema, issueDo
 import { z } from "zod";
 import { CAPABILITY_SEMANTIC_TOOL_CATALOG } from "../vendor/paperclip-runner/index.js";
 import { badRequest } from "../errors.js";
+import { antigravityImageAttachmentArguments } from "./native-runtime/antigravity-image-attachments.js";
 
 export const PROJECT_TOOL_NAMES = ["create_project", "list_project_repositories", "list_projects"];
 
@@ -22,13 +23,19 @@ const antigravityTaskSchemas = {
 type AntigravityTaskTool = keyof typeof antigravityTaskSchemas;
 export const ANTIGRAVITY_TASK_TOOL_NAMES = Object.keys(antigravityTaskSchemas) as AntigravityTaskTool[];
 
-export function antigravityTaskToolDefinitions(workMode: string) {
-  return ANTIGRAVITY_TASK_TOOL_NAMES
+export function antigravityTaskToolDefinitions(workMode: string, attachImages = false) {
+  const tools: Array<{ name: string; description: string | undefined; inputSchema: object }> = ANTIGRAVITY_TASK_TOOL_NAMES
     .filter(name => workMode === "standard" || name === "get_task_context" || name === "get_task_history")
     .map(name => ({ name, description: name === "start_task" ? "Check out the currently assigned task before working."
       : CAPABILITY_SEMANTIC_TOOL_CATALOG.find(tool => tool.operationId === name)?.description,
     inputSchema: z.toJSONSchema(antigravityTaskSchemas[name], { io: "input" }),
     }));
+  if (attachImages && workMode === "standard") tools.push({
+    name: "attach_image",
+    description: "Attach a generated JPEG, PNG, or WebP from this Antigravity session by filename, or reuse an authorized Paperclip image by sourceAttachmentId. The destination is the current assigned task.",
+    inputSchema: z.toJSONSchema(antigravityImageAttachmentArguments, { io: "input" }),
+  });
+  return tools;
 }
 export function projectToolDefinitions(workMode: string, includeTask = false, includeCompletion = false) {
   return CAPABILITY_SEMANTIC_TOOL_CATALOG.filter(tool =>
@@ -98,7 +105,7 @@ export async function callProjectTool(input: {
 
 /** Only the authenticated run supplies task identity, and normal issue routes own all mutations. */
 export async function callAntigravityTaskTool(input: {
-  name: AntigravityTaskTool;
+  name: string;
   arguments: unknown;
   apiUrl: string;
   token: string;
@@ -148,6 +155,8 @@ export async function callAntigravityTaskTool(input: {
       body = { status, comment: summary, expectedUpdatedAt: input.updatedAt };
       break;
     }
+    default:
+      throw badRequest("Unknown assigned task tool");
   }
   const response = await fetch(`${input.apiUrl.replace(/\/+$/, "").replace(/\/api$/, "")}/api${path}`, {
     method,

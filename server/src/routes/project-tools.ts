@@ -5,7 +5,8 @@ import { projectToolContext } from "../services/project-tool-context.js";
 import { antigravityTaskToolDefinitions, callAntigravityTaskTool, callProjectTool, projectToolDefinitions } from "../services/project-tools.js";
 import { assertCompanyAccess } from "./authz.js";
 import { forbidden } from "../errors.js";
-import { allowsAntigravityTaskTools, bindAntigravityTaskTools } from "../services/native-runtime/antigravity-task-permissions.js";
+import { allowsAntigravityTaskTools, antigravityImageSession, bindAntigravityTaskTools } from "../services/native-runtime/antigravity-task-permissions.js";
+import { antigravityImageAttachmentArguments, attachAntigravityImage } from "../services/native-runtime/antigravity-image-attachments.js";
 
 /** Mounted after actor middleware; connection-scoped tokens cannot authenticate here. */
 export function projectToolRoutes(db: Db) {
@@ -32,7 +33,8 @@ export function projectToolRoutes(db: Db) {
           context.issue.assigneeAgentId !== context.run.agentId) {
         throw forbidden("Assigned-task tools require the current Antigravity assignee");
       }
-      const tools = antigravityTaskToolDefinitions(context.issue.workMode);
+      const images = agent.adapterConfig?.antigravityImageAttachments === true ? antigravityImageSession(context.run.id) : undefined;
+      const tools = antigravityTaskToolDefinitions(context.issue.workMode, Boolean(images));
       if (!bindAntigravityTaskTools(context.run.id, req.query.namespace,
         method === "tools/list" ? tools.map(tool => tool.name) : undefined)) {
         throw forbidden("The assigned-task tool server is not bound to this run");
@@ -43,9 +45,20 @@ export function projectToolRoutes(db: Db) {
         if (!tool) throw forbidden("Tool is unavailable for the assigned task");
         const apiUrl = process.env.PAPERCLIP_API_URL;
         if (!apiUrl) throw new Error("Paperclip API origin is unavailable");
+        const token = req.header("authorization")!.replace(/^Bearer\s+/i, "");
+        if (tool.name === "attach_image") {
+          if (!images?.sessionId || context.issue.status !== "in_progress") {
+            throw forbidden("Image attachments require an active Antigravity session on an in-progress assigned task");
+          }
+          const result = await attachAntigravityImage({
+            source: antigravityImageAttachmentArguments.parse(params.arguments),
+            session: { directory: images.directory, sessionId: images.sessionId },
+            apiUrl, token, companyId: context.run.companyId, issueId: context.issue.id,
+          });
+          return send({ content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result });
+        }
         const result = await callAntigravityTaskTool({
-          name: tool.name, arguments: params.arguments ?? {}, apiUrl,
-          token: req.header("authorization")!.replace(/^Bearer\s+/i, ""),
+          name: tool.name, arguments: params.arguments ?? {}, apiUrl, token,
           issueId: context.issue.id, agentId: context.run.agentId,
           status: context.issue.status, updatedAt: context.issue.updatedAt.toISOString(),
         });

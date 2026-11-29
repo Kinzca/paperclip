@@ -7,17 +7,35 @@ export function allowsAntigravityTaskTools(permissionMode: unknown): boolean {
     permissionMode === "approve-paperclip" || permissionMode === "approve-workspace";
 }
 
-const activeTaskServers = new Map<string, { name: string; advertised: ReadonlySet<string> }>();
+type ImageSession = { directory: string; sessionId?: string };
+const activeTaskServers = new Map<string, {
+  name: string;
+  advertised: ReadonlySet<string>;
+  images?: ImageSession;
+}>();
 
-export function openAntigravityTaskServer(runId: string) {
-  const server = { name: `paperclip_task_${randomBytes(9).toString("hex")}`, advertised: new Set<string>() };
+export function openAntigravityTaskServer(runId: string, imageDirectory?: string) {
+  const images: ImageSession | undefined = imageDirectory ? { directory: imageDirectory } : undefined;
+  const server = { name: `paperclip_task_${randomBytes(9).toString("hex")}`, advertised: new Set<string>(), images };
   activeTaskServers.set(runId, server);
   return {
     name: server.name,
+    observeSession(chunk: string) {
+      if (!images || images.sessionId || !chunk.startsWith('{"type":"acpx.session",')) return;
+      const event = JSON.parse(chunk);
+      if (event.agent === "antigravity" && typeof event.acpSessionId === "string" &&
+          /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(event.acpSessionId)) {
+        images.sessionId = event.acpSessionId;
+      }
+    },
     close() {
       if (activeTaskServers.get(runId) === server) activeTaskServers.delete(runId);
     },
   };
+}
+
+export function antigravityImageSession(runId: string) {
+  return activeTaskServers.get(runId)?.images;
 }
 
 export function bindAntigravityTaskTools(runId: string, namespace: unknown, advertisedNames?: readonly string[]) {
