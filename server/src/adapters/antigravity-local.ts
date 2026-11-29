@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { createAcpxEngineExecutor } from "@paperclipai/adapter-utils/acpx-engine/execute";
@@ -165,6 +165,7 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
     });
     const profile = accountProfile(ctx.agent.companyId, target?.kind);
     const workspaceWrites = ctx.config.permissionMode === "approve-workspace";
+    const workspaceArgs: string[] = [];
     if (workspaceWrites) {
       const directory = path.join(profile.home, ".gemini", "antigravity-cli", workspaceProfile);
       const settings = path.join(directory, "settings.json");
@@ -174,6 +175,16 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
       }
       if (readFileSync(settings, "utf8") !== workspaceSettings) {
         throw new Error("The managed Antigravity workspace settings have changed. Restore the Paperclip profile before running this agent.");
+      }
+      workspaceArgs.push("--sandbox", "--cli_dir_name", workspaceProfile);
+      const workspace = parseObject(ctx.context.paperclipWorkspace);
+      if (workspace.workspaceId && typeof workspace.cwd === "string" && path.isAbsolute(workspace.cwd)) {
+        const workDir = path.join(realpathSync(workspace.cwd), "work");
+        // ACP file tools know the session cwd. Register the scratch directory
+        // explicitly for the terminal sandbox, without following a work symlink.
+        if (lstatSync(workDir, { throwIfNoEntry: false })?.isDirectory()) {
+          workspaceArgs.push("--add-dir", workDir);
+        }
       }
     }
     const env = Object.fromEntries(Object.entries(parseObject(ctx.config.env)).filter(([key]) => !accountEnvKeys.test(key)));
@@ -211,8 +222,7 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
           agent: "antigravity",
           agentCommand: [
             "agy", "acp", "--process-per-session",
-            ...(workspaceWrites ? ["--sandbox", "--cli_dir_name", workspaceProfile] : []),
-            ...profile.args.map(shellQuote),
+            ...[...workspaceArgs, ...profile.args].map(shellQuote),
           ].join(" "),
           stateDir: undefined,
           warmHandleIdleMs: 0,
