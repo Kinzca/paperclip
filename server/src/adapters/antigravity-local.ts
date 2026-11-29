@@ -165,7 +165,6 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
     });
     const profile = accountProfile(ctx.agent.companyId, target?.kind);
     const workspaceWrites = ctx.config.permissionMode === "approve-workspace";
-    const workspaceArgs: string[] = [];
     if (workspaceWrites) {
       const directory = path.join(profile.home, ".gemini", "antigravity-cli", workspaceProfile);
       const settings = path.join(directory, "settings.json");
@@ -176,18 +175,21 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
       if (readFileSync(settings, "utf8") !== workspaceSettings) {
         throw new Error("The managed Antigravity workspace settings have changed. Restore the Paperclip profile before running this agent.");
       }
-      workspaceArgs.push("--sandbox", "--cli_dir_name", workspaceProfile);
+    }
+    const env = Object.fromEntries(Object.entries(parseObject(ctx.config.env)).filter(([key]) => !accountEnvKeys.test(key)));
+    if (workspaceWrites && process.platform === "darwin") {
       const workspace = parseObject(ctx.context.paperclipWorkspace);
-      if (workspace.workspaceId && typeof workspace.cwd === "string" && path.isAbsolute(workspace.cwd)) {
-        const workDir = path.join(realpathSync(workspace.cwd), "work");
-        // ACP file tools know the session cwd. Register the scratch directory
-        // explicitly for the terminal sandbox, without following a work symlink.
+      const agentHome = workspace.agentHomeForPermissions ?? workspace.agentHome;
+      if (workspace.workspaceId && typeof workspace.cwd === "string" &&
+          path.isAbsolute(workspace.cwd) && workspace.cwd !== agentHome) {
+        const workDir = path.join(workspace.cwd, "work");
         if (lstatSync(workDir, { throwIfNoEntry: false })?.isDirectory()) {
-          workspaceArgs.push("--add-dir", workDir);
+          // Antigravity's macOS terminal sandbox makes its process temp root writable.
+          // Use the registered scratch directory and leave Paperclip's run scratch intact.
+          env.TMPDIR = path.join(realpathSync(workspace.cwd), "work");
         }
       }
     }
-    const env = Object.fromEntries(Object.entries(parseObject(ctx.config.env)).filter(([key]) => !accountEnvKeys.test(key)));
     const servers = ctx.runtimeMcp?.getServers() ?? [];
     const taskServer = allowsAntigravityTaskTools(ctx.config.permissionMode) &&
       servers.find(server => server.connectionId === ANTIGRAVITY_TASK_MCP_CONNECTION);
@@ -222,7 +224,8 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
           agent: "antigravity",
           agentCommand: [
             "agy", "acp", "--process-per-session",
-            ...[...workspaceArgs, ...profile.args].map(shellQuote),
+            ...(workspaceWrites ? ["--sandbox", "--cli_dir_name", workspaceProfile] : []),
+            ...profile.args.map(shellQuote),
           ].join(" "),
           stateDir: undefined,
           warmHandleIdleMs: 0,
