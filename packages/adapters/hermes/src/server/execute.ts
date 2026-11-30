@@ -1,3 +1,4 @@
+import { formatRunDeadlineTimeout } from "@paperclipai/adapter-utils/deadline-controller";
 /**
  * Server-side execution logic for the Hermes Agent adapter.
  *
@@ -342,7 +343,7 @@ export async function execute(
   // ── Resolve configuration ──────────────────────────────────────────────
   const hermesCmd = resolveHermesCommand(config);
   const model = cfgString(config.model) || DEFAULT_MODEL;
-  const timeoutSec = cfgNumber(config.timeoutSec) || DEFAULT_TIMEOUT_SEC;
+  const timeoutSec = cfgNumber(config.timeoutSec) ?? DEFAULT_TIMEOUT_SEC;
   const graceSec = cfgNumber(config.graceSec) || DEFAULT_GRACE_SEC;
   const maxTurns = cfgNumber(config.maxTurnsPerRun);
   const toolsets = cfgString(config.toolsets) || cfgStringArray(config.enabledToolsets)?.join(",");
@@ -566,6 +567,7 @@ export async function execute(
   };
 
   const result = await runChildProcess(ctx.runId, hermesCmd, args, {
+    deadlineControl: ctx.deadlineControl,
     cwd,
     env,
     timeoutSec,
@@ -590,11 +592,14 @@ export async function execute(
     exitCode: result.exitCode,
     signal: result.signal,
     timedOut: result.timedOut,
+    ...(result.timeoutMetadata ? { timeoutMetadata: result.timeoutMetadata } : {}),
     provider: resolvedProvider,
     model,
   };
 
-  if (parsed.errorMessage) {
+  if (result.timedOut && result.timeoutMetadata?.extensionOutcome) {
+    executionResult.errorMessage = formatRunDeadlineTimeout(result.timeoutMetadata);
+  } else if (parsed.errorMessage) {
     executionResult.errorMessage = parsed.errorMessage;
   } else if (!result.timedOut && typeof result.exitCode === "number" && result.exitCode !== 0) {
     executionResult.errorMessage = `Hermes exited with code ${result.exitCode}`;

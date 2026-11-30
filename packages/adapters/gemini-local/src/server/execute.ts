@@ -1,3 +1,5 @@
+import { formatRunDeadlineTimeout } from "@paperclipai/adapter-utils/deadline-controller";
+import type { RunProcessResult } from "@paperclipai/adapter-utils/server-utils";
 import { createProviderStoppedBoundary } from "@paperclipai/adapter-utils/provider-stopped-boundary";
 import { createUsageCheckpointLog } from "@paperclipai/adapter-utils/usage-checkpoint";
 import fs from "node:fs/promises";
@@ -649,6 +651,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       return { usage: parsed.usage, costUsd: parsed.costUsd, usageBasis: "per_run", provider: "google", biller: "google", billingType, model, complete: parsed.resultEvent !== null };
     });
     const proc = await runAdapterExecutionTargetProcess(runId, runtimeExecutionTarget, command, args, {
+      deadlineControl: ctx.deadlineControl,
       onProcessStopped: providerStop.beginInvocation(),
       cwd,
       env: invocationEnv,
@@ -669,14 +672,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
   const toResult = (
     attempt: {
-      proc: {
-        exitCode: number | null;
-        signal: string | null;
-        timedOut: boolean;
-        stdout: string;
-        stderr: string;
-        errorCode?: string | null;
-      };
+      proc: RunProcessResult;
       parsed: ReturnType<typeof parseGeminiJsonl>;
     },
     clearSessionOnMissingSession = false,
@@ -692,6 +688,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     if (attempt.proc.timedOut) {
       return {
         exitCode: attempt.proc.exitCode,
+        ...(attempt.proc.timeoutMetadata ? { timeoutMetadata: attempt.proc.timeoutMetadata } : {}),
         signal: attempt.proc.signal,
         timedOut: true,
         usageComplete: attempt.parsed.resultEvent !== null,
@@ -702,7 +699,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
           model,
           billingType,
           costUsd: attempt.parsed.costUsd,
-        errorMessage: `Timed out after ${timeoutSec}s`,
+        errorMessage: attempt.proc.timeoutMetadata ? formatRunDeadlineTimeout(attempt.proc.timeoutMetadata) : `Timed out after ${timeoutSec}s`,
         errorCode: authMeta.requiresAuth
           ? "gemini_auth_required"
           : networkUnavailable
@@ -756,6 +753,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
     return {
       exitCode: attempt.proc.exitCode,
+      ...(attempt.proc.timeoutMetadata ? { timeoutMetadata: attempt.proc.timeoutMetadata } : {}),
       signal: attempt.proc.signal,
       timedOut: false,
       usageComplete: attempt.parsed.resultEvent !== null,

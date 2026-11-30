@@ -1,9 +1,13 @@
+import type { AdapterExecutionTimeoutMetadata } from "@paperclipai/adapter-utils";
+
 export type HeartbeatRunOutcome = "succeeded" | "interrupted" | "failed" | "cancelled" | "timed_out";
 
 export type HeartbeatRunStopReason =
   | "completed"
   | "interrupted"
   | "timeout"
+  | "timeout_extension_denied"
+  | "timeout_extension_expired"
   | "cancelled"
   | "budget_paused"
   | "paused"
@@ -22,6 +26,7 @@ export interface HeartbeatRunTimeoutPolicy {
 export interface HeartbeatRunStopMetadata extends HeartbeatRunTimeoutPolicy {
   stopReason: HeartbeatRunStopReason;
   timeoutFired: boolean;
+  timeoutMetadata?: AdapterExecutionTimeoutMetadata;
 }
 
 function readFiniteNumber(value: unknown): number | null {
@@ -70,7 +75,7 @@ export function resolveHeartbeatRunTimeoutPolicy(
   const hasTimeoutSec = hasOwn(config, "timeoutSec");
   const defaultTimeoutSec = defaultTimeoutSecForAdapter(adapterType);
   const rawTimeoutSec = hasTimeoutSec ? readFiniteNumber(config.timeoutSec) : defaultTimeoutSec;
-  const timeoutSec = Math.max(0, Math.floor(rawTimeoutSec ?? defaultTimeoutSec));
+  const timeoutSec = Math.max(0, rawTimeoutSec ?? defaultTimeoutSec);
 
   return {
     effectiveTimeoutSec: timeoutSec,
@@ -88,7 +93,12 @@ export function inferHeartbeatRunStopReason(input: {
   if (input.outcome === "interrupted") return "interrupted";
   const maxTurnStopReason = normalizeMaxTurnStopReason(input.errorCode);
   if (maxTurnStopReason) return maxTurnStopReason;
-  if (input.outcome === "timed_out") return "timeout";
+  if (input.outcome === "timed_out") {
+    if (input.errorCode === "timeout_extension_denied" || input.errorCode === "timeout_extension_expired") {
+      return input.errorCode;
+    }
+    return "timeout";
+  }
   if (input.outcome === "failed" && input.errorCode === "unmanaged_background_task_stopped") return "unmanaged_background_task_stopped";
   if (input.outcome === "failed" && input.errorCode === "process_lost") return "process_lost";
   if (input.outcome === "cancelled") {
@@ -101,6 +111,7 @@ export function inferHeartbeatRunStopReason(input: {
 }
 
 export function buildHeartbeatRunStopMetadata(input: {
+  timeoutMetadata?: AdapterExecutionTimeoutMetadata;
   adapterType: string;
   adapterConfig: Record<string, unknown> | null | undefined;
   outcome: HeartbeatRunOutcome;
@@ -112,7 +123,8 @@ export function buildHeartbeatRunStopMetadata(input: {
   return {
     ...timeoutPolicy,
     stopReason,
-    timeoutFired: stopReason === "timeout",
+    timeoutFired: input.outcome === "timed_out",
+    ...(input.timeoutMetadata ? { timeoutMetadata: input.timeoutMetadata } : {}),
   };
 }
 
@@ -137,12 +149,14 @@ export function mergeHeartbeatRunStopMetadata(
       };
     }
   }
+  const timeout = metadata.timeoutMetadata;
   return {
     ...(resultJson ?? {}),
+    ...(timeout ? { timeoutMetadata: timeout } : {}),
     stopReason: existingMaxTurnStopReason ?? metadata.stopReason,
-    effectiveTimeoutSec: timeoutPolicy.effectiveTimeoutSec,
-    timeoutConfigured: timeoutPolicy.timeoutConfigured,
-    timeoutSource: timeoutPolicy.timeoutSource,
+    effectiveTimeoutSec: timeout?.effectiveTimeoutSec ?? timeoutPolicy.effectiveTimeoutSec,
+    timeoutConfigured: timeout ? !timeout.unlimited : timeoutPolicy.timeoutConfigured,
+    timeoutSource: timeout?.unlimited ? "unlimited" : timeoutPolicy.timeoutSource,
     timeoutFired: metadata.timeoutFired,
     ...(metadata.effectiveTimeoutMs != null ? { effectiveTimeoutMs: metadata.effectiveTimeoutMs } : {}),
   };

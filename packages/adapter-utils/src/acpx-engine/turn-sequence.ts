@@ -11,6 +11,9 @@
 // each step; the sequence owns only the order, the timer, and the abort signal.
 // This keeps the sequence free of the engine's private run state.
 
+import { createRunDeadlineController, formatRunDeadlineTimeout, readRunDeadlineTimeoutMetadata } from "../deadline-controller.js";
+import type { RunDeadlineController } from "../deadline-controller.js";
+import type { AdapterDeadlineControl, AdapterExecutionTimeoutMetadata } from "../types.js";
 import type { TurnCompletion } from "./run-contracts.js";
 
 /**
@@ -28,11 +31,12 @@ export interface StartedTurn {
  * error and the phase it failed in. Both carry the wall-clock timeout flag.
  */
 export type TurnFinalizeInput<TTerminal> =
-  | { readonly kind: "terminal"; readonly terminal: TTerminal; readonly timedOut: boolean }
+  | { readonly kind: "terminal"; readonly terminal: TTerminal; readonly timeoutMetadata?: AdapterExecutionTimeoutMetadata; readonly timedOut: boolean }
   | {
       readonly kind: "error";
       readonly error: unknown;
       readonly phase: "prepare_turn" | "turn";
+      readonly timeoutMetadata?: AdapterExecutionTimeoutMetadata;
       readonly timedOut: boolean;
     };
 
@@ -44,6 +48,7 @@ export type TurnFinalizeInput<TTerminal> =
  */
 export interface TurnSteps<TTerminal> {
   readonly signal?: AbortSignal;
+  readonly deadlineControl?: AdapterDeadlineControl;
   /** The wall-clock timeout, in milliseconds, or undefined for no timeout. */
   readonly timeoutMs: number | undefined;
   /** The message the timeout cancel carries. */
@@ -55,7 +60,7 @@ export interface TurnSteps<TTerminal> {
   /** Start the turn with the run's six inputs. The sequence adds the signal and the timeout. */
   turnStart(signal: AbortSignal, timeoutMs: number | undefined): StartedTurn;
   /** Relay the turn events and return the terminal result. */
-  eventRelay(turn: StartedTurn): Promise<TTerminal>;
+  eventRelay(turn: StartedTurn, recordActivity: () => void): Promise<TTerminal>;
   /** Map a terminal result or a step error to a `TurnCompletion`. Must not reject. */
   turnFinalize(input: TurnFinalizeInput<TTerminal>): Promise<TurnCompletion>;
 }
@@ -67,7 +72,17 @@ export interface TurnSteps<TTerminal> {
  */
 export async function runTurn<TTerminal>(steps: TurnSteps<TTerminal>): Promise<TurnCompletion> {
   const controller = new AbortController();
-  let timeout: ReturnType<typeof setTimeout> | null = null;
+  let deadline: RunDeadlineController | undefined;
+  let detach: (() => void) | undefined;
+  const settleDeadline = () => {
+    deadline?.dispose();
+    detach?.();
+    detach = undefined;
+    const metadata = steps.deadlineControl && deadline
+      ? readRunDeadlineTimeoutMetadata(deadline.snapshot(), timedOut)
+      : undefined;
+    return metadata ? { timeoutMetadata: metadata } : {};
+  };
   let timedOut = false;
   let started: StartedTurn | null = null;
   // `turnStarted` separates a pre-turn preparation failure from a running-turn
@@ -94,25 +109,34 @@ export async function runTurn<TTerminal>(steps: TurnSteps<TTerminal>): Promise<T
     // The sequence owns the wall-clock timer. On a timeout it marks the run timed
     // out, aborts the shared signal, and cancels the started turn. The cancel
     // no-ops before `turnStart` returns, because `started` is still null.
-    if (steps.timeoutMs !== undefined) {
-      timeout = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-        void started?.cancel(steps.timeoutMessage).catch(() => {});
-      }, steps.timeoutMs);
+    if (steps.deadlineControl || (steps.timeoutMs ?? 0) > 0) {
+      deadline = createRunDeadlineController({
+        ...steps.deadlineControl,
+        timeoutSec: (steps.timeoutMs ?? 0) / 1000,
+        leadSec: steps.deadlineControl?.policy?.leadSec,
+        maxExtensions: steps.deadlineControl?.policy?.maxExtensions,
+        approachingWarningEnabled: steps.deadlineControl?.policy?.enabled,
+        onExpire: (snapshot) => {
+          timedOut = true;
+          const metadata = steps.deadlineControl && readRunDeadlineTimeoutMetadata(snapshot, true);
+          controller.abort();
+          void started?.cancel(metadata?.extensionOutcome ? formatRunDeadlineTimeout(metadata) : steps.timeoutMessage).catch(() => {});
+          steps.deadlineControl?.onExpire?.(snapshot);
+        },
+      });
+      detach = steps.deadlineControl?.attachController(deadline);
     }
-    started = steps.turnStart(controller.signal, steps.timeoutMs);
+    started = steps.turnStart(controller.signal, steps.deadlineControl ? undefined : steps.timeoutMs);
     if (steps.signal?.aborted) cancel();
     turnStarted = true;
-    const terminal = await steps.eventRelay(started);
+    const terminal = await steps.eventRelay(started, () => deadline?.recordActivity());
     if (cancellation) await cancellation;
-    if (timeout) clearTimeout(timeout);
-    return await steps.turnFinalize({ kind: "terminal", terminal, timedOut });
+    return await steps.turnFinalize({ kind: "terminal", terminal, timedOut, ...settleDeadline() });
   } catch (error) {
-    if (timeout) clearTimeout(timeout);
     const phase: "prepare_turn" | "turn" = turnStarted ? "turn" : "prepare_turn";
-    return await steps.turnFinalize({ kind: "error", error, phase, timedOut });
+    return await steps.turnFinalize({ kind: "error", error, phase, timedOut, ...settleDeadline() });
   } finally {
+    settleDeadline();
     steps.signal?.removeEventListener("abort", cancel);
   }
 }

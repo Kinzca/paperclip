@@ -1,3 +1,4 @@
+import type { RunDeadlineController, RunDeadlineControllerOptions, RunDeadlineExtensionOutcome } from "./deadline-controller.js";
 // ---------------------------------------------------------------------------
 // Minimal adapter-facing interfaces (no drizzle dependency)
 // ---------------------------------------------------------------------------
@@ -6,7 +7,7 @@ import type { SshRemoteExecutionSpec } from "./ssh.js";
 import type { AdapterExecutionTarget } from "./execution-target.js";
 import type { RuntimeStatusSink } from "./runtime-progress.js";
 import type { AdapterExecutionPhaseSink } from "./execution-phase.js";
-import type { ExecutionContinuationEnvelope, NativeFinalizationResult } from "@paperclipai/shared";
+import type { AdapterTimeoutExtensionPolicy, ExecutionContinuationEnvelope, NativeFinalizationResult } from "@paperclipai/shared";
 
 export interface AdapterAgent {
   id: string;
@@ -99,7 +100,22 @@ export type AdapterExecutionErrorFamily =
   | "refresh_token_expired"
   | "refresh_token_invalidated";
 
+export interface AdapterDeadlineControl extends Pick<RunDeadlineControllerOptions, "onApproachingTimeout" | "onBeforeExpire" | "onSoftWrapUp"> {
+  attachController: (controller: RunDeadlineController) => () => void;
+  onExpire?: RunDeadlineControllerOptions["onExpire"];
+  policy?: AdapterTimeoutExtensionPolicy;
+}
+
+export interface AdapterExecutionTimeoutMetadata {
+  initialTimeoutSec: number;
+  effectiveTimeoutSec: number;
+  extensionsGranted: number;
+  unlimited: boolean;
+  extensionOutcome: RunDeadlineExtensionOutcome | null;
+}
+
 export interface AdapterExecutionResult {
+  timeoutMetadata?: AdapterExecutionTimeoutMetadata;
   /** Positive evidence for retrying bootstrap; absent evidence never authorizes replay. */
   executionRecovery?: { kind: "bootstrap"; providerWorkStarted: false }
     | { kind: "quota_limited"; actionOutcomes: "settled" } | {
@@ -237,6 +253,7 @@ export interface AgentRuntimeIdentity {
 }
 
 export interface AdapterExecutionContext {
+  deadlineControl?: AdapterDeadlineControl;
   /** Server-owned credentials. Never persist this object or merge it into config. */
   agentIdentity?: AgentRuntimeIdentity;
   /** Synchronous, content-free diagnostic scope; never stop or collection authority. */

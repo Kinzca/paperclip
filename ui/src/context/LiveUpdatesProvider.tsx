@@ -1736,6 +1736,22 @@ function handleLiveEvent(
     return;
   }
 
+  if (
+    event.type === "heartbeat.run.timeout_extension_requested" ||
+    event.type === "heartbeat.run.timeout_extended" ||
+    event.type === "heartbeat.run.timeout_extension_denied" ||
+    event.type === "heartbeat.run.timeout_extension_closed"
+  ) {
+    const issueId = readString(payload.issueId);
+    if (issueId) {
+      for (const ref of resolveIssueQueryRefs(queryClient, expectedCompanyId, issueId, payload)) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.issues.interactions(ref) });
+      }
+      queryClient.invalidateQueries({ queryKey: queryKeys.apps.attention(expectedCompanyId) });
+    }
+    return;
+  }
+
   if (event.type === "heartbeat.run.progress") {
     invalidateHeartbeatProgressQueries(queryClient, expectedCompanyId, payload);
     invalidateVisibleIssueRunQueries(queryClient, pathname, payload);

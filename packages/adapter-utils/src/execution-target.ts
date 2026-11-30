@@ -1,3 +1,4 @@
+import type { AdapterDeadlineControl } from "./types.js";
 import fs from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -273,6 +274,7 @@ export interface PreparedAdapterExecutionTargetRuntime {
 }
 
 export interface AdapterExecutionTargetProcessOptions {
+  deadlineControl?: AdapterDeadlineControl;
   cwd: string;
   env: Record<string, string>;
   /** Local-only: false starts with the supplied environment instead of server credentials. */
@@ -926,6 +928,7 @@ export async function runAdapterExecutionTargetProcess(
     inheritEnv: options.inheritEnv,
     stdin: options.stdin,
     timeoutSec: options.timeoutSec,
+    deadlineControl: options.deadlineControl,
     graceSec: options.graceSec,
     onLog: options.onLog,
     onSpawn: options.onSpawn,

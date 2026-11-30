@@ -1,3 +1,5 @@
+import { formatRunDeadlineTimeout } from "@paperclipai/adapter-utils/deadline-controller";
+import type { RunProcessResult } from "@paperclipai/adapter-utils/server-utils";
 import { createProviderStoppedBoundary } from "@paperclipai/adapter-utils/provider-stopped-boundary";
 import { withWorkspaceRestore } from "@paperclipai/adapter-utils/workspace-restore-result";
 import { cancellableSandboxStartup } from "@paperclipai/adapter-utils/acpx-engine/startup-cancellation";
@@ -621,6 +623,7 @@ async function executeTurn(ctx: AdapterExecutionContext): Promise<AdapterExecuti
       }
 
       const proc = await runAdapterExecutionTargetProcess(runId, runtimeExecutionTarget, command, args, {
+        deadlineControl: ctx.deadlineControl,
         onProcessStopped: providerStop.beginInvocation(),
         cwd,
         env,
@@ -638,13 +641,7 @@ async function executeTurn(ctx: AdapterExecutionContext): Promise<AdapterExecuti
 
     const toResult = (
       attempt: {
-        proc: {
-          exitCode: number | null;
-          signal: string | null;
-          timedOut: boolean;
-          stdout: string;
-          stderr: string;
-        };
+        proc: RunProcessResult;
         parsed: ReturnType<typeof parseGrokJsonl>;
       },
       clearSessionOnMissingSession = false,
@@ -678,9 +675,10 @@ async function executeTurn(ctx: AdapterExecutionContext): Promise<AdapterExecuti
 
       return {
         exitCode: attempt.proc.exitCode,
+        ...(attempt.proc.timeoutMetadata ? { timeoutMetadata: attempt.proc.timeoutMetadata } : {}),
         signal: attempt.proc.signal,
         timedOut: attempt.proc.timedOut,
-        errorMessage: attempt.proc.timedOut ? `Timed out after ${timeoutSec}s` : failed ? fallbackErrorMessage : null,
+        errorMessage: attempt.proc.timedOut ? (attempt.proc.timeoutMetadata ? formatRunDeadlineTimeout(attempt.proc.timeoutMetadata) : `Timed out after ${timeoutSec}s`) : failed ? fallbackErrorMessage : null,
         usage: {
           inputTokens: attempt.parsed.inputTokens,
           outputTokens: attempt.parsed.outputTokens,

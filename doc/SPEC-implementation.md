@@ -1411,6 +1411,32 @@ as execution. Codex CLI defaults permit workspace writes and network access for
 Paperclip coordination without disabling its sandbox; explicit operator
 restrictions and execution-target network denials remain effective.
 
+### Live adapter timeout extensions
+
+Local CLI, SSH-backed CLI, ACP, and process adapter executions can use
+`adapterConfig.timeoutSec` as a wall-clock deadline. Zero leaves the local
+adapter deadline unset. Sandbox process runners retain their provider timeout
+policy.
+
+The default `timeoutExtensionPolicy` asks for a decision 180 seconds before
+the deadline when output was observed in the last 300 seconds. The warning
+moves closer to the deadline for shorter runs. The parent task's eligible
+assignee or a board operator can add 900 seconds, add 1,800 seconds, make the
+run unlimited, or start a 60-second wrap-up. The board receives the request
+when there is no eligible parent assignee. An unanswered request enters the
+same wrap-up period when the original deadline arrives and can still be
+approved until the period ends. The default limit is three timed extensions.
+Set the limit to zero for unlimited extensions, or disable automatic requests
+under Advanced Run Policy.
+
+`POST /api/heartbeat-runs/:runId/timeout-extension` accepts `action` set to
+`extend`, `unlimited`, or `deny`. An extension accepts optional `extraSec`
+and all decisions accept an optional `note`. Company-authorized board users,
+the running agent's manager, and the eligible parent task assignee can decide
+subject to the run's access policy. Decisions apply to the live execution on
+the server that owns it. They close a pending approval card without queuing a
+continuation for the running agent.
+
 ## 11.2 Process Adapter
 
 Config shape:

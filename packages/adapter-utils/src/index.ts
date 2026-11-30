@@ -162,3 +162,13 @@ export type {
   SandboxCallbackBridgeWorkerHandle,
   StartedSandboxCallbackBridgeServer,
 } from "./sandbox-callback-bridge.js";
+
+export {
+  createRunDeadlineController,
+  formatRunDeadlineTimeout,
+  type RunDeadlineController,
+  type RunDeadlineControllerOptions,
+  type RunDeadlineExtensionOutcome,
+  type RunDeadlineSnapshot,
+} from "./deadline-controller.js";
+export type { AdapterDeadlineControl, AdapterExecutionTimeoutMetadata } from "./types.js";

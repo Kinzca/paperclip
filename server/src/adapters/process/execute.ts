@@ -1,3 +1,4 @@
+import { formatRunDeadlineTimeout } from "@paperclipai/adapter-utils/deadline-controller";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -105,7 +106,7 @@ async function executeProcess(ctx: AdapterExecutionContext): Promise<AdapterExec
       env.PAPERCLIP_SHARED_AGENT_INSTRUCTIONS_FILE = sharedInstructionsFile;
     }
     proc = await runChildProcess(runId, command, args, {
-      cwd, env, timeoutSec, graceSec, onLog, onSpawn: ctx.onSpawn,
+      cwd, env, timeoutSec, graceSec, onLog, onSpawn: ctx.onSpawn, deadlineControl: ctx.deadlineControl,
     });
   } finally {
     if (instructionsDirectory) await rm(instructionsDirectory, { recursive: true, force: true });
@@ -114,15 +115,17 @@ async function executeProcess(ctx: AdapterExecutionContext): Promise<AdapterExec
   if (proc.timedOut) {
     return {
       exitCode: proc.exitCode,
+      ...(proc.timeoutMetadata ? { timeoutMetadata: proc.timeoutMetadata } : {}),
       signal: proc.signal,
       timedOut: true,
-      errorMessage: `Timed out after ${timeoutSec}s`,
+      errorMessage: proc.timeoutMetadata ? formatRunDeadlineTimeout(proc.timeoutMetadata) : `Timed out after ${timeoutSec}s`,
     };
   }
 
   if ((proc.exitCode ?? 0) !== 0) {
     return {
       exitCode: proc.exitCode,
+      ...(proc.timeoutMetadata ? { timeoutMetadata: proc.timeoutMetadata } : {}),
       signal: proc.signal,
       timedOut: false,
       errorMessage: `Process exited with code ${proc.exitCode ?? -1}`,
@@ -135,6 +138,7 @@ async function executeProcess(ctx: AdapterExecutionContext): Promise<AdapterExec
 
   return {
     exitCode: proc.exitCode,
+    ...(proc.timeoutMetadata ? { timeoutMetadata: proc.timeoutMetadata } : {}),
     signal: proc.signal,
     timedOut: false,
     resultJson: {

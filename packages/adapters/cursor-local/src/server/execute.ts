@@ -1,3 +1,5 @@
+import { formatRunDeadlineTimeout } from "@paperclipai/adapter-utils/deadline-controller";
+import type { RunProcessResult } from "@paperclipai/adapter-utils/server-utils";
 import { createProviderStoppedBoundary } from "@paperclipai/adapter-utils/provider-stopped-boundary";
 import { createUsageCheckpointLog } from "@paperclipai/adapter-utils/usage-checkpoint";
 import fs from "node:fs/promises";
@@ -666,6 +668,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     };
 
     const proc = await runAdapterExecutionTargetProcess(runId, runtimeExecutionTarget, command, args, {
+      deadlineControl: ctx.deadlineControl,
       onProcessStopped: providerStop.beginInvocation(),
       cwd,
       env,
@@ -697,14 +700,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
   const toResult = (
     attempt: {
-      proc: {
-        exitCode: number | null;
-        signal: string | null;
-        timedOut: boolean;
-        stdout: string;
-        stderr: string;
-        errorCode?: string | null;
-      };
+      proc: RunProcessResult;
       parsed: ReturnType<typeof parseCursorJsonl>;
     },
     clearSessionOnMissingSession = false,
@@ -716,6 +712,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     if (attempt.proc.timedOut) {
       return {
         exitCode: attempt.proc.exitCode,
+        ...(attempt.proc.timeoutMetadata ? { timeoutMetadata: attempt.proc.timeoutMetadata } : {}),
         signal: attempt.proc.signal,
         timedOut: true,
         usageComplete,
@@ -727,7 +724,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         billingType,
         costUsd: attempt.parsed.costUsd,
         costStatus: hasCompleteAccounting ? undefined : "unpriced",
-        errorMessage: `Timed out after ${timeoutSec}s`,
+        errorMessage: attempt.proc.timeoutMetadata ? formatRunDeadlineTimeout(attempt.proc.timeoutMetadata) : `Timed out after ${timeoutSec}s`,
         clearSession: clearSessionOnMissingSession,
       };
     }
@@ -756,6 +753,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
     return {
       exitCode: attempt.proc.exitCode,
+      ...(attempt.proc.timeoutMetadata ? { timeoutMetadata: attempt.proc.timeoutMetadata } : {}),
       signal: attempt.proc.signal,
       timedOut: false,
       usageComplete,

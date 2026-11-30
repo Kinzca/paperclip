@@ -104,6 +104,15 @@ describe("hermes-local adapter onSpawn forwarding", () => {
     expect(opts.onSpawn).toBe(onSpawn);
   });
 
+  it("passes an explicit zero timeout and live deadline control to the child", async () => {
+    const { ctx } = makeCtx({ timeoutSec: 0 });
+    const deadlineControl = { attachController: vi.fn(() => () => {}) };
+    await execute({ ...ctx, deadlineControl } as any);
+    expect(vi.mocked(serverUtils.runChildProcess).mock.calls.at(-1)![3]).toMatchObject({
+      timeoutSec: 0, deadlineControl,
+    });
+  });
+
   it("keeps wake data in the prompt and drops configured JSON env copies", async () => {
     const { ctx } = makeCtx({ env: { PAPERCLIP_WAKE_PAYLOAD_JSON: "stale configured wake" } });
     const wake = { reason: "issue_assigned", issue: { id: "issue-1", description: "Current task brief" } };

@@ -1,3 +1,5 @@
+import { createRunDeadlineController, readRunDeadlineTimeoutMetadata } from "./deadline-controller.js";
+import type { AdapterDeadlineControl, AdapterExecutionTimeoutMetadata } from "./types.js";
 import type { ExecutionContinuationEnvelope } from "@paperclipai/shared";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -44,6 +46,7 @@ export function buildRuntimeToolsEnv(
 }
 
 export interface RunProcessResult {
+  timeoutMetadata?: AdapterExecutionTimeoutMetadata;
   exitCode: number | null;
   signal: string | null;
   timedOut: boolean;
@@ -4711,6 +4714,7 @@ export async function runChildProcess(
     env: Record<string, string>;
     inheritEnv?: boolean;
     timeoutSec: number;
+    deadlineControl?: AdapterDeadlineControl;
     graceSec: number;
     onLog: (stream: "stdout" | "stderr", chunk: string) => Promise<void>;
     onLogError?: (err: unknown, runId: string, message: string) => void;
@@ -4870,22 +4874,34 @@ export async function runChildProcess(
           }, graceMs);
         };
 
-        const timeout =
-          opts.timeoutSec > 0
-            ? setTimeout(() => {
-                timedOut = true;
-                clearTerminalCleanupTimers();
-                signalRunningProcess({ child, processGroupId }, "SIGTERM");
-                setTimeout(
-                  () => {
-                    signalRunningProcess({ child, processGroupId }, "SIGKILL");
-                  },
-                  Math.max(1, opts.graceSec) * 1000,
-                );
-              }, opts.timeoutSec * 1000)
-            : null;
+        const deadlineController = createRunDeadlineController({
+          ...opts.deadlineControl,
+          timeoutSec: opts.timeoutSec,
+          leadSec: opts.deadlineControl?.policy?.leadSec,
+          maxExtensions: opts.deadlineControl?.policy?.maxExtensions,
+          approachingWarningEnabled: opts.deadlineControl?.policy?.enabled,
+          onExpire: (snapshot) => {
+            timedOut = true;
+            clearTerminalCleanupTimers();
+            signalRunningProcess({ child, processGroupId }, "SIGTERM");
+            setTimeout(
+              () => signalRunningProcess({ child, processGroupId }, "SIGKILL"),
+              Math.max(1, opts.graceSec) * 1000,
+            );
+            opts.deadlineControl?.onExpire?.(snapshot);
+          },
+        });
+        const detach = opts.deadlineControl?.attachController(deadlineController);
+        let deadlineSettled = false;
+        const settleDeadline = () => {
+          if (deadlineSettled) return;
+          deadlineSettled = true;
+          deadlineController.dispose();
+          detach?.();
+        };
 
         child.stdout?.on("data", (chunk: unknown) => {
+          deadlineController.recordActivity();
           const readable = child.stdout;
           if (!readable) return;
           readable.pause();
@@ -4904,6 +4920,7 @@ export async function runChildProcess(
         });
 
         child.stderr?.on("data", (chunk: unknown) => {
+          deadlineController.recordActivity();
           const readable = child.stderr;
           if (!readable) return;
           readable.pause();
@@ -4931,7 +4948,7 @@ export async function runChildProcess(
         }
 
         child.on("error", (err: Error) => {
-          if (timeout) clearTimeout(timeout);
+          settleDeadline();
           clearTerminalCleanupTimers();
           runningProcesses.delete(runId);
           void target.cleanup?.();
@@ -4951,14 +4968,18 @@ export async function runChildProcess(
         child.on(
           "close",
           (code: number | null, signal: NodeJS.Signals | null) => {
-            if (timeout) clearTimeout(timeout);
+            settleDeadline();
             clearTerminalCleanupTimers();
             runningProcesses.delete(runId);
             void logChain.finally(() => {
               void Promise.resolve()
                 .then(() => target.cleanup?.())
                 .finally(() => {
+                  const timeoutMetadata = opts.deadlineControl
+                    ? readRunDeadlineTimeoutMetadata(deadlineController.snapshot(), timedOut)
+                    : undefined;
                   resolve({
+                    ...(timeoutMetadata ? { timeoutMetadata } : {}),
                     exitCode: code,
                     signal,
                     timedOut,

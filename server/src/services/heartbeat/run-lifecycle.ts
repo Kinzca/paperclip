@@ -2697,6 +2697,7 @@ export function createHeartbeatLifecycle(db: Db, dependencies: HeartbeatLifecycl
     options?: {
       resultJson?: Record<string, unknown> | null;
       conversationContinuationEligible?: boolean;
+      timeoutMetadata?: Parameters<typeof buildHeartbeatRunStopMetadata>[0]["timeoutMetadata"];
       errorCode?: string | null;
       errorMessage?: string | null;
     },
@@ -2707,6 +2708,7 @@ export function createHeartbeatLifecycle(db: Db, dependencies: HeartbeatLifecycl
       outcome,
       errorCode: options?.errorCode ?? null,
       errorMessage: options?.errorMessage ?? null,
+      timeoutMetadata: options?.timeoutMetadata,
     });
     const result = mergeHeartbeatRunStopMetadata(
       options?.resultJson ?? null,

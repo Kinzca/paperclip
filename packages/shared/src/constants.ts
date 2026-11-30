@@ -946,6 +946,10 @@ export type RunLivenessState = (typeof RUN_LIVENESS_STATES)[number];
 export const LIVE_EVENT_TYPES = [
   "heartbeat.run.queued",
   "heartbeat.run.status",
+  "heartbeat.run.timeout_extension_requested",
+  "heartbeat.run.timeout_extension_closed",
+  "heartbeat.run.timeout_extended",
+  "heartbeat.run.timeout_extension_denied",
   "heartbeat.run.progress",
   "heartbeat.run.event",
   "heartbeat.run.log",

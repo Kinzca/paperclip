@@ -2,7 +2,7 @@ import { getUiLocale } from "@/i18n/ui";
 import { SelectField } from "@/components/ui/select-field";
 import { uiText, useUiLocale } from "@/i18n/ui";
 import { useConnectionModels } from "./ai-connections/useConnectionModels";
-import { aiRoutingHarness } from "@paperclipai/shared";
+import { aiRoutingHarness, resolveAdapterTimeoutExtensionPolicy } from "@paperclipai/shared";
 import { AgentModelFallbacks } from "./AgentModelFallbacks";
 import { AiConnectionField } from "./ai-connections/AiConnectionField";
 import { agentModelFallbacksSchema, aiConnectionBindingSchema, aiRuntimeConnectionBindingSchema } from "@paperclipai/shared";
@@ -18,6 +18,7 @@ import type {
   Agent,
   AdapterAuthSessionPrompt,
   AgentModelFallback,
+  AdapterTimeoutExtensionPolicy,
   AdapterAuthSessionStatus,
   CodexAccountBindingClaim,
   AdapterEnvironmentTestResult,
@@ -983,6 +984,10 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
   const [runPolicyAdvancedOpen, setRunPolicyAdvancedOpen] = useState(false);
   const [configurationAdvancedOpen, setConfigurationAdvancedOpen] = useState(false);
   const configSchema = useConfigSchema(adapterType);
+  const timeoutExtensionPolicy = asObject(eff("adapterConfig", "timeoutExtensionPolicy", config.timeoutExtensionPolicy));
+  const extensionPolicy = resolveAdapterTimeoutExtensionPolicy({ timeoutExtensionPolicy });
+  const updateExtensionPolicy = (patch: AdapterTimeoutExtensionPolicy) =>
+    mark("adapterConfig", "timeoutExtensionPolicy", { ...timeoutExtensionPolicy, ...patch });
   const renderAdapterFields = (section: AdapterConfigSection) => (
     <>
       {adapterType === "claude_local" && <ClaudeLocalAdvancedFields {...adapterFieldProps} section={section} />}
@@ -2023,41 +2028,74 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
             >
             <div className="space-y-3">
               {renderAdapterFields("runPolicy")}
-              {isLocal && (<>
-              {/* Edit-only: timeout + grace period */}
-              {!isCreate && (
+              {(isLocal || adapterType === "process") && (
                 <>
                   {!configSchema?.fields.some((field) => field.key === "timeoutSec") && (
-                  <Field label={uiText("Timeout (sec)")} hint={help.timeoutSec}>
-                    <DraftNumberInput
-                      value={eff(
-                        "adapterConfig",
-                        "timeoutSec",
-                        Number(config.timeoutSec ?? 0),
-                      )}
-                      onCommit={(v) => mark("adapterConfig", "timeoutSec", v)}
-                      immediate
-                      className={inputClass}
-                    />
-                  </Field>
+                    <Field label={uiText("Timeout (sec)")} hint={help.timeoutSec}>
+                      <DraftNumberInput
+                        value={eff("adapterConfig", "timeoutSec", Number(config.timeoutSec ?? 0))}
+                        onCommit={(v) => mark("adapterConfig", "timeoutSec", v)}
+                        min={0}
+                        step="any"
+                        immediate
+                        className={inputClass}
+                      />
+                    </Field>
                   )}
                   {!configSchema?.fields.some((field) => field.key === "graceSec") && (
-                  <Field label={uiText("Interrupt grace period (sec)")} hint={help.graceSec}>
-                    <DraftNumberInput
-                      value={eff(
-                        "adapterConfig",
-                        "graceSec",
-                        Number(config.graceSec ?? 15),
-                      )}
-                      onCommit={(v) => mark("adapterConfig", "graceSec", v)}
-                      immediate
-                      className={inputClass}
-                    />
-                  </Field>
+                    <Field label={uiText("Interrupt grace period (sec)")} hint={help.graceSec}>
+                      <DraftNumberInput
+                        value={eff("adapterConfig", "graceSec", Number(config.graceSec ?? 15))}
+                        onCommit={(v) => mark("adapterConfig", "graceSec", v)}
+                        min={0}
+                        step="any"
+                        immediate
+                        className={inputClass}
+                      />
+                    </Field>
                   )}
+                  <div className="space-y-3 border-t border-border pt-3">
+                    <h4 className="text-sm font-medium">{uiText("Pre-timeout Extension Policy")}</h4>
+                    <ToggleField
+                      label={uiText("Request extension before timeout")}
+                      hint={help.timeoutExtensionEnabled}
+                      checked={extensionPolicy.enabled}
+                      onChange={(enabled) => updateExtensionPolicy({ enabled })}
+                    />
+                    {extensionPolicy.enabled && (
+                      <>
+                        <Field label={uiText("Warning lead time (sec)")} hint={help.timeoutExtensionLeadSec}>
+                          <DraftNumberInput
+                            value={extensionPolicy.leadSec}
+                            onCommit={(leadSec) => updateExtensionPolicy({ leadSec })}
+                            min={0}
+                            step="any"
+                            className={inputClass}
+                          />
+                        </Field>
+                        <Field label={uiText("Default extension (sec)")} hint={help.timeoutExtensionSec}>
+                          <DraftNumberInput
+                            value={extensionPolicy.extensionSec}
+                            onCommit={(extensionSec) => updateExtensionPolicy({ extensionSec })}
+                            min={1}
+                            step="any"
+                            className={inputClass}
+                          />
+                        </Field>
+                        <Field label={uiText("Max extensions per run")} hint={help.timeoutMaxExtensions}>
+                          <DraftNumberInput
+                            value={extensionPolicy.maxExtensions}
+                            onCommit={(maxExtensions) => updateExtensionPolicy({ maxExtensions })}
+                            min={0}
+                            step={1}
+                            className={inputClass}
+                          />
+                        </Field>
+                      </>
+                    )}
+                  </div>
                 </>
               )}
-              </>)}
               <ToggleField
                 label={uiText("Wake on demand")}
                 hint={help.wakeOnDemand}

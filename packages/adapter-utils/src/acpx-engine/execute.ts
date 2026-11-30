@@ -1,3 +1,4 @@
+import { formatRunDeadlineTimeout } from "../deadline-controller.js";
 import { cancellableSandboxStartup } from "./startup-cancellation.js";
 import { withAdapterExecutionPhase, type AdapterExecutionPhase } from "../execution-phase.js";
 import fs from "node:fs/promises";
@@ -4353,7 +4354,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           onPermissionRequest: onPermissionRequest
             && ((request, control) => onPermissionRequest(ctx, request, control)),
           mcpServers: prepared.mcpServers,
-          timeoutMs: prepared.timeoutSec > 0 ? prepared.timeoutSec * 1000 : undefined,
+          timeoutMs: !ctx.deadlineControl && prepared.timeoutSec > 0 ? prepared.timeoutSec * 1000 : undefined,
           // Scope ACPX runtime verbose logs to the claude agent only. Codex
           // and custom agents already emit their own per-tool output and don't
           // benefit from doubling the log volume.
@@ -4962,11 +4963,12 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
         status: "cancelled",
         stopReason: "paperclip_duplex_loss_deadline",
       };
-      const stepEventRelay = async (): Promise<AcpRuntimeTurnResult> => {
+      const stepEventRelay = async (_started: StartedTurn, recordActivity: () => void): Promise<AcpRuntimeTurnResult> => {
         const turn = activeTurn as AcpRuntimeTurn;
         const toolTitles = new Map<string, string>();
         const drainEvents = (async (): Promise<void> => {
           for await (const event of turn.events) {
+            recordActivity();
             lastRuntimeEventAt = now();
             observedRuntimeEvents += 1;
             // ACPX currently flattens client-side filesystem/terminal receipts
@@ -5144,7 +5146,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           ? terminalSessionFailure
           : null;
         const errorMessage = timedOut
-          ? formatAdapterExecutionTimeoutErrorMessage(prepared.timeoutResolution)
+          ? (input.timeoutMetadata?.extensionOutcome ? formatRunDeadlineTimeout(input.timeoutMetadata) : formatAdapterExecutionTimeoutErrorMessage(prepared.timeoutResolution))
           : channelLost
             ? channelLostMessage
             : formatTerminalSessionFailure(resultErrorMessage(terminal), failureDiagnostic);
@@ -5170,6 +5172,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           exitCode: turnSucceeded ? 0 : 1,
           signal: timedOut ? "SIGTERM" : null,
           timedOut,
+          ...(input.timeoutMetadata ? { timeoutMetadata: input.timeoutMetadata } : {}),
           errorMessage,
           errorCode: timedOut
             ? "acpx_timeout"
@@ -5291,7 +5294,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           await emitPhase("turn", turnPhaseStart, "failed");
         }
         const messageOverride = timedOut
-          ? formatAdapterExecutionTimeoutErrorMessage(prepared.timeoutResolution)
+          ? (input.timeoutMetadata?.extensionOutcome ? formatRunDeadlineTimeout(input.timeoutMetadata) : formatAdapterExecutionTimeoutErrorMessage(prepared.timeoutResolution))
           : undefined;
         const preEmitMessage =
           messageOverride ?? (err instanceof Error ? err.message : String(err));
@@ -5324,6 +5327,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           exitCode: 1,
           signal: timedOut ? "SIGTERM" : null,
           timedOut,
+          ...(input.timeoutMetadata ? { timeoutMetadata: input.timeoutMetadata } : {}),
           errorMessage: message,
           errorCode: timedOut ? "acpx_timeout" : (emitted?.classified.errorCode ?? null),
           errorMeta: emitted?.classified.errorMeta,
@@ -5347,6 +5351,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
       try {
         return await runTurnSequence<AcpRuntimeTurnResult>({
           signal: ctx.signal,
+          deadlineControl: ctx.deadlineControl,
           timeoutMs: prepared.timeoutSec > 0 ? prepared.timeoutSec * 1000 : undefined,
           timeoutMessage: formatAdapterExecutionTimeoutErrorMessage(prepared.timeoutResolution),
           promptBuild: stepPromptBuild,

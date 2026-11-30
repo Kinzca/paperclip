@@ -54,6 +54,10 @@ export const help: Record<string, string> = {
   get heartbeatInterval() { return uiText("Run this agent automatically on a timer. Useful for periodic tasks like checking for new work."); },
   get intervalSec() { return uiText("Seconds between automatic heartbeat invocations."); },
   get timeoutSec() { return uiText("Maximum seconds a run can take before being terminated. 0 means no timeout."); },
+  get timeoutExtensionEnabled() { return uiText("Ask the parent task’s assignee or the board to approve more time when a run has recent output."); },
+  get timeoutExtensionLeadSec() { return uiText("Seconds before the deadline to ask for approval. 0 turns off the warning."); },
+  get timeoutExtensionSec() { return uiText("Seconds added by the standard approval. The reviewer can also grant twice this amount."); },
+  get timeoutMaxExtensions() { return uiText("Number of timed extensions allowed per run. 0 allows any number."); },
   get graceSec() { return uiText("Seconds to wait after sending interrupt before force-killing the process."); },
   get wakeOnDemand() { return uiText("Allow this agent to be woken by assignments, API calls, UI actions, or automated systems."); },
   get cooldownSec() { return uiText("Minimum seconds between consecutive heartbeat runs."); },
@@ -359,6 +363,15 @@ export function DraftNumberInput({
   const [draft, setDraft] = useState(String(value));
   useEffect(() => setDraft(String(value)), [value]);
 
+  function readNumber(input: HTMLInputElement) {
+    const number = Number(input.value);
+    if (!Number.isFinite(number) ||
+        (props.min !== undefined && number < Number(props.min)) ||
+        (props.max !== undefined && number > Number(props.max)) ||
+        (props.step !== undefined && input.validity.stepMismatch)) return null;
+    return number;
+  }
+
   return (
     <input
       type="number"
@@ -366,11 +379,13 @@ export function DraftNumberInput({
       value={draft}
       onChange={(e) => {
         setDraft(e.target.value);
-        if (immediate) onCommit(Number(e.target.value) || 0);
+        const number = readNumber(e.target);
+        if (immediate && number !== null) onCommit(number);
       }}
-      onBlur={() => {
-        const num = Number(draft) || 0;
-        if (num !== value) onCommit(num);
+      onBlur={(event) => {
+        const number = readNumber(event.target);
+        if (number === null) setDraft(String(value));
+        else if (number !== value) onCommit(number);
       }}
       {...props}
     />

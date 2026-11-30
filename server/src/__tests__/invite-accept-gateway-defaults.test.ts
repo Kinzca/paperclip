@@ -102,6 +102,24 @@ describe("buildJoinDefaultsPayloadForAccept (openclaw_gateway)", () => {
 });
 
 describe("normalizeAgentDefaultsForJoin (openclaw_gateway)", () => {
+  it.each([0, "0"])("retains explicit unlimited timeout %j", (timeoutSec) => {
+    const result = normalizeAgentDefaultsForJoin({
+      adapterType: "openclaw_gateway",
+      defaultsPayload: {
+        url: "ws://127.0.0.1:18789",
+        headers: { "x-openclaw-token": "gateway-token-1234567890" },
+        disableDeviceAuth: true,
+        timeoutSec,
+      },
+      deploymentMode: "authenticated",
+      deploymentExposure: "private",
+      bindHost: "127.0.0.1",
+      allowedHostnames: [],
+    });
+    expect(result.fatalErrors).toEqual([]);
+    expect(result.normalized).toMatchObject({ timeoutSec: 0 });
+  });
+
   it("generates persistent device key when device auth is enabled", () => {
     const normalized = normalizeAgentDefaultsForJoin({
       adapterType: "openclaw_gateway",

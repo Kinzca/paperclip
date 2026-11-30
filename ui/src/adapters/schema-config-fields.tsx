@@ -8,6 +8,7 @@ import {
   Field,
   DraftInput,
   DraftNumberInput,
+  help,
   DraftTextarea,
   ToggleField,
 } from "../components/agent-config-primitives";
@@ -442,10 +443,12 @@ export function SchemaConfigFields({
 
             case "number":
               return (
-                <Field key={field.key} label={field.label} hint={field.hint}>
+                <Field key={field.key} label={field.label} hint={field.hint ?? (field.key === "timeoutSec" ? help.timeoutSec : undefined)}>
                   <DraftNumberInput
                     value={Number(readValue(field) ?? 0)}
                     onCommit={(v) => writeValue(field, v)}
+                    min={field.key === "timeoutSec" || field.key === "graceSec" ? 0 : undefined}
+                    step={field.key === "timeoutSec" || field.key === "graceSec" ? "any" : undefined}
                     immediate
                     className={inputClass}
                   />

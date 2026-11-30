@@ -1,3 +1,5 @@
+import { createRunTimeoutExtensionSession } from "../run-timeout-extension.js";
+import { publishLiveEvent } from "../live-events.js";
 import { parseNativeSessionGoalControl } from "./scheduling.js";
 import { isHeartbeatRunTerminalStatus } from "./run-lifecycle.js";
 import {
@@ -175,6 +177,7 @@ export interface HeartbeatRuntimeExecutionInput {
     onAdapterMeta: AdapterExecutionContext["onMeta"];
     identityRedactor: ReturnType<typeof createAgentIdentityRedactor>;
     appendIdentityRedactedLog: AdapterExecutionContext["onLog"];
+    getTimeoutProgressSummary: () => { lastOutputAtMs: number | null; excerpt: string };
   };
   services: Pick<RunState, "upsertTaskSession" | "getRun"> &
     Pick<Lifecycle, "persistRunProcessMetadata" | "recordCurrentHeartbeatRunRuntimeProgress"> &
@@ -183,6 +186,7 @@ export interface HeartbeatRuntimeExecutionInput {
     executionWorkspacesSvc: Pick<ReturnType<typeof executionWorkspaceService>, "getById">;
     instanceSettings: Pick<ReturnType<typeof instanceSettingsService>, "getExperimental">;
     envOrchestrator: Pick<ReturnType<typeof environmentRunOrchestrator>, "releaseForRun">;
+    appendRunEvent: Lifecycle["appendRunEvent"];
   };
   // Teardown must observe these updates immediately, including when execution later throws.
   effects: {
@@ -492,6 +496,7 @@ export async function executeHeartbeatRuntime(db: Db, input: HeartbeatRuntimeExe
   const usageRecorder = await createRunUsageRecorder(db, { companyId: run.companyId, runId: run.id, adapterType: agent.adapterType });
   input.effects.onUsageCaptureReady(usageRecorder.persistFailure);
   let adapterResult: AdapterExecutionResult;
+  let timeoutExtensionSession: ReturnType<typeof createRunTimeoutExtensionSession> | undefined;
   const runGoalControlRequestId = readNonEmptyString(
     context.goalControlRequestId,
   );
@@ -797,6 +802,17 @@ export async function executeHeartbeatRuntime(db: Db, input: HeartbeatRuntimeExe
       if (managedMcpConfig) {
         adapterContext.paperclipManagedMcp = managedMcpConfig;
       }
+      timeoutExtensionSession = createRunTimeoutExtensionSession({
+        db, run, agent, issueRef,
+        adapterConfig: runtimeConfig,
+        signal: executionControl.controller.signal,
+        getProgressSummary: input.output.getTimeoutProgressSummary,
+        appendRunEvent: (event) => input.services.appendRunEvent(run, event),
+        onLog: appendIdentityRedactedLog,
+        enqueueWakeup,
+        publishLiveEvent,
+      });
+      const { deadlineControl } = timeoutExtensionSession;
       const guardedDispatch =
         await dispatchResolvedInteractionContinuationWithAtomicGate(
           (markDispatchStarted) => {
@@ -808,6 +824,7 @@ export async function executeHeartbeatRuntime(db: Db, input: HeartbeatRuntimeExe
               agent,
               runtime: runtimeForAdapter,
               config: runtimeConfig,
+              deadlineControl,
               context: adapterContext,
               executionContinuation: executionContinuation ?? null,
               runtimeCommandSpec:
@@ -884,6 +901,8 @@ export async function executeHeartbeatRuntime(db: Db, input: HeartbeatRuntimeExe
         );
       if (!guardedDispatch.dispatched) return { dispatched: false };
       adapterResult = await guardedDispatch.resultPromise;
+      const timeoutMetadata = timeoutExtensionSession.getTimeoutMetadata();
+      if (timeoutMetadata) adapterResult = { ...adapterResult, timeoutMetadata };
     }
     adapterResult = identityRedactor.redact(adapterResult);
     if (run.runtimeMode === "legacy" && hasWorkspaceRestoreFailure(adapterResult.resultJson)
@@ -1142,6 +1161,7 @@ export async function executeHeartbeatRuntime(db: Db, input: HeartbeatRuntimeExe
     }
     throw adapterErr;
   } finally {
+    await timeoutExtensionSession?.cleanup();
     try {
       await revokeHeartbeatRunGatewayTokens({
         db,

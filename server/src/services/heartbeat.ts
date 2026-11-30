@@ -1,3 +1,5 @@
+import { getRunTimeoutExtensionApprovalPrompt } from "./run-timeout-extension.js";
+import { redactRunFailureSecretValues } from "./run-failure-diagnostics.js";
 import { agentForModelQuotaFallback, hasReadyModelQuotaFallback, readModelQuotaFallback } from "./heartbeat/model-quota-fallback.js";
 import { isPendingInteractionWakeContext } from "./pending-interaction-wake.js";
 import { selectHeartbeatEnvironment } from "./heartbeat/environment-selection.js";
@@ -2934,19 +2936,25 @@ export function heartbeatService(
         : null;
       // Unlike the frozen initial communication preferences, live-call context
       // must also reach resumed turns. Rebuild it from server records each wake.
-      const liveVoiceTaskPrefix = liveVoiceGuidance ? `${liveVoiceGuidance}\n\n` : "";
-      let taskMarkdown = liveVoiceTaskPrefix + buildPaperclipTaskMarkdown({ ...taskMarkdownInput, taskPlan }) + chatCompletionInstruction(context);
-      let taskMarkdownAssignment = liveVoiceTaskPrefix + buildPaperclipTaskMarkdown({
+      const approvalInteractionId = context.wakeReason === "timeout_extension_approval"
+        ? readNonEmptyString(parseObject(context.timeoutExtensionApproval).interactionId)
+        : null;
+      const timeoutApproval = approvalInteractionId
+        ? getRunTimeoutExtensionApprovalPrompt(agent.companyId, agent.id, approvalInteractionId)
+        : null;
+      const taskPrefix = (timeoutApproval ?? "") + (liveVoiceGuidance ? `${liveVoiceGuidance}\n\n` : "");
+      let taskMarkdown = taskPrefix + buildPaperclipTaskMarkdown({ ...taskMarkdownInput, taskPlan }) + chatCompletionInstruction(context);
+      let taskMarkdownAssignment = taskPrefix + buildPaperclipTaskMarkdown({
         ...taskMarkdownInput,
         taskPlan,
         includeWakeComments: false,
       }) + chatCompletionInstruction(context);
-      const taskMarkdownCompact = liveVoiceTaskPrefix + buildPaperclipTaskMarkdown({
+      const taskMarkdownCompact = taskPrefix + buildPaperclipTaskMarkdown({
         ...taskMarkdownInput,
         taskPlan,
         includeDescription: false,
       }) + chatCompletionInstruction(context);
-      const taskMarkdownAssignmentCompact = liveVoiceTaskPrefix + buildPaperclipTaskMarkdown({
+      const taskMarkdownAssignmentCompact = taskPrefix + buildPaperclipTaskMarkdown({
         ...taskMarkdownInput,
         taskPlan,
         includeDescription: false,
@@ -4013,6 +4021,7 @@ export function heartbeatService(
       let stderrExcerpt = "";
       let outputSeq = Number(run.lastOutputSeq ?? 0);
       let lastOutputFlushAt: Date | null = run.lastOutputAt ?? null;
+      let lastAdapterOutputAtMs: number | null = null;
       let lastLogRuntimeStatusTouchMs = 0;
       const outputProgressState: {
         pending: {
@@ -4215,8 +4224,10 @@ export function heartbeatService(
             },
           });
         };
-        const onLog = (stream: "stdout" | "stderr", chunk: string) =>
-          appendIdentityRedactedLog(stream, identityRedactor.chunk(stream, chunk));
+        const onLog = (stream: "stdout" | "stderr", chunk: string) => {
+          if (chunk.trim() && !chunk.startsWith("[paperclip]")) lastAdapterOutputAtMs = Date.now();
+          return appendIdentityRedactedLog(stream, identityRedactor.chunk(stream, chunk));
+        };
         if (runScopedMentionedSkillKeys.length > 0) {
           await onLog(
             "stdout",
@@ -4608,8 +4619,13 @@ export function heartbeatService(
             onLog,
             onAdapterEvent,
             onAdapterMeta,
+            getTimeoutProgressSummary: () => ({
+              lastOutputAtMs: lastAdapterOutputAtMs,
+              excerpt: redactRunFailureSecretValues(stdoutExcerpt || stderrExcerpt, readFailureReportSecrets()).slice(-1200),
+            }),
           },
           services: {
+            appendRunEvent,
             executionWorkspacesSvc,
             instanceSettings,
             envOrchestrator,

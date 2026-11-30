@@ -1,3 +1,4 @@
+import type { RunDeadlineController } from "../deadline-controller.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -3209,6 +3210,50 @@ describe("gemini ACP flag selection", () => {
       "Adapter execution timeout: none (explicitly disabled via adapterConfig.timeoutSec; " +
         "set it to a positive value to add one).",
     );
+  });
+
+  it("keeps a dynamic ACP turn alive past its original runtime timeout", async () => {
+    const root = await makeTempRoot();
+    const cwd = path.join(root, "worktree");
+    await fs.mkdir(cwd);
+    let deadline!: RunDeadlineController;
+    const detach = vi.fn();
+    const cancel = vi.fn(async () => {});
+    const startTurn = vi.fn((_input: { timeoutMs?: number }) => {
+      const result = new Promise((resolve) => setTimeout(() => resolve({ status: "completed", stopReason: "end_turn" }), 650));
+      return { events: (async function* () {})(), result, cancel };
+    });
+    const createRuntime = vi.fn((_options: AcpRuntimeOptions) => ({
+      ensureSession: async () => ({
+        backendSessionId: "backend-session",
+        agentSessionId: "agent-session",
+        runtimeSessionName: "runtime-session",
+      }),
+      startTurn,
+      close: async () => {},
+    }) as never);
+    const execute = createAcpxEngineExecutor({ createRuntime });
+    const result = await execute({
+      runId: "run-dynamic-timeout",
+      agent: { id: "agent-1", companyId: "company-1" },
+      runtime: {},
+      config: { agent: "custom", agentCommand: "node ./fake-acp.js", stateDir: path.join(root, "state"), cwd, timeoutSec: 0.5 },
+      context: {},
+      onLog: async () => {},
+      deadlineControl: {
+        policy: { maxExtensions: 1 },
+        attachController(controller: RunDeadlineController) { deadline = controller; return detach; },
+        onApproachingTimeout() { deadline.extendDeadline(2); },
+      },
+    } as never);
+    expect(createRuntime).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: undefined }));
+    expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: undefined }));
+    expect(cancel).not.toHaveBeenCalled();
+    expect(detach).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({
+      exitCode: 0, signal: null, timedOut: false,
+      timeoutMetadata: { initialTimeoutSec: 0.5, effectiveTimeoutSec: 2.5, extensionsGranted: 1 },
+    });
   });
 
   it("reports a self-describing timeout error when the wall-clock timer kills a turn", async () => {

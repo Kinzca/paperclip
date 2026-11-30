@@ -1,3 +1,4 @@
+import { formatRunDeadlineTimeout } from "@paperclipai/adapter-utils/deadline-controller";
 import { NON_RETRYABLE_PREFLIGHT_FAILURE_CODES, isHeartbeatRunTerminalStatus } from "./run-lifecycle.js";
 import { ChatControlRecoveryUnresolvedError } from "./queue.js";
 import { readTransientRecoveryContractFromRun, readHeartbeatRunErrorFamily, isTransientWorkspaceGitScanCode } from "./retries.js";
@@ -449,15 +450,19 @@ export function createHeartbeatRunCompletion(db: Db, dependencies: HeartbeatRunC
           : redactCurrentUserText(
               (deniedWithoutProgress
                 ? `Antigravity permission denied (${deniedPermission}). The run ended without a reply, comment, or task handoff. Check the tool permissions before retrying.`
-                : adapterResult.errorMessage) ??
+                : outcome === "timed_out" && adapterResult.timeoutMetadata?.extensionOutcome
+                  ? formatRunDeadlineTimeout(adapterResult.timeoutMetadata)
+                  : adapterResult.errorMessage) ??
                 (outcome === "timed_out" ? "Timed out" : "Adapter failed"),
               currentUserRedactionOptions,
             );
     const recordedResponsibleUserDenialCode =
       normalizeResponsibleUserDenialCode(latestRun?.errorCode);
+    const extensionOutcome = adapterResult.timeoutMetadata?.extensionOutcome;
     const runErrorCode =
       outcome === "timed_out"
-        ? "timeout"
+        ? extensionOutcome === "timeout_extension_denied" || extensionOutcome === "timeout_extension_expired"
+          ? extensionOutcome : "timeout"
         : outcome === "cancelled"
           ? (latestRun?.errorCode ?? "cancelled")
           : outcome === "failed"
@@ -590,6 +595,7 @@ export function createHeartbeatRunCompletion(db: Db, dependencies: HeartbeatRunC
         }),
         errorCode: runErrorCode,
         errorMessage: runErrorMessage,
+        timeoutMetadata: adapterResult.timeoutMetadata,
       }),
       adapterResult.summary ?? null,
     ), runErrorCode, runErrorMessage);

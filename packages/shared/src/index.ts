@@ -2884,3 +2884,6 @@ export type { ArchiveSelectionResult, ArchiveSelectionTask, BulkArchiveFilters, 
 export type { ArchivedChatCleanupFile, ArchivedChatCleanupPlan, ArchivedChatCleanupJob, ArchivedChatCleanupResult, ArchivedChatCleanupPreview, CleanupProtection, ProjectSpaceUsage } from "./types/cleanup-preview.js";
 
 export { resolveArchivedChatCleanupSelection } from "./archived-chat-cleanup.js";
+
+export { DEFAULT_TIMEOUT_EXTENSION_POLICY, resolveAdapterTimeoutExtensionPolicy, type AdapterTimeoutExtensionPolicy } from "./types/agent.js";
+export { resolveRunTimeoutExtensionSchema } from "./validators/agent.js";

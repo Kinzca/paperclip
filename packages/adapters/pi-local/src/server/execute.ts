@@ -1,3 +1,5 @@
+import { formatRunDeadlineTimeout } from "@paperclipai/adapter-utils/deadline-controller";
+import type { RunProcessResult } from "@paperclipai/adapter-utils/server-utils";
 import { createProviderStoppedBoundary } from "@paperclipai/adapter-utils/provider-stopped-boundary";
 import { createUsageCheckpointLog } from "@paperclipai/adapter-utils/usage-checkpoint";
 import fs from "node:fs/promises";
@@ -745,6 +747,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         return { usage: parsed.usage, costUsd: parsed.usage.costUsd, usageBasis: "per_run", provider, biller: resolvePiBiller(runtimeEnv, provider), billingType: "unknown", model, complete: parsed.sawAgentEnd };
       });
       const proc = await runAdapterExecutionTargetProcess(runId, runtimeExecutionTarget, command, args, {
+        deadlineControl: ctx.deadlineControl,
         onProcessStopped: providerStop.beginInvocation(),
         cwd,
         env: executionTargetIsRemote ? env : runtimeEnv,
@@ -776,7 +779,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
     const toResult = (
       attempt: {
-        proc: { exitCode: number | null; signal: string | null; timedOut: boolean; stdout: string; stderr: string; errorCode?: string | null };
+        proc: RunProcessResult;
         rawStderr: string;
         parsed: ReturnType<typeof parsePiJsonl>;
       },
@@ -785,11 +788,12 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       if (attempt.proc.timedOut) {
         return {
           exitCode: attempt.proc.exitCode,
+          ...(attempt.proc.timeoutMetadata ? { timeoutMetadata: attempt.proc.timeoutMetadata } : {}),
           signal: attempt.proc.signal,
           timedOut: true,
           usageComplete: attempt.parsed.sawAgentEnd,
         usage: attempt.parsed.usage, usageBasis: "per_run", provider, biller: resolvePiBiller(runtimeEnv, provider), model, billingType: "unknown", costUsd: attempt.parsed.usage.costUsd,
-          errorMessage: `Timed out after ${timeoutSec}s`,
+          errorMessage: attempt.proc.timeoutMetadata ? formatRunDeadlineTimeout(attempt.proc.timeoutMetadata) : `Timed out after ${timeoutSec}s`,
           clearSession: clearSessionOnMissingSession,
         };
       }

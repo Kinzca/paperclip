@@ -1,3 +1,5 @@
+import { formatRunDeadlineTimeout } from "@paperclipai/adapter-utils/deadline-controller";
+import type { RunProcessResult } from "@paperclipai/adapter-utils/server-utils";
 import { createProviderStoppedBoundary } from "@paperclipai/adapter-utils/provider-stopped-boundary";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -604,6 +606,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
     const eventForwarder = createKimiEventForwardingLog(onLog, onEvent);
     const proc = await runAdapterExecutionTargetProcess(runId, runtimeExecutionTarget, command, args, {
+      deadlineControl: ctx.deadlineControl,
       onProcessStopped: providerStop.beginInvocation(),
       cwd,
       env: invocationEnv,
@@ -624,14 +627,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
   const toResult = (
     attempt: {
-      proc: {
-        exitCode: number | null;
-        signal: string | null;
-        timedOut: boolean;
-        stdout: string;
-        stderr: string;
-        errorCode?: string | null;
-      };
+      proc: RunProcessResult;
       parsed: ReturnType<typeof parseKimiJsonl>;
     },
     clearSessionOnMissingSession = false,
@@ -646,6 +642,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     if (attempt.proc.timedOut) {
       return {
         exitCode: attempt.proc.exitCode,
+        ...(attempt.proc.timeoutMetadata ? { timeoutMetadata: attempt.proc.timeoutMetadata } : {}),
         signal: attempt.proc.signal,
         timedOut: true,
         // This stream protocol has no usage receipt to recover after exit.
@@ -658,7 +655,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         model: model || null,
         billingType,
         costUsd: null,
-        errorMessage: `Timed out after ${timeoutSec}s`,
+        errorMessage: attempt.proc.timeoutMetadata ? formatRunDeadlineTimeout(attempt.proc.timeoutMetadata) : `Timed out after ${timeoutSec}s`,
         errorCode: authMeta.requiresAuth
           ? "kimi_auth_required"
           : networkUnavailable
@@ -712,6 +709,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
     return {
       exitCode: attempt.proc.exitCode,
+      ...(attempt.proc.timeoutMetadata ? { timeoutMetadata: attempt.proc.timeoutMetadata } : {}),
       signal: attempt.proc.signal,
       timedOut: false,
       usageComplete: true,

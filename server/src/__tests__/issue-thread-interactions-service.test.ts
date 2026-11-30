@@ -1,3 +1,5 @@
+import { createRunDeadlineController } from "@paperclipai/adapter-utils/deadline-controller";
+import { createRunTimeoutExtensionSession } from "../services/run-timeout-extension.js";
 import { subscribeDeliveryWork } from "../services/delivery-work-notifications.js";
 import { DELIVERY_QUEUES } from "../services/delivery-work-notifications.js";
 import { randomUUID } from "node:crypto";
@@ -214,6 +216,43 @@ describeEmbeddedPostgres("issueThreadInteractionService", () => {
       },
     };
   }
+
+  it("applies exactly one live timeout approval and creates no question continuation", async () => {
+    const { companyId, issueId, agentId, runId } = await seedSourceQuestionFixture({});
+    const issueRef = { id: issueId };
+    const publishLiveEvent = vi.fn();
+    const session = createRunTimeoutExtensionSession({
+      db, issueRef, run: { id: runId, companyId, startedAt: null },
+      agent: { id: agentId, name: "Questioner", role: "engineer", adapterType: "process" },
+      adapterConfig: {},
+      getProgressSummary: () => ({ lastOutputAtMs: Date.now(), excerpt: "Long progress ".repeat(200) }),
+      appendRunEvent: async () => {},
+      onLog: async () => {},
+      enqueueWakeup: vi.fn(),
+      publishLiveEvent,
+    });
+    const controller = createRunDeadlineController({ timeoutSec: 60, onExpire: vi.fn() });
+    const detach = session.deadlineControl.attachController(controller);
+    try {
+      session.deadlineControl.onApproachingTimeout?.(controller.snapshot());
+      await vi.waitFor(() => expect(publishLiveEvent).toHaveBeenCalledWith(expect.objectContaining({
+        type: "heartbeat.run.timeout_extension_requested",
+      })));
+      const [card] = await db.select().from(issueThreadInteractions).where(eq(issueThreadInteractions.sourceRunId, runId));
+      expect(card).toMatchObject({ status: "pending", effectiveResolverPolicy: "human_only", continuationPolicy: "none" });
+      const answer = { answers: [{ questionId: "timeout_extension_decision", optionIds: ["extend_primary"] }] };
+      const outcomes = await Promise.allSettled([1, 2].map(() =>
+        interactionsSvc.answerQuestions({ id: issueId, companyId }, card.id, answer, { userId: "local-board" }),
+      ));
+      expect(outcomes.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+      expect(controller.snapshot()).toMatchObject({ extensionsGranted: 1, effectiveTimeoutSec: 960 });
+      expect(await db.select().from(issueQuestionResponseDeliveries).where(eq(issueQuestionResponseDeliveries.interactionId, card.id))).toEqual([]);
+    } finally {
+      controller.dispose();
+      detach();
+      await session.cleanup();
+    }
+  });
 
   it("persists and answers a canonical-only mixed question form", async () => {
     const { companyId, issueId } = await seedSourceQuestionFixture({});

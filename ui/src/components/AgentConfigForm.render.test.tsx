@@ -773,6 +773,30 @@ describe("AgentConfigForm environment selector", () => {
     expect(result.container.querySelector('input[aria-label="Variable name"]')).toBeNull();
   });
 
+  it("saves an explicit zero timeout and extension policy for a process agent", async () => {
+    const result = await renderForm([], { adapterType: "process", adapterConfig: { timeoutSec: 30 } });
+    roots.push(result.root);
+    const advanced = [...result.container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Advanced Run Policy")!;
+    await act(async () => advanced.click());
+
+    const labels = [...result.container.querySelectorAll("label")];
+    const timeout = labels.find((label) => label.textContent?.trim() === "Timeout (sec)")?.parentElement?.parentElement
+      ?.querySelector<HTMLInputElement>("input[type=number]");
+    expect(timeout?.value).toBe("30");
+    expect(timeout?.min).toBe("0");
+    await act(async () => setInputValue(timeout!, "0"));
+    expect(result.container.textContent).toContain("Pre-timeout Extension Policy");
+
+    const toggle = result.container.querySelector<HTMLButtonElement>('button[aria-label="Request extension before timeout"]');
+    expect(toggle?.getAttribute("aria-checked")).toBe("true");
+    await act(async () => toggle!.click());
+    const save = [...result.container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Save")!;
+    await act(async () => save.click());
+    expect(result.onSave).toHaveBeenCalledWith(expect.objectContaining({
+      adapterConfig: expect.objectContaining({ timeoutSec: 0, timeoutExtensionPolicy: { enabled: false } }),
+    }));
+  });
+
   it("reads and saves Pi thinking effort using the Pi runtime key", async () => {
     const result = await renderForm([], { adapterType: "pi_local", adapterConfig: { model: "openrouter/anthropic/claude-sonnet-4.6", thinking: "high" } });
     roots.push(result.root);

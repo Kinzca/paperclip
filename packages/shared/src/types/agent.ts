@@ -427,3 +427,39 @@ export interface AgentPublicIdentity {
   publicKeyPem: string;
   createdAt: string;
 }
+
+export interface AdapterTimeoutExtensionPolicy {
+  enabled?: boolean;
+  leadSec?: number;
+  extensionSec?: number;
+  maxExtensions?: number;
+  activeOutputWindowSec?: number;
+  graceTerminateSec?: number;
+}
+
+export const DEFAULT_TIMEOUT_EXTENSION_POLICY: Required<AdapterTimeoutExtensionPolicy> = {
+  enabled: true,
+  leadSec: 180,
+  extensionSec: 900,
+  maxExtensions: 3,
+  activeOutputWindowSec: 300,
+  graceTerminateSec: 60,
+};
+
+export function resolveAdapterTimeoutExtensionPolicy(
+  config: Record<string, unknown> | null | undefined,
+): Required<AdapterTimeoutExtensionPolicy> {
+  const policy = config?.timeoutExtensionPolicy as AdapterTimeoutExtensionPolicy | undefined;
+  const defaults = DEFAULT_TIMEOUT_EXTENSION_POLICY;
+  // Stored configurations can predate validation.
+  const nonnegative = (value: unknown, fallback: number) =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
+  return {
+    enabled: policy?.enabled !== false,
+    leadSec: nonnegative(policy?.leadSec, defaults.leadSec),
+    extensionSec: policy?.extensionSec === 0 ? defaults.extensionSec : nonnegative(policy?.extensionSec, defaults.extensionSec),
+    maxExtensions: Math.floor(nonnegative(policy?.maxExtensions, defaults.maxExtensions)),
+    activeOutputWindowSec: nonnegative(policy?.activeOutputWindowSec, defaults.activeOutputWindowSec),
+    graceTerminateSec: nonnegative(policy?.graceTerminateSec, defaults.graceTerminateSec),
+  };
+}

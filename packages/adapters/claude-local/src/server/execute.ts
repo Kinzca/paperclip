@@ -1,3 +1,4 @@
+import { formatRunDeadlineTimeout } from "@paperclipai/adapter-utils/deadline-controller";
 import { createProviderStoppedBoundary } from "@paperclipai/adapter-utils/provider-stopped-boundary";
 import { createUsageCheckpointLog } from "@paperclipai/adapter-utils/usage-checkpoint";
 import fs from "node:fs/promises";
@@ -146,6 +147,7 @@ function buildLoginResult(input: {
 }) {
   return {
     exitCode: input.proc.exitCode,
+    ...(input.proc.timeoutMetadata ? { timeoutMetadata: input.proc.timeoutMetadata } : {}),
     signal: input.proc.signal,
     timedOut: input.proc.timedOut,
     stdout: input.proc.stdout,
@@ -974,6 +976,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
           usageByModel: claudeModelReceipts(parsed.resultJson?.modelUsage), complete: parsed.resultJson !== null };
     });
     const proc = await runAdapterExecutionTargetProcess(runId, runtimeExecutionTarget, command, args, {
+      deadlineControl: ctx.deadlineControl,
       onProcessStopped: providerStop.beginInvocation(),
       cwd,
       env,
@@ -1022,6 +1025,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     if (proc.timedOut) {
       return {
         exitCode: proc.exitCode,
+        ...(proc.timeoutMetadata ? { timeoutMetadata: proc.timeoutMetadata } : {}),
         signal: proc.signal,
         timedOut: true,
         usageComplete: parsedStream.resultJson !== null,
@@ -1033,7 +1037,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         usageByModel: claudeModelReceipts(parsedStream.resultJson?.modelUsage),
         billingType,
         costUsd: parsedStream.costUsd,
-        errorMessage: `Timed out after ${timeoutSec}s`,
+        errorMessage: proc.timeoutMetadata ? formatRunDeadlineTimeout(proc.timeoutMetadata) : `Timed out after ${timeoutSec}s`,
         errorCode: "timeout",
         errorMeta,
         clearSession: Boolean(opts.clearSessionOnMissingSession),
@@ -1092,6 +1096,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       const errorFamily = providerQuota ? "provider_quota" : transientUpstream ? "transient_upstream" : null;
       return {
         exitCode: proc.exitCode,
+        ...(proc.timeoutMetadata ? { timeoutMetadata: proc.timeoutMetadata } : {}),
         signal: proc.signal,
         timedOut: false,
         usageComplete: parsedStream.resultJson !== null,
@@ -1263,6 +1268,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
     return {
       exitCode: proc.exitCode,
+      ...(proc.timeoutMetadata ? { timeoutMetadata: proc.timeoutMetadata } : {}),
       signal: proc.signal,
       timedOut: false,
       usageComplete: parsedStream.resultJson !== null || parsed.type === "result",

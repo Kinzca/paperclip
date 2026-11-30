@@ -1012,7 +1012,7 @@ export function normalizeAgentDefaultsForJoin(input: {
       : typeof defaults.timeoutSec === "string"
       ? Number.parseInt(defaults.timeoutSec.trim(), 10)
       : NaN;
-  if (Number.isFinite(timeoutSec) && timeoutSec > 0) {
+  if (Number.isFinite(timeoutSec) && timeoutSec >= 0) {
     normalized.timeoutSec = timeoutSec;
   }
 

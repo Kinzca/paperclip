@@ -1,3 +1,4 @@
+import type { RunDeadlineController } from "../deadline-controller.js";
 import { describe, expect, it, vi } from "vitest";
 import { runTurn, type StartedTurn, type TurnFinalizeInput, type TurnSteps } from "./turn-sequence.js";
 import { createRunResourceLedger } from "./run-resource-ledger.js";
@@ -29,6 +30,7 @@ function noopStarted(): StartedTurn {
 function baseSteps(order: string[], overrides: Partial<TurnSteps<string>> = {}): TurnSteps<string> {
   return {
     timeoutMs: overrides.timeoutMs,
+    deadlineControl: overrides.deadlineControl,
     timeoutMessage: overrides.timeoutMessage ?? "timed out",
     promptBuild: overrides.promptBuild ?? (async () => {
       order.push("promptBuild");
@@ -186,5 +188,48 @@ describe("ACPX turn sequence", () => {
     ]);
     // It never released the borrowed resource.
     expect(released).toBe(false);
+  });
+});
+
+describe("ACPX dynamic deadline", () => {
+  it.each(["extend", "deny"])("can %s an active turn before its initial deadline", async (decision) => {
+    vi.useFakeTimers();
+    try {
+      let controller!: RunDeadlineController;
+      const detach = vi.fn();
+      const cancel = vi.fn(async () => {});
+      const turnStart = vi.fn((_signal: AbortSignal, _timeoutMs: number | undefined) => ({ cancel }));
+      const turnFinalize = vi.fn(async (_input: TurnFinalizeInput<string>) => finalizedTurn());
+      let complete!: (terminal: string) => void;
+      const relay = new Promise<string>(resolve => { complete = resolve; });
+      const run = runTurn(baseSteps([], {
+        timeoutMs: 1000,
+        deadlineControl: {
+          attachController(value) { controller = value; return detach; },
+        },
+        turnStart,
+        eventRelay: (_turn, activity) => { activity(); return relay; },
+        turnFinalize,
+      }));
+      await vi.advanceTimersByTimeAsync(400);
+      expect(turnStart).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal), undefined);
+      expect(controller.snapshot().activityCount).toBe(1);
+      if (decision === "extend") controller.extendDeadline(3);
+      else controller.denyAndGraceTerminate(2);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(cancel).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      complete("terminal");
+      await run;
+      expect(cancel).toHaveBeenCalledTimes(decision === "deny" ? 1 : 0);
+      expect(turnFinalize).toHaveBeenCalledWith(expect.objectContaining({
+        timedOut: decision === "deny",
+        timeoutMetadata: expect.objectContaining({ extensionOutcome: decision === "deny" ? "timeout_extension_denied" : "extended" }),
+      }));
+      expect(detach).toHaveBeenCalledOnce();
+      expect(controller.snapshot().disposed).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

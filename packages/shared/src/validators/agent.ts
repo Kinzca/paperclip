@@ -48,7 +48,26 @@ export const restoreAgentInstructionSchema = z.object({
 
 export type UpsertAgentInstructionsFile = z.infer<typeof upsertAgentInstructionsFileSchema>;
 
+const timeoutExtensionPolicySchema = z.object({
+  enabled: z.boolean().optional(),
+  leadSec: z.number().finite().nonnegative().optional(),
+  extensionSec: z.number().finite().positive().optional(),
+  maxExtensions: z.number().int().nonnegative().optional(),
+  activeOutputWindowSec: z.number().finite().nonnegative().optional(),
+  graceTerminateSec: z.number().finite().nonnegative().optional(),
+}).optional();
+
 const adapterConfigSchema = z.record(z.string(), z.unknown()).superRefine((value, ctx) => {
+  const timeout = z.number().finite().nonnegative().optional().safeParse(value.timeoutSec);
+  if (!timeout.success) {
+    ctx.addIssue({ code: "custom", message: "Timeout must be a finite nonnegative number", path: ["timeoutSec"] });
+  }
+  const policy = timeoutExtensionPolicySchema.safeParse(value.timeoutExtensionPolicy);
+  if (!policy.success) {
+    for (const issue of policy.error.issues) {
+      ctx.addIssue({ ...issue, path: ["timeoutExtensionPolicy", ...issue.path] });
+    }
+  }
   const envValue = value.env;
   if (envValue === undefined) return;
   const parsed = envConfigSchema.safeParse(envValue);
@@ -320,3 +339,9 @@ export const resolveAgentInstructionCandidateSchema = z.object({
   content: z.string().max(1024 * 1024),
 }).strict();
 export type ResolveAgentInstructionCandidate = z.infer<typeof resolveAgentInstructionCandidateSchema>;
+
+export const resolveRunTimeoutExtensionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("extend"), extraSec: z.number().finite().positive().optional(), note: z.string().trim().max(2000).optional() }).strict(),
+  z.object({ action: z.literal("unlimited"), note: z.string().trim().max(2000).optional() }).strict(),
+  z.object({ action: z.literal("deny"), note: z.string().trim().max(2000).optional() }).strict(),
+]);

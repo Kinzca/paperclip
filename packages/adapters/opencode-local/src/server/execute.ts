@@ -1,3 +1,5 @@
+import { formatRunDeadlineTimeout } from "@paperclipai/adapter-utils/deadline-controller";
+import type { RunProcessResult } from "@paperclipai/adapter-utils/server-utils";
 import { createProviderStoppedBoundary } from "@paperclipai/adapter-utils/provider-stopped-boundary";
 import { createUsageCheckpointLog } from "@paperclipai/adapter-utils/usage-checkpoint";
 import fs from "node:fs/promises";
@@ -668,6 +670,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
           usageBasis: "per_run", provider, biller: resolveOpenCodeBiller(accountingEnv, provider), billingType: apiKeyBillingType(provider, accountingEnv), model, complete: false };
       });
       const proc = await runAdapterExecutionTargetProcess(runId, runtimeExecutionTarget, command, args, {
+        deadlineControl: ctx.deadlineControl,
         onProcessStopped: providerStop.beginInvocation(),
         // Keep a long sandbox run off the synchronous command HTTP request.
         // Probes and preparation keep their existing execution paths.
@@ -705,7 +708,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
     const toResult = (
       attempt: {
-        proc: { exitCode: number | null; signal: string | null; timedOut: boolean; stdout: string; stderr: string; errorCode?: string | null };
+        proc: RunProcessResult;
         rawStderr: string;
         parsed: ReturnType<typeof parseOpenCodeJsonl>;
       },
@@ -714,6 +717,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       if (attempt.proc.timedOut) {
         return {
           exitCode: attempt.proc.exitCode,
+          ...(attempt.proc.timeoutMetadata ? { timeoutMetadata: attempt.proc.timeoutMetadata } : {}),
           signal: attempt.proc.signal,
           timedOut: true,
           usageComplete: false,
@@ -728,7 +732,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
           // A provider or output-observation timeout can arrive before the
           // configured execution deadline. The boolean does not prove which
           // timer fired, and provider stderr is not safe exception text.
-          errorMessage: "OpenCode execution timed out",
+          errorMessage: attempt.proc.timeoutMetadata ? formatRunDeadlineTimeout(attempt.proc.timeoutMetadata) : "OpenCode execution timed out",
           resultJson: { adapterExecutionTimeout },
           clearSession: clearSessionOnMissingSession,
         };
@@ -763,6 +767,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       const modelId = model || null;
 
       return {
+        ...(attempt.proc.timeoutMetadata ? { timeoutMetadata: attempt.proc.timeoutMetadata } : {}),
         exitCode: synthesizedExitCode,
         signal: attempt.proc.signal,
         timedOut: false,

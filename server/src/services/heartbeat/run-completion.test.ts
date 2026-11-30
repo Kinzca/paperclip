@@ -115,6 +115,16 @@ describe.skipIf(!support.supported)("heartbeat run completion boundary", () => {
   }
   const read = (id: string) => db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, id)).then(rows => rows[0]!);
 
+  it("persists an extended run's clean exit as succeeded", async () => {
+    const f = await fixture();
+    const timeoutMetadata = { initialTimeoutSec: 30, effectiveTimeoutSec: 90, extensionsGranted: 1, unlimited: false, extensionOutcome: "extended" as const };
+    await f.completion.completeRun({ ...f.input, adapterResult: { ...f.input.adapterResult, timeoutMetadata } });
+    expect(await read(f.run.id)).toMatchObject({
+      status: "succeeded", errorCode: null,
+      resultJson: { stopReason: "completed", timeoutFired: false, effectiveTimeoutSec: 90, timeoutMetadata },
+    });
+  });
+
   it.each(["empty", "comment", "done", "timeout"] as const)("settles Antigravity permission and timeout results (%s)", async scenario => {
     const f = await fixture();
     const [issue] = await db.insert(issues).values({

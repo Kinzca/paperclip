@@ -1,3 +1,7 @@
+import {
+  TIMEOUT_EXTENSION_KEY_PREFIX, assertLiveTimeoutExtensionResponse,
+  handleTimeoutExtensionInteractionResponse, readTimeoutExtensionDecision,
+} from "./run-timeout-extension.js";
 import { normalizeEscapedLineBreaks } from "@paperclipai/shared/validators/text";
 import { notifyDeliveryWork, DELIVERY_QUEUES } from "./delivery-work-notifications.js";
 import { activeIssueInteractionCondition, historicalQuestionCondition } from "./issue-question-context.js";
@@ -198,6 +202,7 @@ export type IssueThreadInteractionServiceOptions = {
 
 type DbTransaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type InteractionResolutionMutationOptions = {
+  timeoutExtensionExtraSec?: number;
   /** Confirmation accept/reject nested in an outer transaction must defer these
    * effects and flush them with the root database only after its commit. */
   deferConfirmationCommitEffects?: (effect: (committedDb: Db) => Promise<void>) => void;
@@ -3382,10 +3387,17 @@ export function issueThreadInteractionService(
       const data = normalizeCreateInteractionInput(
         createIssueThreadInteractionSchema.parse(input),
       );
+      const timeoutExtension = data.idempotencyKey?.startsWith(TIMEOUT_EXTENSION_KEY_PREFIX) === true;
+      if (timeoutExtension && actor.systemId !== "run-timeout-extension") {
+        throw forbidden("Timeout extension interactions are owned by the run");
+      }
+      if (data.resolverPolicy === "addressee_or_board" && !data.addresseeAgentId) {
+        throw unprocessable("addressee_or_board requires an agent addressee");
+      }
       // Chat ownership is server-owned and immutable. Ordinary human questions
       // must not depend on a model copying an opaque user identity correctly.
       let defaultAddresseeUserId: string | null = null;
-      if (data.kind === "ask_user_questions" && !data.addresseeAgentId) {
+      if (!timeoutExtension && data.kind === "ask_user_questions" && !data.addresseeAgentId) {
         const [conversation] = await db
           .select({ agentId: issues.conversationAgentId, userId: issues.conversationUserId })
           .from(issues)
@@ -3413,7 +3425,7 @@ export function issueThreadInteractionService(
         .then((rows) => rows[0]?.interactionResolverGovernance ?? {});
       const policy = resolveInteractionPolicy({
         kind: data.kind,
-        requested: data.resolverPolicy,
+        requested: data.resolverPolicy === "addressee_or_board" ? "anyone" : data.resolverPolicy,
         governance,
         hasToolAction:
           data.kind === "request_confirmation" &&
@@ -3628,7 +3640,7 @@ export function issueThreadInteractionService(
             }
           }
           if (
-            data.kind === "ask_user_questions" &&
+            !timeoutExtension && data.kind === "ask_user_questions" &&
             sourceRunContext &&
             sourceRunCreatedAt
           ) {
@@ -3680,7 +3692,7 @@ export function issueThreadInteractionService(
           // An unverified phone caller has no authenticated human identity.
           // Their clarifications use the ordinary task-comment/follow-up queue;
           // a protected native question would otherwise wait indefinitely.
-          if (data.kind === "ask_user_questions" && !actor.userId) {
+          if (!timeoutExtension && data.kind === "ask_user_questions" && !actor.userId) {
             const [guest] = await tx.select({id: chatVoiceSessions.id}).from(chatVoiceSessions)
               .where(and(eq(chatVoiceSessions.companyId, issue.companyId), eq(chatVoiceSessions.issueId, issue.id),
                 eq(chatVoiceSessions.callerAuthority, "guest_intake"))).limit(1);
@@ -4995,6 +5007,10 @@ export function issueThreadInteractionService(
         }
       }
 
+      const timeoutExtension = current.idempotencyKey?.startsWith(TIMEOUT_EXTENSION_KEY_PREFIX) === true;
+      const timeoutDecision = timeoutExtension ? readTimeoutExtensionDecision(normalizedAnswers[0]?.optionIds[0]) : null;
+      if (timeoutDecision) await assertLiveTimeoutExtensionResponse(interaction, timeoutDecision);
+
       const updated = await db.transaction(async (tx) => {
         // Serialize against task completion/cancellation and use the persisted
         // status, including when the caller read the task before it closed.
@@ -5013,6 +5029,7 @@ export function issueThreadInteractionService(
         }
         await assertInteractionRunWriteAllowed(tx as unknown as Db, issue, actor);
         await mutationOptions.beforeResolveInTransaction?.(tx);
+        if (timeoutDecision) await assertLiveTimeoutExtensionResponse(interaction, timeoutDecision);
         const resolvedAt = new Date();
         const [row] = await tx
           .update(issueThreadInteractions)
@@ -5041,7 +5058,7 @@ export function issueThreadInteractionService(
         const answered = hydrateInteraction(row) as AskUserQuestionsInteraction;
         // This answer updates conversation history only. It must not resume
         // the completed source run or enqueue new work for the closed task.
-        if (!historicalAnswer) {
+        if (!historicalAnswer && !timeoutExtension) {
           await notifyDeliveryWork(tx, DELIVERY_QUEUES.question);
           await tx
             .insert(issueQuestionResponseDeliveries)
@@ -5060,8 +5077,9 @@ export function issueThreadInteractionService(
         return row;
       });
 
-      await touchIssue(db, issue.id);
       const answered = hydrateInteraction(updated);
+      if (timeoutExtension) await handleTimeoutExtensionInteractionResponse(answered, mutationOptions.timeoutExtensionExtraSec, input.summaryMarkdown ?? undefined);
+      await touchIssue(db, issue.id);
       await emitInteractionResolvedTelemetry(db, answered);
       return answered;
     },

@@ -1934,7 +1934,7 @@ export const requestItemVerdictsResultSchema = z
   });
 
 const createIssueThreadInteractionCommon = {
-  resolverPolicy: issueThreadInteractionResolverPolicySchema.optional(),
+  resolverPolicy: z.union([issueThreadInteractionResolverPolicySchema, z.literal("addressee_or_board")]).optional(),
   addresseeAgentId: z.string().guid().nullable().optional(),
   addresseeUserId: z.string().trim().min(1).nullable().optional(),
 };

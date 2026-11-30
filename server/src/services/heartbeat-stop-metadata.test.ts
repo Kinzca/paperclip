@@ -25,6 +25,26 @@ describe("heartbeat stop metadata", () => {
     }
   });
 
+  it("preserves an explicit unlimited timeout for Hermes and process adapters", () => {
+    for (const adapterType of ["hermes_local", "process"]) {
+      expect(resolveHeartbeatRunTimeoutPolicy(adapterType, { timeoutSec: 0 })).toMatchObject({
+        effectiveTimeoutSec: 0, timeoutConfigured: false,
+      });
+    }
+  });
+
+  it.each([
+    { outcome: "timed_out", extensionOutcome: "timeout_extension_denied", stopReason: "timeout_extension_denied" },
+    { outcome: "timed_out", extensionOutcome: "timeout_extension_expired", stopReason: "timeout_extension_expired" },
+    { outcome: "succeeded", extensionOutcome: "extended", stopReason: "completed" },
+  ] as const)("keeps $extensionOutcome metadata for a $outcome run", ({ outcome, extensionOutcome, stopReason }) => {
+    const timeoutMetadata = { initialTimeoutSec: 30, effectiveTimeoutSec: 90, extensionsGranted: 1, unlimited: false, extensionOutcome };
+    const result = mergeHeartbeatRunStopMetadata({}, buildHeartbeatRunStopMetadata({
+      adapterType: "process", adapterConfig: { timeoutSec: 30 }, outcome, errorCode: extensionOutcome, timeoutMetadata,
+    }));
+    expect(result).toMatchObject({ timeoutMetadata, effectiveTimeoutSec: 90, stopReason, timeoutFired: outcome === "timed_out" });
+  });
+
   it("records configured timeout policy and timeout stop reason", () => {
     const metadata = buildHeartbeatRunStopMetadata({
       adapterType: "codex_local",

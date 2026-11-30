@@ -1,9 +1,10 @@
+import type { RunDeadlineController } from "./deadline-controller.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CONNECTION_INTENT_AGENT_GUIDANCE } from "@paperclipai/shared";
 import {
   readPaperclipRuntimeSkillEntries,
@@ -590,6 +591,10 @@ describe("adapter skill snapshots", () => {
 
 describe("runChildProcess", () => {
   it("does not arm a timeout when timeoutSec is 0", async () => {
+    const attachController = vi.fn((controller: RunDeadlineController) => {
+      expect(controller.snapshot().unlimited).toBe(true);
+      return () => {};
+    });
     const result = await runChildProcess(
       randomUUID(),
       process.execPath,
@@ -598,6 +603,7 @@ describe("runChildProcess", () => {
         cwd: process.cwd(),
         env: {},
         timeoutSec: 0,
+        deadlineControl: { attachController },
         graceSec: 1,
         onLog: async () => {},
       },
@@ -606,6 +612,36 @@ describe("runChildProcess", () => {
     expect(result.exitCode).toBe(0);
     expect(result.timedOut).toBe(false);
     expect(result.stdout).toBe("done");
+    expect(attachController).toHaveBeenCalledOnce();
+  });
+
+  it("extends the deadline of a live process that reports activity", async () => {
+    const detach = vi.fn();
+    const approaching = vi.fn();
+    let deadline!: RunDeadlineController;
+    const result = await runChildProcess(
+      randomUUID(),
+      process.execPath,
+      ["-e", "console.log('ready'); setTimeout(() => console.log('done'), 650);"],
+      {
+        cwd: process.cwd(), env: {}, timeoutSec: 0.5, graceSec: 1,
+        onLog: async () => {},
+        deadlineControl: {
+          attachController(controller) { deadline = controller; return detach; },
+          onApproachingTimeout(snapshot) { approaching(snapshot); deadline.extendDeadline(3); },
+          policy: { leadSec: 0.25, maxExtensions: 1 },
+        },
+      },
+    );
+
+    expect(approaching).toHaveBeenCalledOnce();
+    expect(approaching.mock.calls[0]![0].activityCount).toBeGreaterThan(0);
+    expect(result).toMatchObject({
+      exitCode: 0, signal: null, timedOut: false, stdout: "ready\ndone\n",
+      timeoutMetadata: { initialTimeoutSec: 0.5, effectiveTimeoutSec: 3.5, extensionsGranted: 1, extensionOutcome: "extended" },
+    });
+    expect(detach).toHaveBeenCalledOnce();
+    expect(deadline.snapshot().disposed).toBe(true);
   });
 
   it("waits for onSpawn before sending stdin to the child", async () => {

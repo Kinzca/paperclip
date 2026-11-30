@@ -1,3 +1,4 @@
+import { resolveRunTimeoutExtensionDirect } from "../services/run-timeout-extension.js";
 import { cancellationRequestId } from "../services/native-runtime/native-cancellation-request.js";
 import { agentEnvironmentTestService } from "../services/agent-environment-test.js";
 import { createAgentLifecycle } from "../services/agent-lifecycle.js";
@@ -55,6 +56,7 @@ import {
   isUuidLike,
   normalizeIssueIdentifier,
   resetAgentSessionSchema,
+  resolveRunTimeoutExtensionSchema,
   testAdapterEnvironmentSchema,
   type AgentDesiredSkillEntry,
   type AgentSkillAssignmentMode,
@@ -6790,6 +6792,18 @@ export function agentRoutes(
       ),
       req.actor.type === "board" ? getActorInfo(req).actorId : null,
     ));
+  });
+
+  router.post("/heartbeat-runs/:runId/timeout-extension", validate(resolveRunTimeoutExtensionSchema), async (req, res) => {
+    const actor = getActorInfo(req);
+    const runId = readHeartbeatRunId(req);
+    const run = await getAccessibleResource(req, res, heartbeat.getRun(runId), "Heartbeat run not found");
+    if (!run || !(await assertRunReadAllowed(req, res, run))) return;
+    const { action, extraSec, note } = req.body;
+    const snapshot = await resolveRunTimeoutExtensionDirect({
+      companyId: run.companyId, runId, decision: action, extraSec, note, decidedBy: actor,
+    });
+    res.json(snapshot);
   });
 
   router.post("/heartbeat-runs/:runId/cancel", async (req, res) => {
