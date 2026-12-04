@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, RotateCcw, X } from "lucide-react";
 import { agentModelSwitchEffortSchema, type Agent, type BatchSwitchAgentModel, type SwitchAgentModel } from "@paperclipai/shared";
 import { listAdapterOptions } from "@/adapters/metadata";
 import { getAdapterLabel } from "@/adapters/adapter-display-registry";
@@ -8,11 +8,11 @@ import { agentsApi } from "@/api/agents";
 import { useOptionalToastActions } from "@/context/ToastContext";
 import { uiText, useUiLocale } from "@/i18n/ui";
 import { queryKeys } from "@/lib/queryKeys";
-import { Badge } from "./ui/badge";
+import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Input } from "./ui/input";
 import { SelectField } from "./ui/select-field";
 
@@ -29,23 +29,8 @@ function refreshModels(client: QueryClient, companyId: string, ids: string[]) {
   ]);
 }
 
-export function AgentModelBadge({ agent }: { agent: Agent }) {
-  useUiLocale();
-  const backup = agent.runtimeConfig.primaryModelBackup;
-  const model = (typeof agent.adapterConfig.model === "string" && agent.adapterConfig.model) || uiText("Default model");
-  return (
-    <span className="flex min-w-0 flex-wrap items-center gap-1">
-      <Badge variant={backup ? "secondary" : "outline"}>
-        {uiText(backup ? "Fallback active" : "Primary model")}
-      </Badge>
-      <span className="truncate text-xs text-muted-foreground" title={model}>{model}</span>
-      {backup && (
-        <span className="truncate text-xs text-muted-foreground" title={getAdapterLabel(backup.adapterType)}>
-          {uiText("Original primary model {{model}}", { model: backup.model ?? uiText("Default model") })}
-        </span>
-      )}
-    </span>
-  );
+function canSwitchModel(agent: Agent) {
+  return agent.status !== "terminated" && agent.status !== "pending_approval";
 }
 
 function CustomModelDialog({ initialAdapter, description, pending, onClose, onSubmit }: {
@@ -110,7 +95,11 @@ function CustomModelDialog({ initialAdapter, description, pending, onClose, onSu
   );
 }
 
-export function AgentModelActions({ agent, disabled = false }: { agent: Agent; disabled?: boolean }) {
+export function AgentModelActions({ agent, column = false, disabled = false }: {
+  agent: Agent;
+  column?: boolean;
+  disabled?: boolean;
+}) {
   useUiLocale();
   const [customOpen, setCustomOpen] = useState(false);
   const toast = useOptionalToastActions();
@@ -128,97 +117,120 @@ export function AgentModelActions({ agent, disabled = false }: { agent: Agent; d
     },
     onError: (error) => toast?.pushToast({ title: uiText("Model switch failed"), body: uiText(error.message), tone: "error" }),
   });
-  if (agent.status === "terminated" || agent.status === "pending_approval") return null;
-  const busy = disabled || switchModel.isPending;
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      {agent.runtimeConfig.primaryModelBackup && (
-        <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => switchModel.mutate({ mode: "restore" })}>
-          {uiText("Restore original primary model")}
-        </Button>
+  const backup = agent.runtimeConfig.primaryModelBackup;
+  const fallbacks = agent.runtimeConfig.modelFallbacks ?? [];
+  const model = typeof agent.adapterConfig.model === "string" ? agent.adapterConfig.model.trim() : "";
+  const adapterLabel = getAdapterLabel(agent.adapterType);
+  const interactive = canSwitchModel(agent);
+  const modelLabel = model || (column ? "—" : uiText("Default model"));
+  const originalModel = backup && uiText("Original primary model {{model}}", {
+    model: backup.model || uiText("Default model"),
+  });
+  const label = (
+    <>
+      <span className="flex min-w-0 items-center gap-1">
+        <span className="truncate font-mono" title={model || undefined}>{modelLabel}</span>
+        {backup && (
+          <span className="shrink-0 rounded-full bg-(--chip-match-title-bg) px-1.5 text-(length:--text-micro) text-(--chip-match-title-fg)" title={originalModel}>
+            {uiText("Fallback active")}
+          </span>
+        )}
+        {interactive && !disabled && (
+          <ChevronDown aria-hidden="true" className="size-3 shrink-0 opacity-0 transition-opacity group-hover/agent:opacity-100 group-focus-visible/model:opacity-100 group-data-[state=open]/model:opacity-100 pointer-coarse:opacity-100" />
+        )}
+      </span>
+      {column && (
+        <span className="block truncate font-mono text-(length:--text-micro) text-muted-foreground/70" title={adapterLabel}>
+          {adapterLabel}
+        </span>
       )}
-      <DropdownMenu>
+    </>
+  );
+  const labelClass = "min-w-0 text-left text-xs leading-tight text-muted-foreground";
+  if (!interactive) return <span className={labelClass}>{label}</span>;
+
+  return (
+    <>
+      <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
-          <Button type="button" size="sm" variant="outline" disabled={busy}>
-            {uiText("Switch model")} <ChevronDown className="size-3.5" />
-          </Button>
+          <button
+            type="button"
+            disabled={disabled || switchModel.isPending}
+            aria-label={uiText("Switch model for {{name}} · {{model}}", { name: agent.name, model: model || uiText("Default model") })}
+            className={cn(
+              labelClass,
+              "group/model relative z-10 block max-w-full cursor-pointer rounded-sm outline-none transition-colors enabled:hover:bg-accent/50 enabled:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent/50 data-[state=open]:text-foreground disabled:cursor-default",
+            )}
+          >
+            {label}
+          </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          {agent.runtimeConfig.modelFallbacks?.map((fallback, index) => (
+        <DropdownMenuContent align="start" className="w-64" onCloseAutoFocus={(event) => {
+          if (customOpen) event.preventDefault();
+        }}>
+          {backup && (
+            <>
+              <DropdownMenuItem onSelect={() => switchModel.mutate({ mode: "restore" })}>
+                <RotateCcw aria-hidden="true" />
+                <span className="min-w-0">
+                  <span className="block">{uiText("Restore original primary model")}</span>
+                  <span className="block truncate font-mono text-xs text-muted-foreground" title={backup.model ?? undefined}>
+                    {backup.model || uiText("Default model")}
+                  </span>
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
+          {fallbacks.length > 0 && <DropdownMenuLabel className="text-xs text-muted-foreground">{uiText("Fallback models")}</DropdownMenuLabel>}
+          {fallbacks.map((fallback, index) => (
             <DropdownMenuItem key={index} onSelect={() => switchModel.mutate({ mode: "fallback", fallbackIndex: index })}>
-              {uiText("Fallback model")} · {getAdapterLabel(fallback.adapterType ?? agent.adapterType)} · {fallback.model}
-              {fallback.effort && ` · ${fallback.effort}`}
+              <span className="min-w-0">
+                <span className="block truncate font-mono text-xs" title={fallback.model}>{fallback.model}</span>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {getAdapterLabel(fallback.adapterType ?? agent.adapterType)}{fallback.effort && ` · ${fallback.effort}`}
+                </span>
+              </span>
             </DropdownMenuItem>
           ))}
-          {Boolean(agent.runtimeConfig.modelFallbacks?.length) && <DropdownMenuSeparator />}
+          {fallbacks.length > 0 && <DropdownMenuSeparator />}
+          <DropdownMenuLabel className="text-xs text-muted-foreground">{uiText("Preset models")}</DropdownMenuLabel>
           {codexPresets.map((model) => (
             <DropdownMenuItem key={model} onSelect={() => switchModel.mutate({ mode: "custom", adapterType: "codex_local", model })}>
-              Codex · {model}
+              <span className="font-mono text-xs">{model}</span>
+              <span className="ml-auto text-xs text-muted-foreground">Codex</span>
             </DropdownMenuItem>
           ))}
-          <DropdownMenuItem onSelect={() => setCustomOpen(true)}>{uiText("Specify model")}</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => setCustomOpen(true)}>{uiText("Custom model…")}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       {customOpen && <CustomModelDialog initialAdapter={agent.adapterType}
         description={uiText("Switch the model for {{name}}.", { name: agent.name })}
         pending={switchModel.isPending} onClose={() => setCustomOpen(false)} onSubmit={switchModel.mutate} />}
-    </div>
+    </>
   );
 }
 
-export function useAgentModelSelection(scope: string) {
-  const [state, setState] = useState<{ scope: string; ids: string[] }>({ scope, ids: [] });
-  const ids = state.scope === scope ? state.ids : [];
-  const setIds = (next: string[]) => setState({ scope, ids: next });
-  return { ids, setIds };
-}
+type BatchDialog =
+  | { title: string; count: number; request: BatchSwitchAgentModel }
+  | { agentIds: string[] };
 
-export function AgentModelListRow({ agent, selection, children }: {
-  agent: Agent;
-  selection: ReturnType<typeof useAgentModelSelection>;
-  children: ReactNode;
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border py-2 last:border-b-0">
-      <Checkbox
-        aria-label={uiText("Select {{name}}", { name: agent.name })}
-        checked={selection.ids.includes(agent.id)}
-        onCheckedChange={(checked) => selection.setIds(checked
-          ? [...selection.ids, agent.id]
-          : selection.ids.filter((id) => id !== agent.id))}
-      />
-      <div className="min-w-0 flex-1">{children}</div>
-      <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto">
-        <AgentModelBadge agent={agent} />
-        <AgentModelActions agent={agent} />
-      </div>
-    </div>
-  );
-}
-
-export function AgentModelRosterToolbar({ companyId, agents, filtered, selection, showList }: {
-  companyId: string;
-  agents: Agent[];
-  filtered: Agent[];
-  selection: ReturnType<typeof useAgentModelSelection>;
-  showList: () => void;
-}) {
-  useUiLocale();
+export function useAgentModelRoster(scope: string) {
   const toast = useOptionalToastActions();
   const client = useQueryClient();
-  const [confirmation, setConfirmation] = useState<{ title: string; count: number; request: BatchSwitchAgentModel } | null>(null);
-  const [customIds, setCustomIds] = useState<string[] | null>(null);
-  const selected = filtered.filter((agent) => selection.ids.includes(agent.id));
-  const selectedIds = selected.map((agent) => agent.id);
-  const eligible = agents.filter((agent) => agent.status !== "terminated" && agent.status !== "pending_approval");
-  const geminiCount = eligible.filter((agent) => agent.adapterType === "antigravity_local" && agent.runtimeConfig.modelFallbacks?.length).length;
-  const restoreCount = eligible.filter((agent) => agent.runtimeConfig.primaryModelBackup).length;
+  const [state, setState] = useState<{
+    scope: string;
+    ids: string[] | null;
+    dialog: BatchDialog | null;
+  }>({ scope, ids: null, dialog: null });
+
+  if (state.scope !== scope) setState({ scope, ids: null, dialog: null });
+
   const batch = useMutation({
-    mutationFn: (request: BatchSwitchAgentModel) => agentsApi.batchSwitchModel(companyId, request),
-    onSuccess: async (result) => {
-      setConfirmation(null);
-      setCustomIds(null);
-      selection.setIds([]);
+    mutationFn: ({ companyId, request }: { companyId: string; scope: string; request: BatchSwitchAgentModel }) =>
+      agentsApi.batchSwitchModel(companyId, request),
+    onSuccess: async (result, submitted) => {
       const delayed = result.updated.filter((agent) => agent.appliesOnNextRun).length;
       const reasons = result.skipped.slice(0, 3).map((agent) => `${agent.name} · ${uiText(agent.reason)}`);
       if (delayed) reasons.unshift(uiText("Changes apply on the next run for {{count}} agents.", { count: delayed }));
@@ -227,68 +239,177 @@ export function AgentModelRosterToolbar({ companyId, agents, filtered, selection
         body: reasons.join("\n") || undefined,
         tone: result.skippedCount ? "info" : "success",
       });
-      await refreshModels(client, companyId, result.updated.map((agent) => agent.id));
+      await refreshModels(client, submitted.companyId, result.updated.map((agent) => agent.id));
+      setState((current) => current.scope === submitted.scope
+        ? { ...current, dialog: null, ids: current.ids ? [] : null }
+        : current);
     },
-    onError: async (error) => {
+    onError: async (error, submitted) => {
       toast?.pushToast({ title: uiText("Model switch failed"), body: uiText(error.message), tone: "error" });
-      await refreshModels(client, companyId, []);
+      await refreshModels(client, submitted.companyId, []);
     },
   });
-  const confirm = (title: string, count: number, request: BatchSwitchAgentModel) => setConfirmation({ title, count, request });
+
+  return {
+    ids: state.ids,
+    dialog: state.dialog,
+    pending: batch.isPending,
+    setIds: (ids: string[] | null) => setState((current) => ({ ...current, ids })),
+    setDialog: (dialog: BatchDialog | null) => setState((current) => ({ ...current, dialog })),
+    submit: (companyId: string, request: BatchSwitchAgentModel) => batch.mutate({ companyId, scope, request }),
+  };
+}
+
+type ModelRoster = ReturnType<typeof useAgentModelRoster>;
+
+function hasUnswitchedFallback(agent: Agent) {
+  return !agent.runtimeConfig.primaryModelBackup && Boolean(agent.runtimeConfig.modelFallbacks?.length);
+}
+
+export function AgentModelRosterMenu({ agents, filtered, roster, showList }: {
+  agents: Agent[];
+  filtered: Agent[];
+  roster: ModelRoster;
+  showList: () => void;
+}) {
+  const eligible = agents.filter(canSwitchModel);
+  const fallbackCount = eligible.filter(hasUnswitchedFallback).length;
+  const restoreCount = eligible.filter((agent) => agent.runtimeConfig.primaryModelBackup).length;
+
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Button type="button" variant="outline" size="sm" disabled={!geminiCount || batch.isPending}
-        onClick={() => confirm("All Gemini → fallback models", geminiCount, { mode: "fallback", filter: { adapterType: "antigravity_local", onlyWithFallback: true } })}>
-        {uiText("All Gemini → fallback models")}
-      </Button>
-      <Button type="button" variant="outline" size="sm" disabled={!restoreCount || batch.isPending}
-        onClick={() => confirm("Restore all original primary models", restoreCount, { mode: "restore", filter: { onlySwitched: true } })}>
-        {uiText("Restore all original primary models")}
-      </Button>
-      <label className="flex items-center gap-2 text-sm">
-        <Checkbox disabled={!filtered.length || batch.isPending}
-          checked={selected.length === 0 ? false : selected.length === filtered.length ? true : "indeterminate"}
-          onCheckedChange={(checked) => {
-            selection.setIds(checked ? filtered.map((agent) => agent.id) : []);
-            if (checked) showList();
-          }}
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="outline" size="sm" disabled={roster.pending}>
+          {uiText("Model switching")}
+          {restoreCount > 0 && (
+            <span className="rounded-full bg-muted px-1.5 text-xs tabular-nums text-muted-foreground">{restoreCount}</span>
+          )}
+          <ChevronDown aria-hidden="true" className="size-3.5 text-muted-foreground" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" onCloseAutoFocus={(event) => {
+        if (roster.dialog) event.preventDefault();
+      }}>
+        <DropdownMenuItem disabled={fallbackCount === 0} onSelect={() => roster.setDialog({
+          title: "Switch all to fallback models",
+          count: fallbackCount,
+          request: { mode: "fallback", filter: { onlyWithFallback: true, onlyUnswitched: true } },
+        })}>
+          {uiText("Switch all to fallback models")}
+          <span className="ml-auto pl-3 text-xs tabular-nums text-muted-foreground">{fallbackCount}</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={restoreCount === 0} onSelect={() => roster.setDialog({
+          title: "Restore all original primary models",
+          count: restoreCount,
+          request: { mode: "restore", filter: { onlySwitched: true } },
+        })}>
+          {uiText("Restore all original primary models")}
+          <span className="ml-auto pl-3 text-xs tabular-nums text-muted-foreground">{restoreCount}</span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem disabled={roster.ids !== null || !filtered.some(canSwitchModel)} onSelect={() => {
+          roster.setIds([]);
+          showList();
+        }}>
+          {uiText("Batch select…")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+export function AgentModelSelectionCheckbox({ agent, roster }: { agent: Agent; roster: ModelRoster }) {
+  const ids = roster.ids;
+  if (!ids) return null;
+
+  return (
+    <Checkbox
+      className="relative z-10 cursor-pointer"
+      aria-label={uiText("Select {{name}}", { name: agent.name })}
+      disabled={!canSwitchModel(agent) || roster.pending}
+      checked={ids.includes(agent.id)}
+      onCheckedChange={(checked) => roster.setIds(checked
+        ? [...ids, agent.id]
+        : ids.filter((id) => id !== agent.id))}
+    />
+  );
+}
+
+export function AgentModelSelectionBar({ filtered, roster }: { filtered: Agent[]; roster: ModelRoster }) {
+  const ids = roster.ids;
+  if (!ids) return null;
+
+  const eligible = filtered.filter(canSwitchModel);
+  const selected = eligible.filter((agent) => ids.includes(agent.id));
+  const selectedIds = selected.map((agent) => agent.id);
+  const fallbackIds = selected.filter(hasUnswitchedFallback).map((agent) => agent.id);
+  const restoreIds = selected.filter((agent) => agent.runtimeConfig.primaryModelBackup).map((agent) => agent.id);
+  return (
+    <div role="group" aria-label={uiText("Batch model actions")}
+      className="sticky top-2 z-20 mx-auto flex w-fit max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border bg-popover px-2 py-1.5 text-popover-foreground shadow-md">
+      <label className="flex cursor-pointer items-center gap-2 whitespace-nowrap px-1 text-xs">
+        <Checkbox disabled={!eligible.length || roster.pending}
+          checked={selected.length === 0 ? false : selected.length === eligible.length ? true : "indeterminate"}
+          onCheckedChange={(checked) => roster.setIds(checked ? eligible.map((agent) => agent.id) : [])}
         />
         {uiText("Select all filtered agents")}
       </label>
-      {selectedIds.length > 0 && (
-        <div role="group" aria-label={uiText("Batch model actions")} className="flex w-full flex-wrap items-center gap-2 rounded-md border border-border p-2">
-          <span className="text-sm text-muted-foreground">{uiText("{{count}} selected", { count: selectedIds.length })}</span>
-          <Button type="button" size="sm" variant="outline" disabled={batch.isPending}
-            onClick={() => confirm("Switch selected agents to fallback models", selectedIds.length, { mode: "fallback", agentIds: selectedIds })}>
-            {uiText("Switch selected agents to fallback models")}
-          </Button>
-          <Button type="button" size="sm" variant="outline" disabled={batch.isPending} onClick={() => setCustomIds(selectedIds)}>
-            {uiText("Specify model for selected agents")}
-          </Button>
-          <Button type="button" size="sm" variant="secondary" disabled={batch.isPending}
-            onClick={() => confirm("Restore selected agents’ original primary models", selectedIds.length, { mode: "restore", agentIds: selectedIds })}>
-            {uiText("Restore selected agents’ original primary models")}
-          </Button>
-        </div>
-      )}
-      {confirmation && (
-        <Dialog open onOpenChange={(open) => { if (!open && !batch.isPending) setConfirmation(null); }}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>{uiText(confirmation.title)}</DialogTitle>
-              <DialogDescription>{uiText("This action targets {{count}} agents.", { count: confirmation.count })}</DialogDescription>
-            </DialogHeader>
-            <DialogFooter className="sm:justify-between">
-              <Button type="button" variant="outline" disabled={batch.isPending} onClick={() => setConfirmation(null)}>{uiText("Cancel")}</Button>
-              <Button type="button" disabled={batch.isPending} onClick={() => batch.mutate(confirmation.request)}>{uiText("Confirm")}</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
-      {customIds && <CustomModelDialog initialAdapter="codex_local"
-        description={uiText("This action targets {{count}} agents.", { count: customIds.length })}
-        pending={batch.isPending} onClose={() => setCustomIds(null)}
-        onSubmit={(target) => batch.mutate({ ...target, agentIds: customIds })} />}
+      <span aria-live="polite" className="whitespace-nowrap border-l border-border pl-3 text-xs tabular-nums text-muted-foreground">
+        {uiText("{{count}} selected", { count: selected.length })}
+      </span>
+      <div className="flex flex-wrap items-center gap-0.5">
+        <Button type="button" size="xs" variant="ghost" disabled={roster.pending || !fallbackIds.length}
+          onClick={() => roster.setDialog({
+            title: "Switch to fallback model", count: fallbackIds.length, request: { mode: "fallback", agentIds: fallbackIds },
+          })}>
+          {uiText("Switch to fallback model")}
+        </Button>
+        <Button type="button" size="xs" variant="ghost" disabled={roster.pending || !selectedIds.length}
+          onClick={() => roster.setDialog({ agentIds: selectedIds })}>
+          {uiText("Specify model")}
+        </Button>
+        <Button type="button" size="xs" variant="ghost" disabled={roster.pending || !restoreIds.length}
+          onClick={() => roster.setDialog({
+            title: "Restore original primary model", count: restoreIds.length, request: { mode: "restore", agentIds: restoreIds },
+          })}>
+          {uiText("Restore original primary model")}
+        </Button>
+      </div>
+      <Button type="button" size="xs" variant="ghost" className="text-muted-foreground"
+        disabled={roster.pending} onClick={() => roster.setIds(null)}>
+        <X aria-hidden="true" className="size-3" />{uiText("Exit batch selection")}
+      </Button>
     </div>
+  );
+}
+
+export function AgentModelBatchDialog({ companyId, roster }: { companyId: string; roster: ModelRoster }) {
+  const { dialog, pending } = roster;
+  if (!dialog) return null;
+
+  const close = () => roster.setDialog(null);
+  if ("agentIds" in dialog) {
+    return (
+      <CustomModelDialog initialAdapter="codex_local"
+        description={uiText("This action targets {{count}} agents.", { count: dialog.agentIds.length })}
+        pending={pending} onClose={close}
+        onSubmit={(target) => roster.submit(companyId, { ...target, agentIds: dialog.agentIds })}
+      />
+    );
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !pending) close(); }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{uiText(dialog.title)}</DialogTitle>
+          <DialogDescription>{uiText("This action targets {{count}} agents.", { count: dialog.count })}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter className="sm:justify-between">
+          <Button type="button" variant="outline" disabled={pending} onClick={close}>{uiText("Cancel")}</Button>
+          <Button type="button" disabled={pending} onClick={() => roster.submit(companyId, dialog.request)}>{uiText("Confirm")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

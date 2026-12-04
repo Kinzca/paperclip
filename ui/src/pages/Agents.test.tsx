@@ -98,7 +98,8 @@ vi.mock("../api/resourceMemberships", () => ({
   resourceMembershipsApi: mockResourceMembershipsApi,
 }));
 
-vi.mock("../adapters/adapter-display-registry", () => ({
+vi.mock("../adapters/adapter-display-registry", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../adapters/adapter-display-registry")>(),
   getAdapterLabel: (type: string) => type,
 }));
 
@@ -290,7 +291,8 @@ async function flushReact() {
 }
 
 function findAgentRow(container: HTMLElement, agentName: string): HTMLElement | null {
-  return Array.from(container.querySelectorAll("a")).find((row) => row.textContent?.includes(agentName)) ?? null;
+  const link = Array.from(container.querySelectorAll("a")).find((row) => row.textContent?.includes(agentName));
+  return link?.closest<HTMLElement>('[data-slot="entity-row"]') ?? link ?? null;
 }
 
 describe("Agents", () => {
@@ -361,7 +363,7 @@ describe("Agents", () => {
   it.each([
     ["streamlined", Agents],
     ["production", ProductionAgents],
-  ] as const)("omits the action bar from %s agent list rows", async (_mode, AgentList) => {
+  ] as const)("keeps %s agent rows compact until batch selection is enabled", async (_mode, AgentList) => {
     mockAgentsApi.list.mockResolvedValue([
       makeAgent({ name: "Alpha", status: "active" }),
       makeAgent({ id: "agent-paused", name: "Paused agent", status: "paused" }),
@@ -385,11 +387,31 @@ describe("Agents", () => {
     for (const name of ["Alpha", "Paused agent"]) {
       const row = findAgentRow(container, name);
       expect(row).not.toBeNull();
-      expect(row?.getAttribute("href")).toMatch(/^\/agents\//);
+      expect(row?.querySelector("a")?.getAttribute("href")).toMatch(/^\/agents\//);
+      expect(row?.querySelector('[role="checkbox"]')).toBeNull();
+      expect(row?.querySelector('button[aria-haspopup="menu"]')?.closest("a")).toBeNull();
       expect(row?.querySelector('button[aria-label^="Open actions for"]')).toBeNull();
       const buttons = Array.from(row?.querySelectorAll("button") ?? []).map((button) => button.textContent);
       expect(buttons).not.toEqual(expect.arrayContaining([expect.stringMatching(/Assign Task|Run Heartbeat|Run with provider trace|Pause|Resume/)]));
     }
+
+    const menu = Array.from(container.querySelectorAll('button[aria-haspopup="menu"]'))
+      .find((button) => button.textContent?.includes("Model switching"));
+    await act(() => {
+      menu?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    });
+    const batchSelect = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .find((item) => item.textContent === "Batch select…");
+    expect(batchSelect).toBeDefined();
+    await act(() => { batchSelect?.click(); });
+    expect(findAgentRow(container, "Alpha")?.querySelector('[role="checkbox"][aria-label="Select Alpha"]')).not.toBeNull();
+
+    const actions = container.querySelector('[role="group"][aria-label="Batch model actions"]');
+    await act(() => { actions?.querySelector<HTMLElement>('[role="checkbox"]')?.click(); });
+    expect(actions?.textContent).toContain("2 selected");
+    const exit = Array.from(actions?.querySelectorAll("button") ?? []).find((button) => button.textContent === "Exit batch selection");
+    await act(() => { exit?.click(); });
+    expect(container.querySelector('[role="checkbox"]')).toBeNull();
   });
 
   it("shows the configured model beside the adapter on the all agents page", async () => {

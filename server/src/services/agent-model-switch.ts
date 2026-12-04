@@ -22,7 +22,8 @@ export function matchesAgentModelFilter(
 ) {
   return (!filter?.adapterType || filter.adapterType === agent.adapterType)
     && (!filter?.onlyWithFallback || (Array.isArray(agent.runtimeConfig.modelFallbacks) && agent.runtimeConfig.modelFallbacks.length > 0))
-    && (!filter?.onlySwitched || Boolean(agent.runtimeConfig.primaryModelBackup));
+    && (!filter?.onlySwitched || Boolean(agent.runtimeConfig.primaryModelBackup))
+    && (!filter?.onlyUnswitched || !agent.runtimeConfig.primaryModelBackup);
 }
 
 export function planAgentModelSwitch(agent: ModelConfiguration, request: SwitchAgentModel): ModelConfiguration {

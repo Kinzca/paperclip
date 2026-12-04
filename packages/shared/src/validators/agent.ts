@@ -143,6 +143,7 @@ const batchModelSelection = z.union([
       adapterType: optionalAgentAdapterTypeSchema,
       onlyWithFallback: z.boolean().optional(),
       onlySwitched: z.boolean().optional(),
+      onlyUnswitched: z.boolean().optional(),
     }).strict(),
   }),
 ]);

@@ -18,6 +18,8 @@ interface EntityRowProps {
   trailing?: ReactNode;
   selected?: boolean;
   to?: string;
+  /** Stretch the title link across the row and keep controls outside the link. */
+  stretchLink?: boolean;
   onClick?: () => void;
   className?: string;
   titleClassName?: string;
@@ -52,6 +54,7 @@ export function EntityRow({
   trailing,
   selected,
   to,
+  stretchLink,
   onClick,
   className,
   titleClassName,
@@ -68,10 +71,16 @@ export function EntityRow({
     secondaryRow ? "block" : "flex items-center gap-3",
     "px-4 py-2 text-sm border-b border-border last:border-b-0 transition-colors",
     isClickable && "cursor-pointer hover:bg-accent/50",
+    stretchLink && "relative isolate",
     selected && "bg-accent/30",
     className
   );
 
+  const titleText = (
+    <span className={cn(to && stretchLink && "block", !titleTextClassName && "truncate", titleTextClassName)} title={title}>
+      {title}
+    </span>
+  );
   const content = (
     <>
       {leading && <div className="flex items-center gap-2 shrink-0">{leading}</div>}
@@ -90,9 +99,15 @@ export function EntityRow({
               {identifier}
             </span>
           )}
-          <span className={cn(!titleTextClassName && "truncate", titleTextClassName)} title={title}>
-            {title}
-          </span>
+          {to && stretchLink ? (
+            <Link
+              to={to}
+              onClick={onClick}
+              className="min-w-0 text-inherit no-underline after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+            >
+              {titleText}
+            </Link>
+          ) : titleText}
           {titleAccessory}
         </div>
         {(subtitle || reserveSubtitleSpace) && (
@@ -138,7 +153,7 @@ export function EntityRow({
     content
   );
 
-  if (to) {
+  if (to && !stretchLink) {
     return (
       <Link to={to} className={cn("no-underline text-inherit", shellClasses)} onClick={onClick}>
         {body}
@@ -147,7 +162,7 @@ export function EntityRow({
   }
 
   return (
-    <div className={shellClasses} onClick={onClick}>
+    <div data-slot="entity-row" className={shellClasses} onClick={to && stretchLink ? undefined : onClick}>
       {body}
     </div>
   );

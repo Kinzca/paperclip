@@ -147,6 +147,22 @@ describe("batch-switch-model", () => {
     expect(rows[0]!.adapterConfig).toEqual(antigravityConfig);
   });
 
+  it("switches configured fallbacks across adapters and excludes agents already switched", async () => {
+    const { service, checks, rows } = fixture();
+    rows[1]!.runtimeConfig.modelFallbacks = [{ model: "gpt-backup" }];
+    const request = batchSwitchAgentModelSchema.parse({
+      mode: "fallback", filter: { onlyWithFallback: true, onlyUnswitched: true },
+    });
+
+    const result = await service.batchSwitchModel(companyId, rows, request, actor, checks);
+    expect(result).toMatchObject({
+      totalMatched: 2, updatedCount: 2, skippedCount: 0,
+      updated: [{ id: ids[0], model: "gpt-6.2-sol" }, { id: ids[1], model: "gpt-backup" }],
+    });
+    await expect(service.batchSwitchModel(companyId, rows, request, actor, checks))
+      .resolves.toMatchObject({ totalMatched: 0, updatedCount: 0, skippedCount: 0 });
+  });
+
   it("deduplicates IDs, reports skipped targets and restores Codex settings after a custom Antigravity switch", async () => {
     const { service, checks, rows } = fixture();
     const original = rows[1]!.adapterConfig;
