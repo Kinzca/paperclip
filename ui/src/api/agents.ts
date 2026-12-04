@@ -35,9 +35,19 @@ import type {
   AgentConfigRevision,
   ClearAgentErrorResponse,
   AgentApiKeyScope,
+  SwitchAgentModel,
+  BatchSwitchAgentModel,
 } from "@paperclipai/shared";
 import { isUuidLike, normalizeAgentUrlKey } from "@paperclipai/shared";
 import { ApiError, api } from "./client";
+
+export interface BatchModelSwitchResult {
+  totalMatched: number;
+  updatedCount: number;
+  skippedCount: number;
+  updated: { id: string; name: string; adapterType: string; model: string | null; appliesOnNextRun: boolean }[];
+  skipped: { id: string; name: string; reason: string }[];
+}
 
 export interface AgentKey {
   id: string;
@@ -118,6 +128,10 @@ export const agentsApi = {
     api.post<ConnectionIntentInteraction>(withCompanyScope(`/agents/${agentId}/connection-intents/${interactionId}/adopt`, companyId), { connectionId }),
 
   list: (companyId: string) => api.get<Agent[]>(`/companies/${companyId}/agents`),
+  switchModel: (id: string, input: SwitchAgentModel) =>
+    api.post<{ agent: Agent; appliesOnNextRun: boolean }>(agentPath(id, undefined, "/switch-model"), input),
+  batchSwitchModel: (companyId: string, input: BatchSwitchAgentModel) =>
+    api.post<BatchModelSwitchResult>(`/companies/${encodeURIComponent(companyId)}/agents/batch-switch-model`, input),
   org: (companyId: string) => api.get<OrgNode[]>(`/companies/${companyId}/org`),
   listConfigurations: (companyId: string) =>
     api.get<Record<string, unknown>[]>(`/companies/${companyId}/agent-configurations`),

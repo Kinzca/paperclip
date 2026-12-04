@@ -1320,6 +1320,7 @@ function parseFiniteNumberLike(value: unknown): number | null {
 function sanitizeImportedAgentRuntimeConfig(runtimeConfig: unknown) {
   const next = clonePortableRecord(runtimeConfig) ?? {};
   delete next.modelProfiles;
+  delete next.primaryModelBackup;
   const heartbeat = isPlainRecord(next.heartbeat) ? { ...next.heartbeat } : {};
   heartbeat.enabled = false;
   if (parseFiniteNumberLike(heartbeat.maxConcurrentRuns) == null) {
@@ -4230,8 +4231,10 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
             defaultRules: adapterDefaultRules,
           },
         ) as Record<string, unknown>;
+        const portableRuntime = { ...agent.runtimeConfig };
+        delete portableRuntime.primaryModelBackup;
         const portableRuntimeConfig = pruneDefaultLikeValue(
-          normalizePortableConfig(agent.runtimeConfig),
+          normalizePortableConfig(portableRuntime),
           {
             dropFalseBooleans: true,
             defaultRules: RUNTIME_DEFAULT_RULES,

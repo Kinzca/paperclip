@@ -3,9 +3,9 @@ import { type BudgetServiceHooks } from "./budgets.js";
 import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { agents, agentConfigRevisions, agentApiKeys, heartbeatRuns } from "@paperclipai/db";
-import { isUuidLike, normalizeAgentApiKeyScope, normalizeAgentUrlKey, type AgentApiKeyScope } from "@paperclipai/shared";
+import { isUuidLike, normalizeAgentApiKeyScope, normalizeAgentUrlKey, type AgentApiKeyScope, type BatchSwitchAgentModel, type SwitchAgentModel } from "@paperclipai/shared";
 
-import { conflict, notFound, unprocessable } from "../errors.js";
+import { conflict, HttpError, notFound, unprocessable } from "../errors.js";
 
 import { normalizeAgentPermissions } from "../lib/agent-permissions.js";
 
@@ -15,8 +15,11 @@ import {
   createToken,
   containsRedactedMarker,
   configPatchFromSnapshot,
+  type AgentConfigurationRecord,
+  type UpdateAgentOptions,
 } from "../lib/agent-records.js";
 import { createAgentLifecycle } from "./agent-lifecycle.js";
+import { matchesAgentModelFilter, planAgentModelSwitch } from "./agent-model-switch.js";
 
 export { hasAgentShortnameCollision, deduplicateAgentName } from "../lib/agent-records.js";
 
@@ -29,7 +32,71 @@ export function agentService(db: Db, budgetHooks: BudgetServiceHooks = {}) {
   } = agentRecordQueries(db);
   const updateAgent = (...args: Parameters<ReturnType<typeof createAgentLifecycle>["updateConfiguration"]>) =>
     createAgentLifecycle(db, budgetHooks).updateConfiguration(...args);
+
+  type ModelSwitchActor = NonNullable<UpdateAgentOptions["modelSwitch"]>["actor"];
+  type ModelSwitchChecks = {
+    authorize(agent: AgentConfigurationRecord): Promise<void>;
+    validateTarget(agent: AgentConfigurationRecord, next: ReturnType<typeof planAgentModelSwitch>): Promise<void>;
+  };
+
+  async function switchModel(
+    companyId: string,
+    id: string,
+    request: SwitchAgentModel,
+    actor: ModelSwitchActor,
+    checks: ModelSwitchChecks,
+    filter?: BatchSwitchAgentModel["filter"],
+  ) {
+    const [existing] = await db.select().from(agents).where(and(eq(agents.id, id), eq(agents.companyId, companyId)));
+    if (!existing) throw notFound("Agent not found");
+    await checks.authorize(existing);
+    if (!matchesAgentModelFilter(existing, filter)) throw conflict("Agent no longer matches the filter");
+    const next = planAgentModelSwitch(existing, request);
+    await checks.validateTarget(existing, next);
+    const updated = await updateAgent(id, next, {
+      modelSwitch: { mode: request.mode, actor, expected: existing },
+      recordRevision: {
+        createdByAgentId: actor.agentId,
+        createdByUserId: actor.actorType === "user" ? actor.actorId : null,
+        source: "model_switch",
+      },
+    });
+    if (!updated) throw notFound("Agent not found");
+    return { agent: updated, appliesOnNextRun: updated.status === "running" };
+  }
+
   return {
+    switchModel,
+
+    batchSwitchModel: async (
+      companyId: string,
+      visible: Pick<AgentConfigurationRecord, "id" | "name" | "status" | "adapterType" | "runtimeConfig">[],
+      request: BatchSwitchAgentModel,
+      actor: ModelSwitchActor,
+      checks: ModelSwitchChecks,
+    ) => {
+      const requestedIds = new Set(request.agentIds);
+      const candidates = request.agentIds
+        ? visible.filter((agent) => requestedIds.has(agent.id))
+        : visible.filter((agent) => !["terminated", "pending_approval"].includes(agent.status) && matchesAgentModelFilter(agent, request.filter));
+      const matchedIds = new Set(candidates.map((agent) => agent.id));
+      const skipped = [...requestedIds].filter((id) => !matchedIds.has(id))
+        .map((id) => ({ id, name: id, reason: "Agent not found" }));
+      const updated = [];
+      for (const candidate of candidates) {
+        try {
+          const result = await switchModel(companyId, candidate.id, request, actor, checks, request.filter);
+          const { id, name, adapterType, adapterConfig } = result.agent;
+          const model = typeof adapterConfig.model === "string" ? adapterConfig.model : null;
+          updated.push({ id, name, adapterType, model, appliesOnNextRun: result.appliesOnNextRun });
+        } catch (error) {
+          if (!(error instanceof HttpError) || ![403, 404, 409, 422].includes(error.status)) throw error;
+          skipped.push({ id: candidate.id, name: candidate.name, reason: error.message });
+        }
+      }
+      return { totalMatched: candidates.length, updatedCount: updated.length, skippedCount: skipped.length, updated, skipped };
+    },
+
     list: async (companyId: string, options?: { includeTerminated?: boolean }) => {
       const conditions = [eq(agents.companyId, companyId)];
       if (!options?.includeTerminated) {

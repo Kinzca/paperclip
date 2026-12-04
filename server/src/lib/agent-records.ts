@@ -7,7 +7,8 @@ import {
   normalizeAgentUrlKey, type AgentEligibilityAgent,
 } from "@paperclipai/shared";
 import { conflict, notFound, unprocessable } from "../errors.js";
-import { REDACTED_EVENT_VALUE, sanitizeRecord } from "../redaction.js";
+import { publicPrimaryModelBackup, REDACTED_EVENT_VALUE, sanitizeRecord } from "../redaction.js";
+import type { LogActivityInput } from "../services/activity-log.js";
 import { normalizeAgentPermissions } from "./agent-permissions.js";
 import { builtInAgentMarkersEqual, readBuiltInAgentMarker } from "./built-in-agent-metadata.js";
 
@@ -78,6 +79,11 @@ export interface UpdateAgentOptions {
   allowBuiltInAgentMetadata?: boolean;
   allowPendingApprovalConfigUpdate?: boolean;
   claudeLogin?: ClaudeLoginContext;
+  modelSwitch?: {
+    mode: "fallback" | "custom" | "restore";
+    expected: Pick<AgentConfigurationRecord, "adapterType" | "adapterConfig" | "runtimeConfig" | "defaultEnvironmentId">;
+    actor: Pick<LogActivityInput, "actorType" | "actorId" | "agentId" | "runId" | "agentApiKeyId">;
+  };
 }
 
 export type CreateAgentData = Omit<typeof agents.$inferInsert, "companyId" | "lifecycleState" | "lifecycleRequiredPluginIds" | "lifecycleHolds" | "lifecycleVersion" | "lifecycleError" | "lifecycleOperation">;
@@ -209,6 +215,7 @@ function parseFiniteNumberLike(value: unknown): number | null {
 
 export function normalizeRuntimeConfigForNewAgent(runtimeConfig: unknown): Record<string, unknown> {
   const normalizedRuntimeConfig = isPlainRecord(runtimeConfig) ? { ...runtimeConfig } : {};
+  delete normalizedRuntimeConfig.primaryModelBackup;
   const heartbeat = isPlainRecord(normalizedRuntimeConfig.heartbeat)
     ? { ...normalizedRuntimeConfig.heartbeat }
     : {};
@@ -319,9 +326,12 @@ export function agentRecordQueries(db: Db) {
   }
 
   function normalizeAgentBaseRow(row: typeof agents.$inferSelect) {
-    const { lifecycleOperation, lifecycleRequiredPluginIds, ...publicRow } = row;
+    const { lifecycleOperation, lifecycleRequiredPluginIds, runtimeConfig, ...publicRow } = row;
+    const { primaryModelBackup, ...publicRuntimeConfig } = runtimeConfig;
+    const backup = publicPrimaryModelBackup(primaryModelBackup);
     return withUrlKey({
       ...publicRow,
+      runtimeConfig: backup ? { ...publicRuntimeConfig, primaryModelBackup: backup } : publicRuntimeConfig,
       permissions: normalizeAgentPermissions(row.permissions),
     });
   }

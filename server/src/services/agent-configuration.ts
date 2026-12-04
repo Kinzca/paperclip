@@ -3,7 +3,7 @@ import { assets, agentConfigRevisions, agentTaskSessions, agentRuntimeState, typ
 import { normalizeAgentUrlKey } from "@paperclipai/shared";
 import { normalizePaperclipRunnerAdapterConfig } from "@paperclipai/adapter-utils/server-utils";
 import { conflict, notFound, unprocessable } from "../errors.js";
-import { agentRecordQueries, type UpdateAgentOptions, type AgentConfigurationPatch, type AgentConfigurationRecord, isPlainRecord, buildConfigSnapshot,
+import { agentRecordQueries, type UpdateAgentOptions, type AgentConfigurationPatch, type AgentConfigurationRecord, isPlainRecord, jsonEqual, buildConfigSnapshot,
   hasConfigPatchFields, changedPendingApprovalConfigFields, diffConfigSnapshot } from "../lib/agent-records.js";
 import { normalizeAgentPermissions } from "../lib/agent-permissions.js";
 import type { ActivityPublication } from "../types/activity-publication.js";
@@ -11,9 +11,21 @@ import { secretService, assertClaudeOAuthBindingInvariant } from "./secrets.js";
 import { agentCredentialService } from "./agent-credentials.js";
 import { clearPrimaryAgent } from "./primary-agent.js";
 import { budgetServiceInTransaction } from "./budgets.js";
+import { logActivity } from "./activity-log.js";
 
 export async function prepareAgentConfiguration(db: Db, existing: AgentConfigurationRecord, data: AgentConfigurationPatch, options?: UpdateAgentOptions): Promise<AgentConfigurationPatch> {
   const id = existing.id;
+  const modelSwitch = options?.modelSwitch;
+  if (modelSwitch) {
+    if (existing.status === "terminated") throw conflict("Terminated agents cannot switch models");
+    const expected = modelSwitch.expected;
+    if (existing.adapterType !== expected.adapterType ||
+        existing.defaultEnvironmentId !== expected.defaultEnvironmentId ||
+        !jsonEqual(existing.adapterConfig, expected.adapterConfig) ||
+        !jsonEqual(existing.runtimeConfig, expected.runtimeConfig)) {
+      throw conflict("Agent configuration changed. Refresh and try again.");
+    }
+  }
   const { ensureManager, assertNoCycle, assertCompanyShortnameAvailable, assertBuiltInAgentMetadataMutationAllowed } = agentRecordQueries(db);
   if (existing.status === "pending_approval" && !options?.allowPendingApprovalConfigUpdate) {
     const changedFields = changedPendingApprovalConfigFields(agentRecordQueries(db).normalizeAgentRow(existing), data);
@@ -55,6 +67,16 @@ export async function prepareAgentConfiguration(db: Db, existing: AgentConfigura
     }
   }
   const normalizedPatch = { ...data } as AgentConfigurationPatch;
+  if (!modelSwitch && normalizedPatch.runtimeConfig) {
+    // Only the switch command can write the private snapshot. Preserve the
+    // locked row's backup even when an ordinary form sends a stale copy.
+    const runtimeConfig = { ...normalizedPatch.runtimeConfig };
+    delete runtimeConfig.primaryModelBackup;
+    if (existing.runtimeConfig.primaryModelBackup !== undefined) {
+      runtimeConfig.primaryModelBackup = existing.runtimeConfig.primaryModelBackup;
+    }
+    normalizedPatch.runtimeConfig = runtimeConfig;
+  }
   if (data.permissions !== undefined) {
     normalizedPatch.permissions = normalizeAgentPermissions(data.permissions);
   }
@@ -62,6 +84,7 @@ export async function prepareAgentConfiguration(db: Db, existing: AgentConfigura
     Object.prototype.hasOwnProperty.call(normalizedPatch, "adapterConfig") &&
     isPlainRecord(normalizedPatch.adapterConfig)
   ) {
+    if (modelSwitch?.mode === "restore") return normalizedPatch;
     const normalizedAdapterConfig = await secretService(db).normalizeAdapterConfigForPersistence(
       existing.companyId,
       normalizedPatch.adapterConfig,
@@ -108,7 +131,10 @@ export async function completeAgentConfiguration(txDb: Db, existing: AgentConfig
   if (Object.prototype.hasOwnProperty.call(normalizedPatch, "adapterConfig")) {
     await agentCredentialService(txDb).enforceClaudeOAuthBindingClaim(txDb, {
       companyId: existing.companyId, consume: false, environmentId: null,
-      childAdapterConfig: updated.adapterConfig, claudeLogin: options?.claudeLogin,
+        childAdapterConfig: updated.adapterConfig,
+        claudeLogin: options?.modelSwitch?.mode === "restore" && options.modelSwitch.actor.actorType === "user"
+          ? { allowInternalBindingOverride: true }
+          : options?.claudeLogin,
       decision: assertClaudeOAuthBindingInvariant({ adapterType: updated.adapterType,
         nextConfig: updated.adapterConfig, priorConfig: existing.adapterConfig }),
     });
@@ -146,5 +172,23 @@ export async function completeAgentConfiguration(txDb: Db, existing: AgentConfig
         afterConfig: afterConfig as unknown as Record<string, unknown>,
       });
     }
+  }
+
+  if (options?.modelSwitch) {
+    await logActivity(txDb, {
+      ...options.modelSwitch.actor,
+      companyId: updated.companyId,
+      action: "agent.updated",
+      entityType: "agent",
+      entityId: id,
+      details: {
+        modelSwitchMode: options.modelSwitch.mode,
+        previousAdapterType: existing.adapterType,
+        previousModel: priorAdapterConfig.model,
+        adapterType: updated.adapterType,
+        model: afterConfig.model,
+        appliesOnNextRun: existing.status === "running",
+      },
+    }, publications);
   }
 }

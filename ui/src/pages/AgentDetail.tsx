@@ -1,3 +1,4 @@
+import { AgentModelActions, AgentModelBadge } from "@/components/AgentModelSwitch";
 import { uiText, useUiLocale, getUiLocale } from "@/i18n/ui";
 import { PrimaryAgentIndicator, SetPrimaryAgentButton } from "@/components/primary-agent/PrimaryAgentPresentation";
 import { AiConnectionPoolRunDetails } from "@/components/ai-connections/AiConnectionPoolRunDetails";
@@ -1262,10 +1263,12 @@ export function AgentDetail() {
               <span>{agent.title || roleLabels[agent.role] || agent.role}</span>
             </div>
             <AgentLifecycleStatus agent={currentAgent} refreshError={lifecycle.isError} onRetry={() => agentAction.mutate("retryLifecycle")} retryPending={agentAction.isPending} />
+            <AgentModelBadge agent={agent} />
             <SetPrimaryAgentButton agent={agent} />
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <AgentModelActions key={agent.id} agent={agent} disabled={configDirty} />
           <StarToggle
             size="button"
             starred={agentStarred}

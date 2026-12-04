@@ -842,11 +842,11 @@ function IssueAttributionByline({
         data-testid="issue-attribution-avatar-stack"
       >
         {assignee ? (
-          <AttributionAvatar label={uiText("Assignee")} actor={assignee} />
+          <AttributionAvatar label="Assignee" actor={assignee} />
         ) : null}
         {originator ? (
           <AttributionAvatar
-            label={uiText("Originating")}
+            label="Originating"
             actor={originator}
             via={originatorVia}
           />

@@ -70,6 +70,10 @@ import {
   updateAgentInstructionsPathSchema,
   wakeAgentSchema,
   updateAgentSchema,
+  switchAgentModelSchema,
+  batchSwitchAgentModelSchema,
+  type SwitchAgentModel,
+  type BatchSwitchAgentModel,
   supportedEnvironmentDriversForAdapter,
   LOW_TRUST_REVIEW_PRESET,
   startAdapterAuthSessionRequestSchema,
@@ -5153,6 +5157,67 @@ export function agentRoutes(
     // available to the sweeper if this process exits or dispatch is deferred.
     await connectionIntentDeliveryService(db, heartbeat).tryDeliver(interactionId);
     res.json(completed);
+  });
+
+  function validateModelSwitch(req: Request, mode: SwitchAgentModel["mode"]): Parameters<typeof svc.switchModel>[4] {
+    return {
+      async authorize(existing) {
+        await assertCanUpdateAgent(req, existing);
+        assertExternalInstructionsAdmin(req, existing);
+      },
+      async validateTarget(existing, next) {
+        const { adapterType, adapterConfig } = next;
+        const crossAdapter = adapterType !== existing.adapterType;
+        assertNoAgentProcessAdapterMutation(req, adapterType, true);
+        if (mode === "restore" && !crossAdapter && req.actor.type === "agent") {
+          const changedConfig = Object.fromEntries(Object.entries(adapterConfig).filter(([key, value]) =>
+            JSON.stringify(value) !== JSON.stringify(existing.adapterConfig[key]),
+          ));
+          assertNoAgentAdapterConfigMutation(req, changedConfig);
+          assertNoAgentLocalAdapterHostCommandMutation(req, adapterType, changedConfig);
+          if (KNOWN_INSTRUCTIONS_BUNDLE_KEYS.some((key) => adapterConfig[key] !== existing.adapterConfig[key])) {
+            await assertCanManageInstructionsPath(req, existing);
+          }
+        }
+        if (crossAdapter) {
+          if (mode === "restore") assertKnownAdapterType(adapterType);
+          else await assertSelectableAdapterType(adapterType, adapterConfig);
+          assertNoAgentAdapterConfigMutation(req, adapterConfig);
+          assertNoAgentLocalAdapterHostCommandMutation(req, adapterType, adapterConfig);
+          await assertAgentEnvironmentSelection(existing.companyId, adapterType, existing.defaultEnvironmentId);
+          await assertAgentDefaultEnvironmentSelection(existing.companyId, existing.defaultEnvironmentId, {
+            allowedSandboxProviders: allowedSandboxProvidersForAgent(adapterType),
+          });
+        }
+        if (crossAdapter || mode === "restore") assertExternalInstructionsAdmin(req, { ...existing, adapterConfig });
+        if (mode !== "restore") await assertAdapterConfigConstraints(existing.companyId, adapterType, adapterConfig);
+        const binding = aiRuntimeConnectionBindingSchema.safeParse(existing.runtimeConfig.aiConnection).data;
+        if (!binding) return;
+        if (binding.mode !== "router" && !isAiConnectionCompatible(binding, adapterType, adapterConfig.model, adapterConfig.provider, adapterConfig.acpxAgent)) {
+          throw unprocessable("Select an AI connection compatible with the new harness and model");
+        }
+        if (binding.mode === "router" && crossAdapter) {
+          await validateManagedAgentBinding(req, existing.companyId, existing.id, adapterType, adapterConfig, binding, existing.defaultEnvironmentId, true);
+        }
+      },
+    };
+  }
+
+  router.post("/agents/:id/switch-model", validate(switchAgentModelSchema), async (req, res) => {
+    const agent = await getAccessibleResource(req, res, svc.getById(req.params.id as string), "Agent not found");
+    if (!agent) return;
+    const input: SwitchAgentModel = req.body;
+    const result = await svc.switchModel(agent.companyId, agent.id, input, getActorInfo(req), validateModelSwitch(req, input.mode));
+    res.json({ ...result, agent: redactAgentRowForResponse(result.agent) });
+  });
+
+  router.post("/companies/:companyId/agents/batch-switch-model", validate(batchSwitchAgentModelSchema), async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertBoard(req);
+    assertCompanyAccess(req, companyId);
+    const input: BatchSwitchAgentModel = req.body;
+    const visible = await filterAgentsForActor(req, await svc.list(companyId, { includeTerminated: Boolean(input.agentIds) }));
+    res.json(await svc.batchSwitchModel(companyId, visible, input, getActorInfo(req), validateModelSwitch(req, input.mode)));
   });
 
   router.patch("/agents/:id", validate(updateAgentSchema), async (req, res) => {

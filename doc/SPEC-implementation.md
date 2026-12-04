@@ -1208,6 +1208,8 @@ Invites tab does not hide this Cloud action.
 
 - `GET /companies/:companyId/agents`
 - `POST /companies/:companyId/agents`
+- `POST /agents/:id/switch-model` applies a configured fallback, a custom model, or restores the saved primary configuration. A running agent keeps its current execution and uses the saved change on the next run.
+- `POST /companies/:companyId/agents/batch-switch-model` applies the same operation to explicit IDs or a company filter and returns per-agent updates and skips. The first switch saves the primary adapter configuration, including settings needed for an exact restore.
 - `GET /agents/:agentId`
 - `PATCH /agents/:agentId`
 - `POST /agents/:agentId/pause`

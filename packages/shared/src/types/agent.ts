@@ -16,7 +16,7 @@ import type {
   TrustPreset,
 } from "../trust-policy.js";
 import type { AgentOrgChainHealth } from "../agent-eligibility.js";
-import type { AgentApiKeyScope } from "../validators/agent.js";
+import type { AgentApiKeyScope, AgentModelFallback, AgentPrimaryModelBackup } from "../validators/agent.js";
 
 export interface AgentPermissions extends Record<string, unknown> {
   canCreateAgents: boolean;
@@ -27,6 +27,8 @@ export interface AgentPermissions extends Record<string, unknown> {
 
 export type AgentRuntimeConfig = Record<string, unknown> & {
   aiConnection?: import("../ai-connection-router.js").AiRuntimeConnectionBinding;
+  modelFallbacks?: AgentModelFallback[];
+  primaryModelBackup?: Omit<AgentPrimaryModelBackup, "adapterConfig">;
 };
 
 export type AgentInstructionsBundleMode = "managed" | "external";

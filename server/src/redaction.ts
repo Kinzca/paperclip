@@ -878,11 +878,25 @@ function isPaperclipSchemaDiscriminator(
   );
 }
 
+export function publicPrimaryModelBackup(value: unknown) {
+  if (!isPlainObject(value) || typeof value.adapterType !== "string") return undefined;
+  return {
+    adapterType: value.adapterType,
+    model: typeof value.model === "string" ? value.model : null,
+    ...(typeof value.effort === "string" ? { effort: value.effort } : {}),
+  };
+}
+
 export function sanitizeRecord(
   record: Record<string, unknown>,
 ): Record<string, unknown> {
   const redacted: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(record)) {
+    if (key === "primaryModelBackup") {
+      const backup = publicPrimaryModelBackup(value);
+      if (backup) redacted[key] = sanitizeRecord(backup);
+      continue;
+    }
     if (COMMAND_ARGS_PAYLOAD_KEY_RE.test(key) && Array.isArray(value)) {
       redacted[key] = sanitizeCommandArgs(value);
       continue;

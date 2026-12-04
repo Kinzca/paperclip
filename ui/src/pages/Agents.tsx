@@ -1,6 +1,7 @@
 import { uiText, useUiLocale, localizedLabels, getUiLocale } from "@/i18n/ui";
 import { PrimaryAgentIndicator } from "@/components/primary-agent/PrimaryAgentPresentation";
 import { AgentAvatar } from "@/components/AgentAvatar";
+import { AgentModelListRow, AgentModelRosterToolbar, useAgentModelSelection } from "@/components/AgentModelSwitch";
 import { useAgentChatEnabled } from "../hooks/useAgentChatEnabled";
 import { useState, useEffect, useMemo, lazy, Suspense } from "react";
 import { Link, useNavigate, useLocation } from "@/lib/router";
@@ -218,6 +219,7 @@ export function Agents({ initialView = "list" }: { initialView?: AgentsView } = 
   });
   const builtInAgentsEnabled = instanceSettings?.experimental.enableBuiltInAgents === true;
   const tab: FilterTab = requestedTab === "builtin" && !builtInAgentsEnabled ? "all" : requestedTab;
+  const modelSelection = useAgentModelSelection(`${selectedCompanyId}:${tab}`);
   const visibleTabItems = useMemo(
     () => AGENT_FILTER_TAB_ITEMS.filter((item) => item.value !== "builtin" || builtInAgentsEnabled),
     [builtInAgentsEnabled],
@@ -374,65 +376,66 @@ export function Agents({ initialView = "list" }: { initialView?: AgentsView } = 
       </>
     ) : null;
     return (
-      <EntityRow
-        key={agent.id}
-        title={agent.name}
-        titleAccessory={<PrimaryAgentIndicator agentId={agent.id} companyId={agent.companyId} />}
-        titleClassName="flex-1 @5xl:flex-none @5xl:w-56"
-        titleTextClassName="truncate"
-        subtitleClassName="truncate"
-        subtitle={`${uiText(roleLabels[agent.role] ?? agent.role)}${agent.title ? ` - ${agent.title}` : ""}`}
-        to={agentUrl(agent)}
-        className={cn(
-          "group py-3",
-          agent.pausedAt && tab !== "paused" ? "opacity-50" : "",
-          resourceMembershipState(membershipsQuery.data, "agent", agent.id) === "left" ? "sm:text-foreground/55" : "",
-        )}
-        leading={hasInvalidOrgChain ? (
-          <AlertTriangle className="h-3.5 w-3.5 text-amber-500" aria-label={uiText("Invalid reporting chain")} />
-        ) : (
-          <AgentAvatar agent={agent} size={32} />
-        )}
-        secondaryRow={builtInCluster && (
-          <div className="@5xl:hidden flex flex-wrap items-center gap-1.5">
-            {builtInCluster}
-          </div>
-        )}
-        meta={
-          <div className="flex items-center gap-3">
-            {builtInCluster && (
-              <div className="hidden @5xl:flex items-center gap-1.5">
-                {builtInCluster}
-              </div>
-            )}
-            <div className="hidden @5xl:flex items-center gap-3">
-              <AgentMetaColumns
-                agent={agent}
-                environment={resolveRenderedEnvironment(agent.id)}
-                showEnvironment={showEnvironmentColumn}
-              />
+      <AgentModelListRow key={agent.id} agent={agent} selection={modelSelection}>
+        <EntityRow
+          title={agent.name}
+          titleAccessory={<PrimaryAgentIndicator agentId={agent.id} companyId={agent.companyId} />}
+          titleClassName="flex-1 @5xl:flex-none @5xl:w-56"
+          titleTextClassName="truncate"
+          subtitleClassName="truncate"
+          subtitle={`${uiText(roleLabels[agent.role] ?? agent.role)}${agent.title ? ` - ${agent.title}` : ""}`}
+          to={agentUrl(agent)}
+          className={cn(
+            "group border-b-0 px-2",
+            agent.pausedAt && tab !== "paused" ? "opacity-50" : "",
+            resourceMembershipState(membershipsQuery.data, "agent", agent.id) === "left" ? "sm:text-foreground/55" : "",
+          )}
+          leading={hasInvalidOrgChain ? (
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-500" aria-label={uiText("Invalid reporting chain")} />
+          ) : (
+            <AgentAvatar agent={agent} size={32} />
+          )}
+          secondaryRow={builtInCluster && (
+            <div className="@5xl:hidden flex flex-wrap items-center gap-1.5">
+              {builtInCluster}
             </div>
-          </div>
-        }
-        metaSpacerClassName="hidden @5xl:block"
-        trailing={
-          <div className="flex items-center gap-3">
-            {agentChat.enabled && <Button variant="ghost" size="sm" onClick={event => { event.preventDefault(); event.stopPropagation(); navigate(`/chats/${agentRouteRef(agent)}`); }}>{uiText("Chat")}</Button>}
-            <div className="hidden sm:flex items-center gap-3">
-              {liveRunByAgent.has(agent.id) && (
-                <LiveRunIndicator
-                  agentRef={agentRouteRef(agent)}
-                  runId={liveRunByAgent.get(agent.id)!.runId}
-                  liveCount={liveRunByAgent.get(agent.id)!.liveCount}
-                />
+          )}
+          meta={
+            <div className="flex items-center gap-3">
+              {builtInCluster && (
+                <div className="hidden @5xl:flex items-center gap-1.5">
+                  {builtInCluster}
+                </div>
               )}
-              <span className="w-20 flex justify-end">
-                <AgentStatusBadge status={agent.status} />
-              </span>
+              <div className="hidden @5xl:flex items-center gap-3">
+                <AgentMetaColumns
+                  agent={agent}
+                  environment={resolveRenderedEnvironment(agent.id)}
+                  showEnvironment={showEnvironmentColumn}
+                />
+              </div>
             </div>
-          </div>
-        }
-      />
+          }
+          metaSpacerClassName="hidden @5xl:block"
+          trailing={
+            <div className="flex items-center gap-3">
+              {agentChat.enabled && <Button variant="ghost" size="sm" onClick={event => { event.preventDefault(); event.stopPropagation(); navigate(`/chats/${agentRouteRef(agent)}`); }}>{uiText("Chat")}</Button>}
+              <div className="hidden sm:flex items-center gap-3">
+                {liveRunByAgent.has(agent.id) && (
+                  <LiveRunIndicator
+                    agentRef={agentRouteRef(agent)}
+                    runId={liveRunByAgent.get(agent.id)!.runId}
+                    liveCount={liveRunByAgent.get(agent.id)!.liveCount}
+                  />
+                )}
+                <span className="w-20 flex justify-end">
+                  <AgentStatusBadge status={agent.status} />
+                </span>
+              </div>
+            </div>
+          }
+        />
+      </AgentModelListRow>
     );
   };
 
@@ -482,6 +485,15 @@ export function Agents({ initialView = "list" }: { initialView?: AgentsView } = 
             <Plus className="h-3.5 w-3.5 mr-1.5" />{uiText("New Agent")}</Button>
         </div>
       </div>
+
+      <AgentModelRosterToolbar
+        key={`${selectedCompanyId}:${tab}`}
+        companyId={selectedCompanyId}
+        agents={agents ?? []}
+        filtered={filtered}
+        selection={modelSelection}
+        showList={() => setView("list")}
+      />
 
       {filtered.length > 0 && (
         <p className="text-xs text-muted-foreground">{filtered.length}{uiText(" agent")}{filtered.length !== 1 ? uiText("s") : ""}</p>

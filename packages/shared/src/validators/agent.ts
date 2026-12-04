@@ -6,7 +6,7 @@ import {
   AGENT_ROLES,
   INBOX_MINE_ISSUE_STATUS_FILTER,
 } from "../constants.js";
-import { agentAdapterTypeSchema } from "../adapter-type.js";
+import { agentAdapterTypeSchema, optionalAgentAdapterTypeSchema } from "../adapter-type.js";
 import { envConfigSchema } from "./secret.js";
 import { trustAuthorizationPolicySchema, trustPresetSchema } from "./trust-policy.js";
 import { agentDesiredSkillSelectionSchema } from "./adapter-skills.js";
@@ -104,8 +104,60 @@ export const agentModelFallbacksSchema = z.array(z.object({
 
 export type AgentModelFallback = z.infer<typeof agentModelFallbacksSchema>[number];
 
+export const agentPrimaryModelBackupSchema = z.object({
+  adapterType: optionalAgentAdapterTypeSchema.unwrap(),
+  model: z.string().nullable(),
+  effort: z.string().optional(),
+  adapterConfig: z.record(z.string(), z.unknown()).optional(),
+}).strict();
+
+export type AgentPrimaryModelBackup = z.infer<typeof agentPrimaryModelBackupSchema>;
+
+export const agentModelSwitchEffortSchema = z.enum(["low", "medium", "high", "xhigh", "max", "ultra"]);
+
+const modelSwitchModes = [
+  z.object({
+    mode: z.literal("fallback"),
+    fallbackIndex: z.number().int().min(0).max(MAX_AGENT_MODEL_FALLBACKS - 1).optional(),
+  }),
+  z.object({
+    mode: z.literal("custom"),
+    adapterType: optionalAgentAdapterTypeSchema.unwrap(),
+    model: z.string().trim().min(1).max(200),
+    effort: agentModelSwitchEffortSchema.optional(),
+  }),
+  z.object({ mode: z.literal("restore") }),
+] as const;
+
+export const switchAgentModelSchema = z.discriminatedUnion("mode", [
+  modelSwitchModes[0].strict(),
+  modelSwitchModes[1].strict(),
+  modelSwitchModes[2].strict(),
+]);
+
+const batchModelSelection = z.union([
+  z.object({ agentIds: z.array(z.string().guid()).min(1), filter: z.never().optional() }),
+  z.object({
+    agentIds: z.never().optional(),
+    filter: z.object({
+      adapterType: optionalAgentAdapterTypeSchema,
+      onlyWithFallback: z.boolean().optional(),
+      onlySwitched: z.boolean().optional(),
+    }).strict(),
+  }),
+]);
+
+export const batchSwitchAgentModelSchema = z.intersection(
+  z.discriminatedUnion("mode", modelSwitchModes),
+  batchModelSelection,
+);
+
+export type SwitchAgentModel = z.infer<typeof switchAgentModelSchema>;
+export type BatchSwitchAgentModel = z.infer<typeof batchSwitchAgentModelSchema>;
+
 export const agentRuntimeConfigSchema = z.object({
   modelFallbacks: agentModelFallbacksSchema.optional(),
+  primaryModelBackup: agentPrimaryModelBackupSchema.optional(),
   aiConnection: aiConnectionBindingSchema.optional(),
   debug: z.object({
     providerTrace: z.literal("raw").optional(),
