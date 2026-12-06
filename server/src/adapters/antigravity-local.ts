@@ -10,6 +10,7 @@ import { shellQuote } from "@paperclipai/adapter-utils/ssh";
 import { waitForAntigravityPermission } from "../services/native-runtime/antigravity-permission-bridge.js";
 import { ANTIGRAVITY_TASK_MCP_CONNECTION, allowsAntigravityTaskTools, isAntigravityTaskPermission, openAntigravityTaskServer } from "../services/native-runtime/antigravity-task-permissions.js";
 import { resolveDeploymentMode } from "../config-file.js";
+import type { Config } from "../config.js";
 import type { AdapterEnvironmentCheck, AdapterModel, ServerAdapterModule } from "./types.js";
 
 const adapterType = "antigravity_local";
@@ -48,9 +49,20 @@ const executeAcpx = createAcpxEngineExecutor({
   resolveBillingIdentity: () => ({ provider: "google", biller: "google", billingType: "subscription" }),
 });
 
+type Deployment = Pick<Config, "deploymentMode" | "deploymentExposure">;
+let serverDeployment: Deployment | undefined;
+
+export function configureAntigravityDeployment({ deploymentMode, deploymentExposure }: Deployment): void {
+  // Use the running server's exposure, which a later edit to its config file cannot change.
+  serverDeployment = { deploymentMode, deploymentExposure };
+}
+
 function accountProfile(companyId: string, targetKind?: string) {
-  if ((targetKind && targetKind !== "local") || resolveDeploymentMode() !== "local_trusted") {
-    throw new Error("Google subscription sign-in is available only in a trusted local Paperclip environment.");
+  const mode = serverDeployment?.deploymentMode ?? resolveDeploymentMode();
+  const allowed = mode === "local_trusted" ||
+    (mode === "authenticated" && serverDeployment?.deploymentExposure === "private");
+  if ((targetKind && targetKind !== "local") || !allowed) {
+    throw new Error("Google subscription sign-in requires local execution in a trusted local or private authenticated Paperclip deployment.");
   }
   const localDir = process.env.PAPERCLIP_LOCAL_DIR;
   if (!localDir) throw new Error("Start Paperclip with the studio's local launcher to use Google subscription sign-in.");
@@ -87,9 +99,9 @@ function accountProfile(companyId: string, targetKind?: string) {
 const modelLists = new Map<string, { expiresAt: number; models: Promise<AdapterModel[]> }>();
 
 export function listAntigravityModels(companyId: string): Promise<AdapterModel[]> {
+  const profile = accountProfile(companyId);
   const cached = modelLists.get(companyId);
   if (cached && cached.expiresAt > Date.now()) return cached.models;
-  const profile = accountProfile(companyId);
   const { PATH, SystemRoot, HTTPS_PROXY, HTTP_PROXY, NO_PROXY } = process.env;
   const models = runCommand("agy", ["models"], {
     cwd: profile.home,

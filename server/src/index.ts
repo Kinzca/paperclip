@@ -53,6 +53,7 @@ import {
 import detectPort from "detect-port";
 import { createApp } from "./app.js";
 import { loadConfig } from "./config.js";
+import { configureAntigravityDeployment } from "./adapters/antigravity-local.js";
 import { logger } from "./middleware/logger.js";
 import { setStartupRecoveryPhase } from "./startup-recovery-state.js";
 import {
@@ -685,6 +686,8 @@ async function startServerWithDatabaseTeardown(
       }
     }
   }
+
+  configureAntigravityDeployment(config);
 
   const requestedListenPort = config.port;
   const listenPort = await detectPort({
