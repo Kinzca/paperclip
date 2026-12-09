@@ -2232,3 +2232,6 @@ export type UpsertIssueDocument = z.infer<typeof upsertIssueDocumentSchema>;
 export type RestoreIssueDocumentRevision = z.infer<
   typeof restoreIssueDocumentRevisionSchema
 >;
+
+export const createChatThreadSchema = z.object({ title: z.string().trim().min(1).max(500).optional() });
+export type CreateChatThread = z.infer<typeof createChatThreadSchema>;

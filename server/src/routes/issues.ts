@@ -1,3 +1,5 @@
+import { createChatThreadSchema } from "@paperclipai/shared";
+import { listChatHandoffs } from "../services/chat-completion-delivery.js";
 import { executiveProxyAttentionForIssues } from "../services/issue-recovery-actions.js";
 import { archiveCleanupJobs } from "@paperclipai/db";
 import { buildArchiveCleanupPlan, executeArchiveCleanupJob } from "../services/archive-cleanup-files.js";
@@ -13891,6 +13893,7 @@ export function issueRoutes(
         { allowVisibleIssueWrite: true },
       );
       if (!issueMutationAccess) return;
+      if (existing.conversationAgentId && req.actor.type === "board" && req.actor.userId !== existing.conversationUserId) throw forbidden("Only the conversation owner can update a chat");
       if (req.body.expectedUpdatedAt !== undefined &&
         existing.updatedAt.toISOString() !== req.body.expectedUpdatedAt) {
         throw conflict("The task changed; reload before applying this handoff.", { code: "issue_changed" });
@@ -18399,7 +18402,7 @@ export function issueRoutes(
     res.json(bundle);
   });
 
-  router.get("/companies/:companyId/chats", async (req, res) => {
+  router.get(["/companies/:companyId/chats", "/companies/:companyId/agent-chats"], async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
     if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Board user access required");
@@ -18408,9 +18411,50 @@ export function issueRoutes(
     res.json(await filterIssuesForActor(req, conversations));
   });
 
-  // GET stays read-only. POST resolves the single chat on explicit add or first send/upload.
+  router.post(["/companies/:companyId/chats/:agentRef/threads", "/companies/:companyId/agent-chats/:agentRef/threads"], async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Board user access required");
+    if (!(await instanceSettings.getExperimental()).enableAgentChat) throw notFound("Agent Chat is disabled");
+    const body = createChatThreadSchema.parse(req.body ?? {});
+    const resolved = await agentsSvc.resolveByReference(companyId, req.params.agentRef as string);
+    if (resolved.ambiguous) throw conflict("Agent reference is ambiguous");
+    if (!resolved.agent) throw notFound("Agent not found");
+    const agent = resolved.agent;
+    const issue = await svc.create(companyId, { title: body.title ?? `Chat with ${agent.name}`,
+      assigneeAgentId: agent.id, conversationAgentId: agent.id, conversationUserId: req.actor.userId,
+      conversationState: "waiting", status: "in_review", createdByUserId: req.actor.userId,
+      allowDuplicate: true });
+    await logActivity(db, { companyId, actorType: "user", actorId: req.actor.userId,
+      action: "issue.conversation_opened", entityType: "issue", entityId: issue.id, details: { agentId: agent.id } });
+    res.status(201).json(issue);
+  });
+
+  router.get(["/companies/:companyId/agent-chats/threads/:chatId", "/companies/:companyId/chats/threads/:chatId"], async (req, res) => {
+    const id = z.string().uuid().parse(req.params.chatId);
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Board user access required");
+    if (!(await instanceSettings.getExperimental()).enableAgentChat) throw notFound("Agent Chat is disabled");
+    const issue = await svc.getById(id);
+    if (!issue || issue.companyId !== companyId || !issue.conversationAgentId || issue.conversationUserId !== req.actor.userId) throw notFound("Conversation not found");
+    if (!(await assertIssueReadAllowed(req, res, issue))) return;
+    res.json(issue);
+  });
+
+  router.get("/issues/:id/handoffs", async (req, res) => {
+    const id = z.string().uuid().parse(req.params.id);
+    const issue = await svc.getById(id);
+    if (!issue) throw notFound("Conversation not found");
+    assertCompanyAccess(req, issue.companyId);
+    if (req.actor.type !== "board" || req.actor.userId !== issue.conversationUserId || !issue.conversationAgentId) throw forbidden("Conversation owner access required");
+    if (!(await assertIssueReadAllowed(req, res, issue))) return;
+    res.json(await listChatHandoffs(db, issue.companyId, id));
+  });
+
+  // Legacy deep links resolve the most recently active, unarchived thread.
   for (const method of ["get", "post"] as const) {
-    router[method]("/companies/:companyId/chats/:agentRef", async (req, res) => {
+    router[method](["/companies/:companyId/chats/:agentRef", "/companies/:companyId/agent-chats/:agentRef"], async (req, res) => {
       const companyId = req.params.companyId as string;
       assertCompanyAccess(req, companyId);
       if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Board user access required");
@@ -18422,15 +18466,25 @@ export function issueRoutes(
       const existing = await svc.getConversation(companyId, agent.id, req.actor.userId);
       if (existing && !(await assertIssueReadAllowed(req, res, existing))) return;
       if (existing || method === "get") { res.json(existing); return; }
-      const issue = await svc.create(companyId, {
-        title: `Chat with ${agent.name}`, assigneeAgentId: agent.id,
-        conversationAgentId: agent.id, conversationUserId: req.actor.userId,
-        conversationState: "waiting", status: "in_review", createdByUserId: req.actor.userId,
+      const userId = req.actor.userId;
+      const result = await db.transaction(async tx => {
+        // The old unique index no longer serializes simultaneous legacy first-send requests.
+        await tx.select({ id: agents.id }).from(agents).where(and(eq(agents.companyId, companyId), eq(agents.id, agent.id))).for("update");
+        const scoped = issueService(tx as unknown as Db);
+        const current = await scoped.getConversation(companyId, agent.id, userId);
+        if (current) return { issue: current, created: false };
+        const issue = await scoped.create(companyId, {
+          title: `Chat with ${agent.name}`, assigneeAgentId: agent.id,
+          conversationAgentId: agent.id, conversationUserId: userId,
+          conversationState: "waiting", status: "in_review", createdByUserId: userId,
+        });
+        return { issue, created: true };
       });
-      await logActivity(db, { companyId, actorType: "user", actorId: req.actor.userId,
-        action: "issue.conversation_opened", entityType: "issue", entityId: issue.id,
+      if (!(await assertIssueReadAllowed(req, res, result.issue))) return;
+      if (result.created) await logActivity(db, { companyId, actorType: "user", actorId: userId,
+        action: "issue.conversation_opened", entityType: "issue", entityId: result.issue.id,
         details: { agentId: agent.id } });
-      res.json(issue);
+      res.json(result.issue);
     });
   }
 

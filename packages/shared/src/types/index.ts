@@ -1108,3 +1108,4 @@ export * from "./agent-lifecycle.js";
 export type { StorageCleanupKind, StorageCleanupItem, StorageCleanupInventory, StorageCleanupPreview, StorageCleanupResult } from "./storage-usage.js";
 
 export { resolveExecutiveProxyConfig, isExecutiveProxyActive } from "./company.js";
+export type { ChatHandoffTaskSummary } from "./issue.js";

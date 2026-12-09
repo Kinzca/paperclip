@@ -1,4 +1,5 @@
 import {
+  isUuidLike,
   workflowReviewReportSchema,
   effectiveWorkflowLimits,
   workflowBudgetExtensionSchema,
@@ -32,6 +33,7 @@ export function IssueWorkflowPanel({ issueId }: { issueId: string }) {
   });
   const query = useQuery({
     queryKey: ["issue-workflow", issueId],
+    enabled: isUuidLike(issueId),
     queryFn: () => workflowsApi.run(issueId),
     refetchInterval: (query) =>
       query.state.data &&

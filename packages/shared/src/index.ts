@@ -2900,3 +2900,6 @@ export { DEFAULT_TIMEOUT_EXTENSION_POLICY, resolveAdapterTimeoutExtensionPolicy,
 export { resolveRunTimeoutExtensionSchema } from "./validators/agent.js";
 
 export { resolveExecutiveProxyConfig, isExecutiveProxyActive } from "./types/company.js";
+
+export type { ChatHandoffTaskSummary } from "./types/issue.js";
+export { createChatThreadSchema, type CreateChatThread } from "./validators/issue.js";

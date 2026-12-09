@@ -1,3 +1,4 @@
+import { workflowsApi } from "../api/workflows";
 import { AgentAvatar } from "../components/AgentAvatar";
 import { TaskChatPausedTakeover, type TaskComposerPause } from "../components/task-chat/TaskChatPausedTakeover";
 // @vitest-environment jsdom
@@ -169,6 +170,11 @@ class ResizeObserverStub {
 (globalThis as any).ResizeObserver =
   (globalThis as any).ResizeObserver ?? ResizeObserverStub;
 
+vi.mock("@/lib/task-archive", () => ({
+  prepareTaskArchive: vi.fn(async () => ({})),
+  stopTaskForArchive: vi.fn(async () => undefined),
+  requestTaskArchive: (id: string) => document.querySelector<HTMLButtonElement>(`button[data-task-archive-id="${id}"]`)?.click(),
+}));
 vi.mock("../api/workflows", () => ({ workflowsApi: { run: vi.fn(async () => null) } }));
 
 vi.mock("../api/issues", async (importOriginal) => {
@@ -1518,7 +1524,7 @@ describe("IssueDetail", () => {
 
   it("keeps an existing conversation on its agent-addressed route", async () => {
     const agent = createAgent();
-    const canonical = createIssue({ conversationAgentId: agent.id, conversationUserId: "user-1", conversationState: "waiting", status: "in_review" });
+    const canonical = createIssue({ id: "11111111-1111-4111-8111-111111111111", conversationAgentId: agent.id, conversationUserId: "user-1", conversationState: "waiting", status: "in_review" });
     mockIssuesApi.get.mockResolvedValue(canonical);
     await act(async () => {
       root.render(<QueryClientProvider client={queryClient}><TaskDetailSurface conversation={{ agent, issue: canonical, ensureIssue: async () => canonical }} /></QueryClientProvider>);
@@ -1544,17 +1550,20 @@ describe("IssueDetail", () => {
   it.each(["message", "attachment"])("creates an unused conversation only for the first %s and updates its canonical cache", async (kind) => {
     mockIssuesApi.markRead.mockClear();
     const agent = createAgent();
-    const canonical = createIssue({ conversationAgentId: agent.id, conversationUserId: "user-1", conversationState: "waiting", status: "in_review" });
+    const canonical = createIssue({ id: "11111111-1111-4111-8111-111111111111", conversationAgentId: agent.id, conversationUserId: "user-1", conversationState: "waiting", status: "in_review" });
     const ensureIssue = vi.fn().mockResolvedValue(canonical);
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-    mockIssuesApi.addComment.mockResolvedValue(createIssueComment({ body: "Clarify this goal" }));
-    mockIssuesApi.uploadAttachment.mockResolvedValue(createAttachment({ id: "first-upload" }));
+    mockIssuesApi.addComment.mockResolvedValue(createIssueComment({ body: "Clarify this goal", issueId: canonical.id }));
+    mockIssuesApi.uploadAttachment.mockResolvedValue(createAttachment({ id: "first-upload", issueId: canonical.id }));
     await act(async () => {
       root.render(<QueryClientProvider client={queryClient}><TaskDetailSurface conversation={{ agent, issue: null, ensureIssue }} /></QueryClientProvider>);
     });
     await flushReact();
     expect(ensureIssue).not.toHaveBeenCalled();
     expect(mockIssuesApi.markRead).not.toHaveBeenCalled();
+    expect(mockIssuesApi.listAll.mock.calls.some(([, filters]) => Object.values(filters ?? {}).some(value => typeof value === "string" && value.startsWith("chat:")))).toBe(false);
+    expect(container.textContent).not.toContain("Validation error");
+    expect(vi.mocked(workflowsApi.run).mock.calls.some(([id]) => id.startsWith("chat:"))).toBe(false);
     const props = mockIssueChatThreadRender.mock.calls.at(-1)?.[0] as {
       onAdd: (body: string) => Promise<void>;
       onAttachImage: (file: File) => Promise<IssueAttachment>;
@@ -1577,7 +1586,7 @@ describe("IssueDetail", () => {
     mockIssuesApi.addComment.mockClear();
     mockIssuesApi.update.mockClear();
     const agent = createAgent();
-    const canonical = createIssue({ conversationAgentId: agent.id, conversationUserId: "user-1", conversationState: "waiting", status: "in_review", workMode: "standard" });
+    const canonical = createIssue({ id: "11111111-1111-4111-8111-111111111111", conversationAgentId: agent.id, conversationUserId: "user-1", conversationState: "waiting", status: "in_review", workMode: "standard" });
     const ensureIssue = vi.fn().mockResolvedValue(canonical);
     mockIssuesApi.update.mockRejectedValueOnce(new Error("Mode save failed")).mockResolvedValue({ ...canonical, workMode: "ask" });
     mockIssuesApi.addComment.mockResolvedValue(createIssueComment({ body: "Research only" }));
@@ -2854,7 +2863,7 @@ describe("IssueDetail", () => {
     const archiveButton =
       Array.from(
         document.body.querySelectorAll<HTMLButtonElement>("button"),
-      ).find((button) => button.textContent?.trim() === "Archive from inbox") ??
+      ).find((button) => button.textContent?.trim() === "Archive") ??
       null;
     expect(archiveButton).not.toBeNull();
 
@@ -2863,6 +2872,10 @@ describe("IssueDetail", () => {
         new MouseEvent("click", { bubbles: true, cancelable: true }),
       );
     });
+    expect(mockIssuesApi.archiveFromInbox).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(document.querySelector('[aria-label="Confirm archive"]')).not.toBeNull());
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Confirm archive"]')!.click());
+
 
     await waitForAssertion(() => {
       expect(
@@ -2984,7 +2997,7 @@ describe("IssueDetail", () => {
     const archiveButton =
       Array.from(
         document.body.querySelectorAll<HTMLButtonElement>("button"),
-      ).find((button) => button.textContent?.trim() === "Archive from inbox") ??
+      ).find((button) => button.textContent?.trim() === "Archive") ??
       null;
     expect(archiveButton).not.toBeNull();
     await act(async () => {
@@ -2992,6 +3005,9 @@ describe("IssueDetail", () => {
         new MouseEvent("click", { bubbles: true, cancelable: true }),
       );
     });
+    expect(mockIssuesApi.archiveFromInbox).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(document.querySelector('[aria-label="Confirm archive"]')).not.toBeNull());
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Confirm archive"]')!.click());
     await waitForAssertion(() => {
       expect(queryClient.getQueryData<Issue[]>(mineKey)).toEqual([]);
     });
@@ -3044,16 +3060,19 @@ describe("IssueDetail", () => {
     await act(async () => moreButton!.click());
     expect(
       Array.from(document.body.querySelectorAll("button")).some(
-        (button) => button.textContent?.trim() === "Archive from inbox",
+        (button) => button.textContent?.trim() === "Archive",
       ),
-    ).toBe(false);
+    ).toBe(true);
 
     mockIssuesApi.archiveFromInbox.mockClear();
-    document.dispatchEvent(
+    await act(async () => { document.dispatchEvent(
       new KeyboardEvent("keydown", { key: "y", bubbles: true }),
-    );
+    ); });
+    expect(mockIssuesApi.archiveFromInbox).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(document.querySelector('[aria-label="Confirm archive"]')).not.toBeNull());
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Confirm archive"]')!.click());
     await waitForAssertion(() => {
-      expect(mockIssuesApi.archiveFromInbox).toHaveBeenCalledWith("issue-1");
+      expect(mockIssuesApi.archiveFromInbox).toHaveBeenCalledWith("issue-1", true);
       expect(mockNavigate).toHaveBeenCalledWith("/inbox", { replace: true });
     });
   });
@@ -3087,11 +3106,14 @@ describe("IssueDetail", () => {
       }),
     );
 
-    document.dispatchEvent(
+    await act(async () => { document.dispatchEvent(
       new KeyboardEvent("keydown", { key: "y", bubbles: true }),
-    );
+    ); });
+    expect(mockIssuesApi.archiveFromInbox).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(document.querySelector('[aria-label="Confirm archive"]')).not.toBeNull());
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Confirm archive"]')!.click());
     await waitForAssertion(() => {
-      expect(mockIssuesApi.archiveFromInbox).toHaveBeenCalledWith("issue-1");
+      expect(mockIssuesApi.archiveFromInbox).toHaveBeenCalledWith("issue-1", true);
     });
   });
 

@@ -40,6 +40,7 @@ function database(selects: unknown[][], writeRows: unknown[][] = []) {
     return q;
   };
   const db = {
+    execute: vi.fn(async () => []), // These lifecycle fixtures have no Chat handoff audience.
     select: vi.fn(() => query(selects.shift() ?? [])),
     update: vi.fn(() => ({ set: (patch: Record<string, unknown>) => { writes.push(patch); return query(writeRows.shift() ?? []); } })),
     insert: vi.fn(() => ({ values: (patch: Record<string, unknown>) => { writes.push(patch); return query(writeRows.shift() ?? []); } })),
@@ -112,7 +113,7 @@ describe("executive proxy attention", () => {
   });
   it("projects expired diagnoses as escalated", () => {
     expect(projectExecutiveProxyAttention({ ...input, action: action({ timeoutAt: new Date(0) }) }))
-      .toMatchObject({ handlingState: "escalated_to_board", escalationReason: "Proxy diagnosis timed out" });
+      .toMatchObject({ handlingState: "escalated_to_board", decisionTier: "L2", escalationReason: "Proxy diagnosis timed out" });
   });
   it("preserves explicit escalation reasons", () => {
     expect(projectExecutiveProxyAttention({ ...input, action: action({ status: "escalated", ownerAgentId: null,

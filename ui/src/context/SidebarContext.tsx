@@ -9,13 +9,14 @@ import {
 } from "react";
 
 interface SidebarContextValue {
-  // Mobile drawer + back-compat (existing behavior, unchanged).
+  // Desktop navigation visibility is persisted independently from chat navigation.
   sidebarOpen: boolean;
+  chatSidebarOpen: boolean;
+  toggleChatSidebar: () => void;
   setSidebarOpen: (open: boolean) => void;
   toggleSidebar: () => void;
   isMobile: boolean;
-  // Back-compat collapse API. The global navigation is permanently expanded;
-  // these values remain for callers that have not removed old requests.
+  // Legacy width-collapse API. Full sidebar visibility is controlled above.
   collapsed: boolean;
   setCollapsed: (next: boolean) => void;
   toggleCollapsed: () => void;
@@ -38,8 +39,23 @@ const MOBILE_BREAKPOINT = 768;
 
 export function SidebarProvider({ children }: { children: ReactNode }) {
   const [isMobile, setIsMobile] = useState(() => window.innerWidth < MOBILE_BREAKPOINT);
-  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= MOBILE_BREAKPOINT);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= MOBILE_BREAKPOINT && localStorage.getItem("paperclip.sidebar.open") !== "0");
 
+  const [chatSidebarOpen, setChatSidebarOpen] = useState(() => localStorage.getItem("paperclip.chat-sidebar.open") !== "0");
+  const toggleChatSidebar = useCallback(() => setChatSidebarOpen(value => !value), []);
+  useEffect(() => { localStorage.setItem("paperclip.chat-sidebar.open", chatSidebarOpen ? "1" : "0"); }, [chatSidebarOpen]);
+  useEffect(() => { if (!isMobile) localStorage.setItem("paperclip.sidebar.open", sidebarOpen ? "1" : "0"); }, [sidebarOpen, isMobile]);
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (event.defaultPrevented || event.repeat || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "b" || event.altKey || event.shiftKey) return;
+      if (target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=textbox]")) return;
+      event.preventDefault();
+      setSidebarOpen(value => !value);
+    };
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, []);
   const [routeRequestsCollapsed, setRouteRequestsCollapsed] = useState(false);
   const [forceCollapsed, setForceCollapsed] = useState(false);
 
@@ -47,7 +63,7 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
     const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`);
     const onChange = (e: MediaQueryListEvent) => {
       setIsMobile(e.matches);
-      setSidebarOpen(!e.matches);
+      setSidebarOpen(!e.matches && localStorage.getItem("paperclip.sidebar.open") !== "0");
     };
     mql.addEventListener("change", onChange);
     return () => mql.removeEventListener("change", onChange);
@@ -66,6 +82,8 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<SidebarContextValue>(
     () => ({
+      chatSidebarOpen,
+      toggleChatSidebar,
       sidebarOpen,
       setSidebarOpen,
       toggleSidebar,
@@ -82,6 +100,8 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
       setRouteRequestsCollapsed,
     }),
     [
+      chatSidebarOpen,
+      toggleChatSidebar,
       sidebarOpen,
       setSidebarOpen,
       toggleSidebar,

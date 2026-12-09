@@ -1,3 +1,4 @@
+import { recordChatEscalation } from "./chat-completion-delivery.js";
 import { loadExecutiveProxyContext, executiveProxyIssueStopped } from "./issue-recovery-actions.js";
 import {
   TIMEOUT_EXTENSION_KEY_PREFIX, assertLiveTimeoutExtensionResponse,
@@ -2698,6 +2699,8 @@ export function issueThreadInteractionService(
           })
           .returning();
 
+        await recordChatEscalation(tx, { companyId: issue.companyId, issueId: issue.id, eventId: `interaction:${row.id}`, summary: row.summary ?? row.title ?? "Human decision required" });
+
         const olderPending = await tx
           .select()
           .from(issueThreadInteractions)
@@ -3734,6 +3737,8 @@ export function issueThreadInteractionService(
               payload: data.payload,
             })
             .returning();
+
+          if (row.effectiveResolverPolicy === "human_only") await recordChatEscalation(tx, { companyId: issue.companyId, issueId: issue.id, eventId: `interaction:${row.id}`, summary: row.summary ?? row.title ?? "Human decision required" });
 
           if (row.addresseeAgentId || row.addresseeUserId) {
             const [privacyIssue] = await tx.select().from(issues).where(and(eq(issues.id, issue.id), eq(issues.companyId, issue.companyId)));

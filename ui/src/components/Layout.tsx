@@ -1,3 +1,4 @@
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { uiText, useUiLocale } from "@/i18n/ui";
 import { SetupWizardSidebarOutlet } from "./SetupWizard";
 import { ChatSetupSidebarProvider } from "@/context/ChatSetupSidebarContext";
@@ -85,6 +86,8 @@ const RESERVED_APP_SUBPATHS = new Set([
 export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
   useUiLocale();
   const {
+    chatSidebarOpen,
+    toggleChatSidebar,
     sidebarOpen,
     setSidebarOpen,
     toggleSidebar,
@@ -650,13 +653,18 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
           </SidebarShell>
         )}
 
-        {!isMobile && showsAdjacentSecondarySidebar && !keepsPrimarySidebar ? (
+        {!isMobile && showsAdjacentSecondarySidebar && !keepsPrimarySidebar && (!isAgentChatRoute || chatSidebarOpen) ? (
           <SecondarySidebar className="w-60 shrink-0">
             {secondarySidebar}
           </SecondarySidebar>
         ) : null}
 
         <div className={cn("flex min-w-0 flex-col", isMobile ? "w-full" : "h-full flex-1")}>
+          {!isMobile && <div className="flex shrink-0 items-center gap-2 px-3 py-1">
+            <button type="button" onClick={toggleSidebar} aria-label={uiText(sidebarOpen ? "Collapse main sidebar" : "Expand main sidebar")} className="rounded-md px-2 py-1 text-sm hover:bg-accent">{sidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}</button>
+            {isAgentChatRoute && <button type="button" onClick={toggleChatSidebar} aria-label={uiText(chatSidebarOpen ? "Collapse chat sidebar" : "Expand chat sidebar")} className="rounded-md px-2 py-1 text-sm hover:bg-accent">{chatSidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}</button>}
+          </div>}
+
           <div
             className={cn(
               !isMobile && useStreamlinedTaskDetailShell && "hidden",
@@ -675,7 +683,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
             isMobile ? "block" : "flex flex-1 min-h-0",
             !isMobile && useStreamlinedTaskDetailShell && "streamlined-task-detail-surface",
           )}>
-            {!isMobile && keepsPrimarySidebar ? (
+            {!isMobile && keepsPrimarySidebar && (!isAgentChatRoute || chatSidebarOpen) ? (
               <SecondarySidebar className="w-60 shrink-0 bg-background">
                 {secondarySidebar}
               </SecondarySidebar>
@@ -739,7 +747,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
               )}
               </main>
             </div>
-            <PropertiesPanel taskDetailLayout={!isMobile && useStreamlinedTaskDetailShell} />
+            {!isAgentChatRoute && <PropertiesPanel taskDetailLayout={!isMobile && useStreamlinedTaskDetailShell} />}
           </div>
         </div>
       </div>

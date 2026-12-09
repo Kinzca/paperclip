@@ -1,3 +1,4 @@
+import { recordChatEscalation } from "./chat-completion-delivery.js";
 import { and, desc, eq, inArray, isNull, isNotNull, lte, or, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { agents, companies, issues, issueApprovals, approvals, issueThreadInteractions, workflowRuns, heartbeatRuns, issueRecoveryActions, workspaceOperations } from "@paperclipai/db";
@@ -603,6 +604,7 @@ export function issueRecoveryActionService(db: Db) {
       await logActivity(tx as unknown as Db, { companyId, actorType: actor.agentId ? "agent" : actor.userId ? "user" : "system",
         actorId: actor.agentId ?? actor.userId ?? "executive-proxy", action: "issue.proxy_escalated",
         entityType: "issue", entityId: sourceIssueId, details: { recoveryActionId: current.id, escalationReason: reason } }, publications);
+      await recordChatEscalation(tx, { companyId, issueId: sourceIssueId, eventId: `recovery:${current.id}`, summary: reason, attempts: current.attemptCount });
       return toReadModel(row!);
     });
     for (const publication of publications) publishActivity(publication);
@@ -760,7 +762,7 @@ export function projectExecutiveProxyAttention(input: {
   const handling = input.active && !input.stopped && !input.humanOnly && action?.status === "active"
     && action.ownerAgentId === input.proxyAgentId && !expired;
   return { handlingState: input.humanOnly ? "direct_board" : escalated ? "escalated_to_board" : handling ? "proxy_handling" : "direct_board",
-    decisionTier: input.humanOnly ? "L2" : "L1", handlingAgentId: handling ? input.proxyAgentId : null,
+    decisionTier: input.humanOnly || escalated ? "L2" : "L1", handlingAgentId: handling ? input.proxyAgentId : null,
     recoveryActionId: action?.id ?? null, proxyAttemptCount: action?.attemptCount,
     proxyMaxAttempts: action?.maxAttempts ?? undefined,
     escalatedAt: action?.evidence?.escalatedAt as string | undefined ?? (expired ? action?.timeoutAt : null),
@@ -768,7 +770,7 @@ export function projectExecutiveProxyAttention(input: {
 }
 
 /** Shared issue/run projection, so the same incident has the same attention state. */
-export async function executiveProxyAttentionForIssues(db: Db, companyId: string, issueIds: string[]) {
+export async function executiveProxyAttentionForIssues(db: Db, companyId: string, issueIds: string[], stoppedIssueIds?: Set<string>) {
   const result = new Map<string, ExecutiveProxyAttention>();
   const context = await loadExecutiveProxyContext(db, companyId);
   if (!context.config.enabled || !issueIds.length) return result;
@@ -800,7 +802,7 @@ export async function executiveProxyAttentionForIssues(db: Db, companyId: string
   }
   for (const issueId of issueIds) {
     let action = actions.get(issueId);
-    const stopped = await executiveProxyIssueStopped(db, companyId, issueId);
+    const stopped = stoppedIssueIds ? stoppedIssueIds.has(issueId) : await executiveProxyIssueStopped(db, companyId, issueId);
     if (action?.evidence?.executiveProxy === true && ["done", "cancelled"].includes(sourceById.get(issueId)?.status ?? "")) {
       await service.resolveActiveForIssue({ companyId, sourceIssueId: issueId, actionId: action.id,
         status: "resolved", outcome: "restored", resolutionNote: "Source task closed" });

@@ -1,3 +1,4 @@
+import { isUuidLike } from "@paperclipai/shared";
 import { InboxArchiveButton } from "@/components/IssueRow";
 import { requestTaskArchive } from "@/lib/task-archive";
 import { IssueWorkflowPanel } from "../components/IssueWorkflowPanel";
@@ -2978,7 +2979,7 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
 } }) {
   useUiLocale();
   const { issueId: routeIssueId, companyPrefix } = useParams<{ issueId: string; companyPrefix: string }>();
-  const issueId = conversation ? conversation.issue?.id : routeIssueId;
+  const issueId = conversation ? (isUuidLike(conversation.issue?.id ?? "") ? conversation.issue?.id : undefined) : routeIssueId;
   const [draftWorkMode, setDraftWorkMode] = useState<IssueWorkMode>("standard");
   const draftIssue = useMemo(() => conversation ? agentChatDraft(conversation.agent, draftWorkMode) : undefined, [conversation?.agent, draftWorkMode]);
   const pendingDraftWorkMode = useRef<IssueWorkMode | null>(null);
@@ -3154,7 +3155,7 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
     !hasLegacyIssueDetailQuery(location.search)
   ));
   const resolvedCompanyId = issue?.companyId ?? selectedCompanyId;
-  const externalObjectsState = useIssueExternalObjects(conversation && !conversation.issue ? null : issue?.id ?? null);
+  const externalObjectsState = useIssueExternalObjects(conversation ? issueId ?? null : issue?.id ?? null);
   // A closed isolated workspace no longer blocks the composer. The server reopens
   // the workspace when the next comment or resume arrives, so the composer stays
   // enabled and a hint tells the user what happens.
@@ -3346,7 +3347,7 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
         descendantOf: issue!.id,
         includeBlockedBy: true,
       }),
-    enabled: !!resolvedCompanyId && !!issue?.id && !issue.id.startsWith("chat:"),
+    enabled: !!resolvedCompanyId && !!issue?.id && (!conversation || isUuidLike(issue.id)),
     placeholderData: keepPreviousDataForSameQueryTail<Issue[]>(
       issue?.id ?? "pending",
     ),
@@ -3361,7 +3362,7 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
       createdFromIssueId: issue!.id,
       includeRoutineExecutions: true,
     }),
-    enabled: streamlinedTaskDetailEnabled && !!resolvedCompanyId && !!issue?.id && !tasksTab,
+    enabled: streamlinedTaskDetailEnabled && !!resolvedCompanyId && !!issue?.id && (!conversation || isUuidLike(issue.id)) && !tasksTab,
   });
 
   const {
@@ -5593,7 +5594,7 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
     breadcrumbStatusKey, getUiLocale()]);
 
   useEffect(() => {
-    if (!streamlinedTaskDetailEnabled || !taskChatShellEnabled || !issue?.id) {
+    if ((conversation && !isMobile) || !streamlinedTaskDetailEnabled || !taskChatShellEnabled || !issue?.id) {
       setBreadcrumbPanelControl(null);
       return;
     }
@@ -5606,6 +5607,8 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
     return () => setBreadcrumbPanelControl(null);
   }, [
     issue?.id,
+    !!conversation,
+    isMobile,
     panelVisible,
     setBreadcrumbPanelControl,
     streamlinedTaskDetailEnabled,
@@ -5808,7 +5811,7 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
   );
 
   useLayoutEffect(() => {
-    if (!panelIssue || suppressPanelUntilPlan || (conversation && !conversation.issue)) {
+    if (!panelIssue || suppressPanelUntilPlan || (conversation && (!conversation.issue || !isMobile))) {
       closePanel();
       return;
     }
@@ -5876,6 +5879,8 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
     handleBrowserOpened,
     closePanel,
     openIssueGallery,
+    !!conversation,
+    isMobile,
     handleIssuePropertiesUpdate,
     issuePanelKey,
     openNewSubIssue,
@@ -7705,7 +7710,7 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
             />
           ) : null}
 
-          <IssueWorkflowPanel issueId={issue.id} />
+          {isUuidLike(issue.id) ? <IssueWorkflowPanel issueId={issue.id} /> : null}
 
           {/* Flag ON: attachments/work products/workspace live in the properties
           pane (Artifacts tab) — the center column belongs to the thread. */}
@@ -8065,7 +8070,7 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
                   currentUserId={currentUserId}
                   userLabelMap={userLabelMap}
                   userProfileMap={userProfileMap}
-                  draftKey={conversationAgent ? `paperclip:agent-chat-draft:${issue.companyId}:${currentUserId}:${conversationAgent.id}` : `paperclip:issue-comment-draft:${issue.id}`}
+                  draftKey={conversationAgent ? `paperclip:agent-chat-draft:${issue.companyId}:${currentUserId}:${conversationAgent.id}${conversation?.issue?.id ? `:${conversation.issue.id}` : ""}` : `paperclip:issue-comment-draft:${issue.id}`}
                   reassignOptions={commentReassignOptions}
                   currentAssigneeValue={actualAssigneeValue}
                   suggestedAssigneeValue={suggestedAssigneeValue}

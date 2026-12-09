@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { agents, agentWakeupRequests, chatCompletionDeliveries as deliveries, chatTaskHandoffs as handoffs,
-  companies, createDb, documents, environmentLeases, heartbeatRuns, issueComments, issueRecoveryActions, issues } from "@paperclipai/db";
+  companies, createDb, documents, environmentLeases, projects, executionWorkspaces, issueWorkProducts, heartbeatRuns, issueComments, issueRecoveryActions, issues } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { settleInterruptedNativeBootstrap, terminalizeLegacyExecution } from "../services/legacy-execution-recovery.js";
 import { getExecutionBlocker } from "../services/execution-blocker.js";
@@ -13,7 +13,7 @@ import { executeIssuePostCommitActions, type IssuePostCommitAction, issueService
 import { buildLowTrustSourceTrust } from "../services/source-trust.js";
 import { documentService } from "../services/documents.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
-import { chatCompletionDeliveryService, isCompletedOnboardingHandoffWake, prepareChatCompletionTurn, recordChatCompletion, recordChatHandoff } from "../services/chat-completion-delivery.js";
+import { chatCompletionDeliveryService, isCompletedOnboardingHandoffWake, prepareChatCompletionTurn, recordChatCompletion, recordChatHandoff, listChatHandoffs, recordChatEscalation } from "../services/chat-completion-delivery.js";
 import { heartbeatService, shouldQueueFollowupForRunningIssueWake } from "../services/heartbeat.js";
 
 const support = await getEmbeddedPostgresTestSupport();
@@ -53,6 +53,54 @@ const support = await getEmbeddedPostgresTestSupport();
     };
     return { companyId, agentId, sourceId, runId, task, create, finish, rows, due, wakeup, service, run };
   }
+  it("resolves recent unarchived threads without hiding archived history", async () => {
+    const f = await seed();
+    const service = issueService(db);
+    const other = await service.create(f.companyId, { title: "Another topic", status: "in_review",
+      assigneeAgentId: f.agentId, conversationAgentId: f.agentId, conversationUserId: "operator", conversationState: "waiting" });
+    expect((await service.getConversation(f.companyId, f.agentId, "operator"))?.id).toBe(other.id);
+    await service.archiveInbox(f.companyId, other.id, "operator");
+    expect((await service.getConversation(f.companyId, f.agentId, "operator"))?.id).toBe(f.sourceId);
+    expect((await service.listConversations(f.companyId, "operator")).find(row => row.id === other.id)?.archivedAt).toBeTruthy();
+    expect(await service.getConversation(f.companyId, f.agentId, "stranger")).toBeNull();
+    await service.unarchiveInbox(f.companyId, other.id, "operator");
+    expect((await service.getConversation(f.companyId, f.agentId, "operator"))?.id).toBe(other.id);
+  });
+
+  it("projects the task's exact execution worktree, saved outputs and live descendants", async () => {
+    const f = await seed();
+    const [project] = await db.insert(projects).values({ companyId: f.companyId, name: "Delivery project" }).returning();
+    const [workspace] = await db.insert(executionWorkspaces).values({ companyId: f.companyId, projectId: project.id,
+      mode: "worktree", strategyType: "git_worktree", name: "Task branch", branchName: "topic/task-a", cwd: "/work/task-a" }).returning();
+    await db.update(issues).set({ projectId: project.id, executionWorkspaceId: workspace.id }).where(eq(issues.id, f.task.id));
+    await documentService(db).upsertIssueDocument({ issueId: f.task.id, key: "output", title: "Result", format: "markdown", body: "Done" });
+    await db.insert(issueWorkProducts).values({ companyId: f.companyId, issueId: f.task.id, type: "document", provider: "local", title: "Output", status: "ready" });
+    const [child] = await db.insert(issues).values({ companyId: f.companyId, title: "Live child", parentId: f.task.id }).returning();
+    await db.insert(heartbeatRuns).values({ companyId: f.companyId, agentId: f.agentId, nativeIssueId: child.id, status: "running" });
+    const [summary] = await listChatHandoffs(db, f.companyId, f.sourceId);
+    expect(summary).toMatchObject({ projectName: "Delivery project", workspaceBranch: "topic/task-a", workspaceCwd: "/work/task-a",
+      executionWorkspaceId: workspace.id, subtaskTotalCount: 1, liveDescendantCount: 1,
+      deliverableCounts: { documents: 1, attachments: 0, workProducts: 1, total: 2 } });
+  });
+
+  it("isolates same-agent threads and deduplicates descendant escalations", async () => {
+    const f = await seed();
+    const [other] = await db.insert(issues).values({ companyId: f.companyId, title: "Second topic", status: "in_review",
+      assigneeAgentId: f.agentId, conversationAgentId: f.agentId, conversationUserId: "operator", conversationState: "waiting" }).returning();
+    expect(await listChatHandoffs(db, f.companyId, other.id)).toEqual([]);
+    const summaries = await listChatHandoffs(db, f.companyId, f.sourceId);
+    expect(summaries.map(row => row.issueId)).toEqual([f.task.id]);
+    const [child] = await db.insert(issues).values({ companyId: f.companyId, title: "Child", parentId: f.task.id }).returning();
+    for (let n = 0; n < 2; n++) await db.transaction(tx => recordChatEscalation(tx, {
+      companyId: f.companyId, issueId: child.id, eventId: "same-card", summary: "Choose a release", attempts: 2,
+    }));
+    const notices = await db.select().from(issueComments).where(eq(issueComments.clientRequestId, "chat-l2:same-card"));
+    expect(notices).toHaveLength(1);
+    expect(notices[0].issueId).toBe(f.sourceId);
+    expect(notices[0].body).toContain(child.id);
+    expect((await listChatHandoffs(db, f.companyId, f.sourceId))[0].subtaskTotalCount).toBe(1);
+  });
+
   it("dispatches a committed completion without activity publication and recovers after restart", async () => {
     const f = await seed();
     const run = vi.fn(() => f.service.sweepPending());

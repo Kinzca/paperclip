@@ -18,6 +18,7 @@ const mockUsePluginSlots = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/router", () => ({
   useNavigate: () => vi.fn(),
+  useLocation: () => ({ pathname: "/PAP/settings" }),
   Link: ({
     children,
     to,
@@ -217,9 +218,8 @@ describe("CompanySettingsSidebar", () => {
     expect(sidebarNavItemMock).toHaveBeenCalledWith(
       expect.objectContaining({
         to: "/company/settings/members",
-        label: "Members",
+        label: "Members and permissions",
         badge: 2,
-        end: true,
       }),
     );
     expect(sidebarNavItemMock).toHaveBeenCalledWith(

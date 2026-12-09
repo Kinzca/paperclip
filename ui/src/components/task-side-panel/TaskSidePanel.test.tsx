@@ -102,7 +102,7 @@ vi.mock("./TaskWorkspaceFilePanel", () => ({
 
 function issue(overrides: Partial<Issue> = {}): Issue {
   return {
-    id: "task-1",
+    id: "11111111-1111-4111-8111-111111111111",
     companyId: "company-1",
     title: "Portable tabs",
     workMode: "agent",
@@ -113,7 +113,7 @@ function issue(overrides: Partial<Issue> = {}): Issue {
 function issueDocument(key: string, title: string): IssueDocument {
   return {
     id: `document-${key}`,
-    issueId: "task-1",
+    issueId: "11111111-1111-4111-8111-111111111111",
     key,
     title,
     body: `# ${title}`,
@@ -203,7 +203,7 @@ describe("TaskSidePanel", () => {
 
   it("keeps a live browser mounted across tab switches and only hides it on close", async () => {
     const id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
-    browserFixture.data = [{ id, sessionId: id, issueId: "task-1", status: "running", runStatus: "running", progress: null, error: null, costCents: 0, idleDeadline: null, expiresAt: null, createdAt: new Date().toISOString() }];
+    browserFixture.data = [{ id, sessionId: id, issueId: "11111111-1111-4111-8111-111111111111", status: "running", runStatus: "running", progress: null, error: null, costCents: 0, idleDeadline: null, expiresAt: null, createdAt: new Date().toISOString() }];
     await render(panel({ openBrowserId: id }));
     const iframe = container.querySelector("iframe");
     expect(iframe?.getAttribute("referrerpolicy")).toBe("no-referrer");
@@ -240,12 +240,12 @@ describe("TaskSidePanel", () => {
     const selected = container.querySelector('[role="tab"][aria-selected="true"]');
     expect(selected?.getAttribute("data-side-panel-tab-target")).toBe("agent-tasks");
     expect(selected?.textContent).toContain("Tasks");
-    expect(container.textContent).toContain("Agent tasks agent-1 excluding task-1");
+    expect(container.textContent).toContain("Agent tasks agent-1 excluding 11111111-1111-4111-8111-111111111111");
     expect(container.textContent).not.toContain("Artifacts content");
   });
 
   it("keeps an Artifacts-only layout the user chose", async () => {
-    writeTaskSidePanelState("user-1", "company-1", "task-1", {
+    writeTaskSidePanelState("user-1", "company-1", "11111111-1111-4111-8111-111111111111", {
       state: { tabs: [taskPanelArtifactsTab()], activeTabId: "artifacts" },
       launcherOpen: false,
       userInteracted: true,
@@ -260,7 +260,7 @@ describe("TaskSidePanel", () => {
   it("falls back to Artifacts when Agent Chat is off and only the Tasks tab was saved", async () => {
     agentChat.enabled = false;
     try {
-      writeTaskSidePanelState("user-1", "company-1", "task-1", {
+      writeTaskSidePanelState("user-1", "company-1", "11111111-1111-4111-8111-111111111111", {
         state: { tabs: [taskPanelAgentTasksTab()], activeTabId: "agent-tasks" },
         launcherOpen: false,
         userInteracted: true,
@@ -276,7 +276,7 @@ describe("TaskSidePanel", () => {
   });
 
   it("moves a chat's stored Artifacts-only default onto the agent's tasks", async () => {
-    writeTaskSidePanelState("user-1", "company-1", "task-1", {
+    writeTaskSidePanelState("user-1", "company-1", "11111111-1111-4111-8111-111111111111", {
       state: { tabs: [taskPanelArtifactsTab()], activeTabId: "artifacts" },
       launcherOpen: false,
       userInteracted: false,
@@ -338,7 +338,7 @@ describe("TaskSidePanel", () => {
   it("offers the existing live browser from a closed tab and distinguishes session tabs", async () => {
     const first = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const next = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-    const shared = { issueId: "task-1", runStatus: "completed" as const, progress: null, error: null, costCents: 0, idleDeadline: null, expiresAt: null, createdAt: new Date().toISOString() };
+    const shared = { issueId: "11111111-1111-4111-8111-111111111111", runStatus: "completed" as const, progress: null, error: null, costCents: 0, idleDeadline: null, expiresAt: null, createdAt: new Date().toISOString() };
     browserFixture.data = [
       { ...shared, id: first, sessionId: first, status: "closed" },
       { ...shared, id: next, sessionId: next, status: "idle" },
@@ -579,7 +579,7 @@ describe("TaskSidePanel", () => {
   });
 
   it("lets a persisted intentionally empty state win over defaults", async () => {
-    writeTaskSidePanelState("user-1", "company-1", "task-1", {
+    writeTaskSidePanelState("user-1", "company-1", "11111111-1111-4111-8111-111111111111", {
       state: { tabs: [], activeTabId: null },
       launcherOpen: false,
       userInteracted: true,
@@ -592,7 +592,7 @@ describe("TaskSidePanel", () => {
   });
 
   it("removes a Plan tab persisted before a plan document existed", async () => {
-    writeTaskSidePanelState("user-1", "company-1", "task-1", {
+    writeTaskSidePanelState("user-1", "company-1", "11111111-1111-4111-8111-111111111111", {
       state: {
         tabs: [taskPanelPropertiesTab(), taskPanelDocumentTab("plan", "Plan")],
         activeTabId: "document:plan",
@@ -619,7 +619,7 @@ describe("TaskSidePanel", () => {
   });
 
   it("keeps Files out of the launcher when the experiment is disabled", async () => {
-    writeTaskSidePanelState("user-1", "company-1", "task-1", {
+    writeTaskSidePanelState("user-1", "company-1", "11111111-1111-4111-8111-111111111111", {
       state: { tabs: [], activeTabId: null },
       launcherOpen: false,
       userInteracted: true,
@@ -631,7 +631,7 @@ describe("TaskSidePanel", () => {
   });
 
   it("restores a persisted Properties tab", async () => {
-    writeTaskSidePanelState("user-1", "company-1", "task-1", {
+    writeTaskSidePanelState("user-1", "company-1", "11111111-1111-4111-8111-111111111111", {
       state: { tabs: [taskPanelPropertiesTab()], activeTabId: "properties" },
       launcherOpen: false,
       userInteracted: true,
@@ -664,4 +664,11 @@ describe("TaskSidePanel", () => {
       expect.objectContaining({ replace: false }),
     );
   });
+  it("shows an offline empty state for an unsaved conversation", async () => {
+    await render(panel({ issue: issue({ id: "chat:agent-1", conversationAgentId: "agent-1" }) }));
+    expect(container.textContent).toContain("Send your first message");
+    expect(container.querySelector('[role="tab"]')).toBeNull();
+    expect(container.textContent).not.toContain("Validation error");
+  });
+
 });

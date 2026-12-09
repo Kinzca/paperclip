@@ -10351,13 +10351,17 @@ export function issueService(db: Db) {
       });
     },
 
-    listConversations: async (companyId: string, userId: string) => db.select().from(issues).where(and(
+    listConversations: async (companyId: string, userId: string) => db.select({
+      ...getTableColumns(issues), archivedAt: issueInboxArchives.archivedAt,
+    }).from(issues).leftJoin(issueInboxArchives, and(eq(issueInboxArchives.companyId, companyId),
+      eq(issueInboxArchives.issueId, issues.id), eq(issueInboxArchives.userId, userId))).where(and(
       eq(issues.companyId, companyId), eq(issues.conversationUserId, userId), isNotNull(issues.conversationAgentId),
     )).orderBy(desc(issues.updatedAt), asc(issues.id)),
 
     getConversation: async (companyId: string, agentId: string, userId: string) => db.select().from(issues).where(and(
       eq(issues.companyId, companyId), eq(issues.conversationAgentId, agentId), eq(issues.conversationUserId, userId),
-    )).then((rows) => rows[0] ?? null),
+      ne(issues.status, "cancelled"), notExists(db.select({ id: issueInboxArchives.issueId }).from(issueInboxArchives).where(and(eq(issueInboxArchives.issueId, issues.id), eq(issueInboxArchives.companyId, companyId), eq(issueInboxArchives.userId, userId)))),
+    )).orderBy(desc(issues.updatedAt), asc(issues.id)).limit(1).then((rows) => rows[0] ?? null),
 
     create: async (
       companyId: string,
@@ -10421,17 +10425,8 @@ export function issueService(db: Db) {
       const persist = async (tx: DbTransaction) => {
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`issue-privacy-tree:${companyId}`}, 0))`);
         await assertExecutionTaskParent(tx as unknown as Db, companyId, issueData.parentId);
-        if (issueData.conversationAgentId && issueData.conversationUserId) {
-          const identity = `conversation:${companyId}:${issueData.conversationAgentId}:${issueData.conversationUserId}`;
-          await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${identity}, 0))`);
-          const [existing] = await tx.select().from(issues).where(and(eq(issues.companyId, companyId),
-            eq(issues.conversationAgentId, issueData.conversationAgentId), eq(issues.conversationUserId, issueData.conversationUserId)));
-          if (existing) {
-            const [enriched] = await withIssueLabels(tx, [existing]);
-            const [withRelations] = await withIssueRelationSummaries(companyId, [enriched], tx);
-            return withRelations;
-          }
-        }
+        // Conversation identity can own multiple threads. Legacy get-or-create
+        // callers serialize and resolve an eligible conversation before creating.
         const idempotencyKey = rawIdempotencyKey?.trim() || null;
         const normalizedTitle = normalizeCreateIssueTitle(resolvedTitle);
         if (deduplicateByTitle) {

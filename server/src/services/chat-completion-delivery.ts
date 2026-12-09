@@ -1,7 +1,9 @@
+import type { ChatHandoffTaskSummary } from "@paperclipai/shared";
+import { executiveProxyAttentionForIssues } from "./issue-recovery-actions.js";
 import { notifyDeliveryWork, DELIVERY_QUEUES } from "./delivery-work-notifications.js";
 import { and, asc, eq, inArray, lte, sql } from "drizzle-orm";
 import { agents, agentWakeupRequests, chatCompletionDeliveries as deliveries, chatTaskHandoffs as handoffs,
-  heartbeatRuns, issueComments, issueDocuments, issues, type Db } from "@paperclipai/db";
+  heartbeatRuns, issueComments, issues, type Db } from "@paperclipai/db";
 import { instanceSettingsService } from "./instance-settings.js";
 
 export const CHAT_COMPLETION_WAKE_REASON = "chat_task_completed";
@@ -63,11 +65,23 @@ async function taskResult(tx: Connection, task: Issue) {
   // Never copy worker-authored titles, comments or document bodies into the
   // source agent's instructions. These links and lifecycle facts are generated
   // by the server; the saved work remains on its normal access-controlled task.
-  const documents = await tx.select({ id: issueDocuments.documentId }).from(issueDocuments)
-    .where(and(eq(issueDocuments.companyId, task.companyId), eq(issueDocuments.issueId, task.id))).limit(1);
+  const [summary] = await tx.execute(sql`select p.name as "projectName",
+    case when e.id is not null then e.branch_name else w.repo_ref end as "workspaceBranch",
+    case when e.id is not null then e.cwd else w.cwd end as "workspaceCwd",
+    (select count(*)::int from issue_documents d where d.company_id = i.company_id and d.issue_id = i.id) as documents,
+    (select count(*)::int from issue_attachments a where a.company_id = i.company_id and a.issue_id = i.id) as attachments,
+    (select count(*)::int from issue_work_products wp where wp.company_id = i.company_id and wp.issue_id = i.id) as products
+    from issues i left join projects p on p.id = i.project_id and p.company_id = i.company_id
+    left join execution_workspaces e on e.id = i.execution_workspace_id and e.company_id = i.company_id
+    left join project_workspaces w on w.id = i.project_workspace_id and w.company_id = i.company_id
+    where i.id = ${task.id} and i.company_id = ${task.companyId}`);
+  const counts = { documents: Number(summary?.documents ?? 0), attachments: Number(summary?.attachments ?? 0), workProducts: Number(summary?.products ?? 0) };
   return { id: task.id, identifier: task.identifier, status: task.status,
     completedAt: task.completedAt, url: `/issues/${task.identifier ?? task.id}`,
-    hasSavedDocuments: documents.length > 0 };
+    projectName: summary?.projectName ?? null, workspaceBranch: summary?.workspaceBranch ?? null,
+    workspaceCwd: summary?.workspaceCwd ?? null, executionWorkspaceId: task.executionWorkspaceId,
+    deliverableCounts: { ...counts, total: counts.documents + counts.attachments + counts.workProducts },
+    hasSavedDocuments: counts.documents > 0 };
 }
 
 /** A completed onboarding parent still owes the result of its own child handoff.
@@ -129,7 +143,7 @@ export async function prepareChatCompletionTurn(db: Db, run: Run): Promise<Run> 
 
 export function chatCompletionInstruction(context: Record<string, unknown>) {
   if (!Array.isArray(context.chatCompletionUpdates) || !context.chatCompletionUpdates.length) return "";
-  return `\n\nDelegated work has completed. Tell the user in this conversation what finished and provide access using the supplied task links. Report completion only for the tasks listed in this update; other tasks receive their own completion updates. Use the recorded status and result locations; do not repeat a promise to do work that is already Done. Do not start more work or change these tasks. The following JSON contains server-recorded lifecycle facts and result locations:\n${JSON.stringify(context.chatCompletionUpdates)}`;
+  return `\n\nDelegated work has completed. Use a concise structured brief: task link, project, Git branch/worktree, deliverable counts and acceptance link to the original task. Tell the user in this conversation what finished and provide access using the supplied task links. Report completion only for the tasks listed in this update; other tasks receive their own completion updates. Use the recorded status and result locations; do not repeat a promise to do work that is already Done. Do not start more work or change these tasks. The following JSON contains server-recorded lifecycle facts and result locations:\n${JSON.stringify(context.chatCompletionUpdates)}`;
 }
 
 /** Called under the comment transaction, before insertion. An event can publish only once. */
@@ -252,4 +266,90 @@ export function chatCompletionDeliveryService(db: Db, heartbeat: { wakeup(agentI
       .where(inArray(deliveries.status, [...pending])).limit(1)).length > 0;
   }
   return { deliver, sweepPending, hasPending };
+}
+
+/** One recursive company-scoped query for all task, descendant and workspace facts. */
+export async function listChatHandoffs(db: Db, companyId: string, conversationId: string, includeAttention = true): Promise<ChatHandoffTaskSummary[]> {
+  const rows = await db.execute(sql`
+    with recursive tree as (
+      select h.task_id as root_id, i.id, i.parent_id, i.status from chat_task_handoffs h
+      join issues i on i.id = h.task_id and i.company_id = h.company_id
+      where h.company_id = ${companyId} and h.conversation_id = ${conversationId}
+      union
+      select t.root_id, i.id, i.parent_id, i.status from tree t
+      join issues i on i.parent_id = t.id and i.company_id = ${companyId}
+    ), live as (
+      select distinct native_issue_id as id from heartbeat_runs where company_id = ${companyId}
+      and status in ('queued', 'scheduled_retry', 'running')
+      union select i.id from issues i join heartbeat_runs r on r.id = i.execution_run_id
+      and r.company_id = i.company_id where i.company_id = ${companyId} and r.status in ('queued', 'scheduled_retry', 'running')
+    ), counts as (
+      select t.root_id, count(*) filter (where t.id <> t.root_id)::int as total,
+      count(*) filter (where t.id <> t.root_id and t.status = 'done')::int as done,
+      count(*) filter (where t.id <> t.root_id and l.id is not null)::int as live
+      from tree t left join live l on l.id = t.id group by t.root_id
+    ), artifacts as (
+      select issue_id, 'documents' as kind from issue_documents where company_id = ${companyId}
+      union all select issue_id, 'attachments' from issue_attachments where company_id = ${companyId}
+      union all select issue_id, 'workProducts' from issue_work_products where company_id = ${companyId}
+    ), delivery_counts as (
+      select issue_id, count(*) filter (where kind = 'documents')::int as documents,
+      count(*) filter (where kind = 'attachments')::int as attachments,
+      count(*) filter (where kind = 'workProducts')::int as products from artifacts group by issue_id
+    )
+    select i.id as "issueId", i.identifier, i.title, i.status, i.priority, i.assignee_agent_id as "assigneeAgentId",
+      i.updated_at as "updatedAt", i.completed_at as "completedAt", i.parent_id as "parentId", i.project_id as "projectId",
+      p.name as "projectName", c.done as "subtaskDoneCount", c.total as "subtaskTotalCount",
+      (l.id is not null) as "isLive", c.live as "liveDescendantCount", i.execution_workspace_id as "executionWorkspaceId",
+      case when e.id is not null then e.branch_name else w.repo_ref end as "workspaceBranch",
+      case when e.id is not null then e.cwd else w.cwd end as "workspaceCwd",
+      json_build_object('documents', coalesce(d.documents,0), 'attachments', coalesce(d.attachments,0),
+        'workProducts', coalesce(d.products,0), 'total', coalesce(d.documents,0)+coalesce(d.attachments,0)+coalesce(d.products,0)) as "deliverableCounts",
+      h.created_at as "handoffCreatedAt"
+    from chat_task_handoffs h join issues i on i.id = h.task_id and i.company_id = h.company_id
+    join counts c on c.root_id = i.id left join live l on l.id = i.id
+    left join projects p on p.id = i.project_id and p.company_id = i.company_id
+    left join execution_workspaces e on e.id = i.execution_workspace_id and e.company_id = i.company_id
+    left join project_workspaces w on w.id = i.project_workspace_id and w.company_id = i.company_id
+    left join delivery_counts d on d.issue_id = i.id
+    where h.company_id = ${companyId} and h.conversation_id = ${conversationId}
+    order by h.created_at desc, i.id`);
+  const summaries = Array.from(rows) as unknown as ChatHandoffTaskSummary[];
+  let stoppedIssueIds = new Set<string>();
+  if (includeAttention && summaries.length) {
+    const stopped = await db.execute(sql`with recursive ancestry as (
+      select id as root_id, id, parent_id, origin_id from issues where company_id = ${companyId}
+        and id in (${sql.join(summaries.map(row => sql`${row.issueId}::uuid`), sql`,`)})
+      union select a.root_id, i.id, i.parent_id, i.origin_id from ancestry a join issues i on i.id = a.parent_id
+        and i.company_id = ${companyId}
+    ) select distinct a.root_id as id from ancestry a where
+      exists (select 1 from issue_tree_holds h where h.company_id = ${companyId} and h.root_issue_id = a.id and h.mode = 'pause' and h.status = 'active')
+      or exists (select 1 from workflow_runs w where w.company_id = ${companyId} and w.status in ('paused','waiting_human','cancelled')
+        and (w.issue_id = a.root_id or w.id::text = a.origin_id))`);
+    stoppedIssueIds = new Set(Array.from(stopped).map(row => String(row.id)));
+  }
+  const attention = includeAttention && summaries.length ? await executiveProxyAttentionForIssues(db, companyId, summaries.map(row => row.issueId), stoppedIssueIds) : new Map();
+  return summaries.map(row => ({ ...row, updatedAt: new Date(row.updatedAt), completedAt: row.completedAt ? new Date(row.completedAt) : null, handoffCreatedAt: new Date(row.handoffCreatedAt), proxyAttention: attention.get(row.issueId) ?? null }));
+}
+
+/** Store a link to the original incident, never a second actionable copy of it. */
+export async function recordChatEscalation(tx: Connection, input: {
+  companyId: string; issueId: string; eventId: string; summary: string; attempts?: number;
+}) {
+  const ancestors = await tx.execute(sql`with recursive ancestry as (
+    select id, parent_id from issues where id = ${input.issueId} and company_id = ${input.companyId}
+    union select i.id, i.parent_id from issues i join ancestry a on i.id = a.parent_id where i.company_id = ${input.companyId}
+  ) select distinct h.conversation_id as id from ancestry a join chat_task_handoffs h on h.task_id = a.id
+    and h.company_id = ${input.companyId}`);
+  for (const audience of ancestors) {
+    const [source] = await tx.select().from(issues).where(and(eq(issues.id, String(audience.id)), eq(issues.companyId, input.companyId))).for("update");
+    if (!source?.conversationUserId) continue;
+    const inserted = await tx.insert(issueComments).values({ companyId: input.companyId, issueId: source.id,
+      authorType: "system", authorUserId: "system:chat-lifecycle",
+      clientRequestId: `chat-l2:${input.eventId}`, conversationSessionGeneration: source.conversationSessionGeneration,
+      body: `L2 · Human decision required\n\n${input.summary}\n${input.attempts === undefined ? '' : `Proxy attempts: ${input.attempts}\n`}\n[Open original task and decision](/issues/${input.issueId}). Resolve or archive the original item; this notice is a reference.`,
+    }).onConflictDoNothing().returning({ id: issueComments.id });
+    if (!inserted.length) continue;
+    await tx.update(issues).set({ updatedAt: new Date() }).where(eq(issues.id, source.id));
+  }
 }

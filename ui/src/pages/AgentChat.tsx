@@ -1,5 +1,8 @@
+import { ChatHandoffTracker } from "@/components/ChatHandoffTracker";
+import { issuesApi } from "@/api/issues";
+import { Input } from "@/components/ui/input";
 import { uiText, useUiLocale } from "@/i18n/ui";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentChatsApi } from "@/api/agentChats";
 import { agentsApi } from "@/api/agents";
@@ -8,14 +11,19 @@ import { useCompany } from "@/context/CompanyContext";
 import { useAgentChatEnabled } from "@/hooks/useAgentChatEnabled";
 import { recordAgentChatVisit } from "@/lib/recent-agent-chats";
 import { queryKeys } from "@/lib/queryKeys";
-import { useParams } from "@/lib/router";
+import { useParams, useNavigate } from "@/lib/router";
 import { agentRouteRef } from "@/lib/utils";
 import { TaskDetailSurface } from "./IssueDetail";
 import { isUuidLike, type Issue } from "@paperclipai/shared";
 
 export function AgentChat() {
   useUiLocale();
-  const { agentRef = "" } = useParams<{ agentRef: string }>();
+  const { agentRef = "", chatId } = useParams<{ agentRef: string; chatId: string }>();
+  const navigate = useNavigate();
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState("");
+  const [titleError, setTitleError] = useState<string | null>(null);
+  useEffect(() => { setEditing(false); setTitleError(null); }, [agentRef, chatId]);
   const { selectedCompanyId } = useCompany();
   const { enabled, loaded } = useAgentChatEnabled();
   const client = useQueryClient();
@@ -39,16 +47,16 @@ export function AgentChat() {
     enabled: enabled && !!selectedCompanyId && agents.isSuccess && !rosterAgent && isUuidLike(agentRef),
   });
   const agent = rosterAgent ?? (historyAgent.data?.companyId === selectedCompanyId ? historyAgent.data : undefined);
-  const chatKey = queryKeys.agentChats.detail(selectedCompanyId, userId, agent?.id);
+  const chatKey = chatId ? ["agent-chat-thread", selectedCompanyId, userId, chatId] : queryKeys.agentChats.detail(selectedCompanyId, userId, agent?.id);
   const chat = useQuery({
     queryKey: chatKey,
-    queryFn: () => agentChatsApi.get(selectedCompanyId!, agent!.id),
-    enabled: enabled && !!agent && session.isFetched,
+    queryFn: () => chatId ? agentChatsApi.getThread(selectedCompanyId!, chatId) : agentChatsApi.get(selectedCompanyId!, agent!.id),
+    enabled: enabled && !!agent && session.isFetched && (!chatId || isUuidLike(chatId)),
   });
   const creating = useRef<Promise<Issue> | null>(null);
   useEffect(() => {
     creating.current = null;
-  }, [selectedCompanyId, userId, agent?.id]);
+  }, [selectedCompanyId, userId, agent?.id, chatId]);
   useEffect(() => {
     if (enabled && agent && session.isSuccess && chat.isSuccess)
       recordAgentChatVisit(agent.companyId, userId, agent.id, chat.data?.id ?? null);
@@ -64,13 +72,14 @@ export function AgentChat() {
       const issue = await promise;
       client.setQueryData(queryKeys.issues.detail(issue.id), issue);
       client.setQueryData(chatKey, issue);
+      navigate(`/chats/${encodeURIComponent(agentRouteRef(agent))}/${issue.id}`, { replace: true });
       void client.invalidateQueries({ queryKey: queryKeys.agentChats.list(selectedCompanyId, userId) });
       return issue;
     } catch (error) {
       creating.current = null;
       throw error;
     }
-  }, [agent, selectedCompanyId, chat.data, client, userId]);
+  }, [agent, selectedCompanyId, chat.data, client, userId, chatKey, navigate]);
   if (!loaded || agents.isPending || session.isPending || historyAgent.isFetching && !agent)
     return (
       <p className="text-sm text-muted-foreground">{uiText("Loading conversation…")}</p>
@@ -87,14 +96,28 @@ export function AgentChat() {
     );
   if (!agent)
     return <p className="text-sm text-destructive">{uiText("Agent not found.")}</p>;
+  if (chatId && !isUuidLike(chatId)) return <p className="text-sm text-destructive">{uiText("Conversation not found.")}</p>;
   if (chat.isPending)
     return (
       <p className="text-sm text-muted-foreground">{uiText("Loading conversation…")}</p>
     );
+  if (chat.data && chat.data.conversationAgentId !== agent.id) return <p className="text-sm text-destructive">{uiText("Conversation not found.")}</p>;
   return (
-    <TaskDetailSurface
-      key={`${agent.id}:${userId}`}
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 items-center gap-2 px-3 py-2">
+        {editing ? <Input autoFocus aria-label={uiText("Topic title")} defaultValue={title} onChange={event => setTitle(event.target.value)} onKeyDown={async event => {
+          if (event.key === "Escape") setEditing(false);
+          if (event.key === "Enter" && title.trim() && chat.data) {
+            try { const updated = await issuesApi.update(chat.data.id, { title: title.trim() }); client.setQueryData(chatKey, updated); await client.invalidateQueries({ queryKey: queryKeys.agentChats.list(selectedCompanyId, userId) }); setEditing(false); setTitleError(null); } catch (error) { setTitleError((error as Error).message); }
+          }
+        }} /> : <button type="button" disabled={!chat.data} aria-label={uiText("Rename topic")} onClick={() => { setTitle(chat.data?.title ?? ""); setEditing(true); }} className="truncate text-sm font-medium">{chat.data?.title ?? uiText("New topic")}</button>}
+        {titleError && <p role="alert" className="text-sm text-destructive">{titleError}</p>}
+      <ChatHandoffTracker key={chat.data?.id ?? "draft"} chatId={chat.data?.id} companyId={agent.companyId} userId={userId} />
+      </div>
+      <TaskDetailSurface
+      key={`${agent.id}:${userId}:${chat.data?.id ?? "draft"}`}
       conversation={{ agent, issue: chat.data ?? null, ensureIssue }}
     />
+    </div>
   );
 }

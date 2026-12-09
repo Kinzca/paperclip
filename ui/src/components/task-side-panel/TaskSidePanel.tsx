@@ -15,6 +15,7 @@ import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   isArtifactReviewDocumentKey,
+  isUuidLike,
   type Issue,
   type IssueDocument,
 } from "@paperclipai/shared";
@@ -235,7 +236,13 @@ function useTaskSidePanelFileRouting() {
   };
 }
 
-export function TaskSidePanel({
+export function TaskSidePanel(props: TaskSidePanelProps) {
+  useUiLocale();
+  if (props.issue.conversationAgentId && !isUuidLike(props.issue.id)) return <p className="p-4 text-sm text-muted-foreground">{uiText("Send your first message and delegate work to track tasks and worktrees here.")}</p>;
+  return <PersistedTaskSidePanel {...props} />;
+}
+
+function PersistedTaskSidePanel({
   openBrowserId,
   onBrowserOpened,
   issue,

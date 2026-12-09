@@ -108,4 +108,22 @@ describe("SidebarContext", () => {
 
     expect(capturedValue?.sidebarOpen).toBe(!initial);
   });
+  it("persists both sidebars independently and ignores Cmd+B in inputs", () => {
+    active = renderProvider();
+    act(() => capturedValue?.toggleChatSidebar());
+    expect(capturedValue?.sidebarOpen).toBe(true);
+    expect(capturedValue?.chatSidebarOpen).toBe(false);
+    act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", metaKey: true })));
+    expect(capturedValue?.sidebarOpen).toBe(false);
+    expect(localStorage.getItem("paperclip.sidebar.open")).toBe("0");
+    expect(localStorage.getItem("paperclip.chat-sidebar.open")).toBe("0");
+    const input = document.createElement("input"); document.body.append(input);
+    act(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, bubbles: true })));
+    expect(capturedValue?.sidebarOpen).toBe(false);
+    input.remove();
+    act(() => active!.root.unmount()); active.host.remove(); active = renderProvider();
+    expect(capturedValue?.sidebarOpen).toBe(false);
+    expect(capturedValue?.chatSidebarOpen).toBe(false);
+  });
+
 });

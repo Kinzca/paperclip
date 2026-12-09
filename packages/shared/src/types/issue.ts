@@ -1716,3 +1716,28 @@ export interface IssueAttachment {
   openPath?: string;
   downloadPath?: string;
 }
+
+/** Read-only projection; actions and acceptance use the original issue endpoints. */
+export interface ChatHandoffTaskSummary {
+  issueId: string;
+  identifier: string | null;
+  title: string;
+  status: IssueStatus;
+  priority: IssuePriority;
+  assigneeAgentId: string | null;
+  updatedAt: Date;
+  completedAt: Date | null;
+  parentId: string | null;
+  projectId: string | null;
+  projectName: string | null;
+  subtaskDoneCount: number;
+  subtaskTotalCount: number;
+  isLive: boolean;
+  liveDescendantCount: number;
+  executionWorkspaceId: string | null;
+  workspaceBranch: string | null;
+  workspaceCwd: string | null;
+  deliverableCounts: { documents: number; attachments: number; workProducts: number; total: number };
+  proxyAttention: ExecutiveProxyAttention | null;
+  handoffCreatedAt: Date;
+}
