@@ -288,6 +288,13 @@ describe("TaskSidePanel", () => {
       .toEqual(["agent-tasks"]);
   });
 
+  it("keeps the workbench scoped to the current topic", async () => {
+    await render(panel({ issue: issue({ conversationAgentId: "agent-1" }), conversationScope: "topic" }));
+    expect(container.textContent).not.toContain("Agent tasks agent-1");
+    expect(container.querySelector('[data-tab-id="agent-tasks"]')).toBeNull();
+    expect(container.textContent).toContain("Artifacts");
+  });
+
   it("offers the agent's artifacts from the + launcher in an agent chat", async () => {
     await render(panel({ issue: issue({ conversationAgentId: "agent-1" }), streamlinedTabs: true }));
     await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Open a new tab"]')?.click());

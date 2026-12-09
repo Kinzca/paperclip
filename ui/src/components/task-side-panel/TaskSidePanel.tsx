@@ -96,6 +96,7 @@ export interface TaskSidePanelProps {
   openBrowserId?: string | null;
   onBrowserOpened?: () => void;
   accountScope: string;
+  conversationScope?: "agent" | "topic";
   childIssues?: Issue[];
   issueLinkState?: unknown;
   onAddSubIssue?: () => void;
@@ -247,6 +248,7 @@ function PersistedTaskSidePanel({
   onBrowserOpened,
   issue,
   accountScope,
+  conversationScope = "agent",
   childIssues = [],
   issueLinkState,
   onAddSubIssue,
@@ -280,7 +282,7 @@ function PersistedTaskSidePanel({
   // agent-scoped ones — the agent's tasks lead, and Artifacts lists the
   // agent's output. With the flag off a chat keeps the issue's own panels.
   const { enabled: agentChatEnabled } = useAgentChatEnabled();
-  const conversationAgentId = agentChatEnabled ? issue.conversationAgentId ?? null : null;
+  const conversationAgentId = agentChatEnabled && conversationScope === "agent" ? issue.conversationAgentId ?? null : null;
   const showRelatedTasks = showSubtasksTab && !conversationAgentId;
   const viewer = useTaskSidePanelFileRouting();
   const { data: documentsData } = useIssueDocuments(issue.id);

@@ -86,8 +86,8 @@ const RESERVED_APP_SUBPATHS = new Set([
 export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
   useUiLocale();
   const {
+    setChatRoute,
     chatSidebarOpen,
-    toggleChatSidebar,
     sidebarOpen,
     setSidebarOpen,
     toggleSidebar,
@@ -130,6 +130,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
   const isTaskDetailRoute = shellRoute.isTaskDetail;
   const { enabled: agentChatEnabled } = useAgentChatEnabled();
   const isAgentChatRoute = agentChatEnabled && companyPathSegments[0]?.toLowerCase() === "chats";
+  useEffect(() => { setChatRoute?.(isAgentChatRoute); return () => setChatRoute?.(false); }, [isAgentChatRoute, setChatRoute]);
   // Chat keeps its header beside the agent sidebar, including before an agent is selected.
   const useStreamlinedTaskDetailShell = streamlinedUiEnabled && (isTaskDetailRoute || isAgentChatRoute);
   const isToolsRoute = companyPathSegments[0]?.toLowerCase() === "tools";
@@ -630,6 +631,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
           </div>
         ) : (
           <SidebarShell
+            compactRail={isAgentChatRoute}
             open={sidebarOpen}
             collapsed={replacesPrimarySidebar ? false : collapsed}
             peeking={replacesPrimarySidebar ? false : peeking}
@@ -654,15 +656,14 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
         )}
 
         {!isMobile && showsAdjacentSecondarySidebar && !keepsPrimarySidebar && (!isAgentChatRoute || chatSidebarOpen) ? (
-          <SecondarySidebar className="w-60 shrink-0">
+          <SecondarySidebar className={isAgentChatRoute ? "chat-conversations-column shrink-0" : "w-60 shrink-0"}>
             {secondarySidebar}
           </SecondarySidebar>
         ) : null}
 
         <div className={cn("flex min-w-0 flex-col", isMobile ? "w-full" : "h-full flex-1")}>
-          {!isMobile && <div className="flex shrink-0 items-center gap-2 px-3 py-1">
+          {!isMobile && !isAgentChatRoute && <div className="flex shrink-0 items-center gap-2 px-3 py-1">
             <button type="button" onClick={toggleSidebar} aria-label={uiText(sidebarOpen ? "Collapse main sidebar" : "Expand main sidebar")} className="rounded-md px-2 py-1 text-sm hover:bg-accent">{sidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}</button>
-            {isAgentChatRoute && <button type="button" onClick={toggleChatSidebar} aria-label={uiText(chatSidebarOpen ? "Collapse chat sidebar" : "Expand chat sidebar")} className="rounded-md px-2 py-1 text-sm hover:bg-accent">{chatSidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}</button>}
           </div>}
 
           <div
@@ -684,12 +685,12 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
             !isMobile && useStreamlinedTaskDetailShell && "streamlined-task-detail-surface",
           )}>
             {!isMobile && keepsPrimarySidebar && (!isAgentChatRoute || chatSidebarOpen) ? (
-              <SecondarySidebar className="w-60 shrink-0 bg-background">
+              <SecondarySidebar className={isAgentChatRoute ? "chat-conversations-column shrink-0" : "w-60 shrink-0 bg-background"}>
                 {secondarySidebar}
               </SecondarySidebar>
             ) : null}
             <div className={cn(!isMobile && useStreamlinedTaskDetailShell ? "flex min-w-0 flex-1 flex-col" : "contents")}>
-              {!isMobile && useStreamlinedTaskDetailShell ? (
+              {!isMobile && useStreamlinedTaskDetailShell && !isAgentChatRoute ? (
                 <>
                   <StandaloneBrowserControls mobile={false} />
                   <BreadcrumbBar taskDetailLayout />

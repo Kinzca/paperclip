@@ -127,6 +127,18 @@ export function Sidebar({ children }: { children?: ReactNode }) {
     companyPrefix: selectedCompany?.issuePrefix ?? null,
   };
 
+  if (rail) return <aside className="chat-primary-rail flex h-full flex-col bg-sidebar">
+    <div className="flex h-14 items-center justify-center"><SidebarCompanyMenu /></div>
+    <nav className="flex flex-1 flex-col gap-2 py-3">
+      <SidebarNavItem to="/inbox" label={uiText("Inbox")} icon={Inbox} badge={inboxBadge.inbox} badgeTone="danger" />
+      <SidebarNavItem to="/chats" label={uiText("Chat")} icon={MessageCircle} />
+      <SidebarNavItem to="/issues" label={uiText("Tasks")} icon={CircleCheck} />
+      <SidebarNavItem to="/projects" label={uiText("Projects")} icon={FolderOpen} />
+      <SidebarNavItem to="/routines" label={uiText("Routines")} icon={Repeat} />
+      <SidebarNavItem to="/agents" label={uiText("Agents")} icon={Users} />
+    </nav>
+    <SidebarNavItem to="/company/settings" label={uiText("Settings")} icon={Settings} />
+  </aside>;
   return (
     <aside
       className={cn(

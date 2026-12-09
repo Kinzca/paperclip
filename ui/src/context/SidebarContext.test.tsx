@@ -126,4 +126,20 @@ describe("SidebarContext", () => {
     expect(capturedValue?.chatSidebarOpen).toBe(false);
   });
 
+  it("defaults Chat to a rail and cycles independently from other routes", () => {
+    active = renderProvider();
+    act(() => capturedValue?.setChatRoute(true));
+    expect(capturedValue?.collapsed).toBe(true);
+    expect(capturedValue?.sidebarOpen).toBe(true);
+    act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true })));
+    expect(capturedValue?.sidebarOpen).toBe(false);
+    act(() => capturedValue?.toggleSidebar());
+    expect(capturedValue?.sidebarOpen).toBe(true);
+    expect(capturedValue?.collapsed).toBe(false);
+    act(() => capturedValue?.toggleSidebar());
+    expect(capturedValue?.collapsed).toBe(true);
+    act(() => capturedValue?.setChatRoute(false));
+    expect(capturedValue?.collapsed).toBe(false);
+    expect(capturedValue?.sidebarOpen).toBe(true);
+  });
 });

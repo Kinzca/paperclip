@@ -7583,6 +7583,7 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
     <FileViewerProvider issueId={conversation && !conversation.issue ? "" : issue.id} enabled={fileViewerEnabled}>
       <TextAttachmentContext.Provider value={taskChatShellEnabled ? handleOpenTextAttachment : null}><IssueGalleryContext.Provider value={openIssueGallery}>
         <div
+          data-agent-conversation={conversation ? "" : undefined}
           data-task-chat-shell={taskChatShellEnabled ? "" : undefined}
           className={
             taskChatShellEnabled
@@ -8045,7 +8046,7 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
                   onRefreshLatestComments={refetchLatestComments}
                   composerRef={commentComposerRef}
                   composerAccessory={
-                    hasVisibleMonitorSurface(issue) ? (
+                    conversation ? <div className="chat-composer-context flex items-center gap-2 rounded-t-2xl bg-muted/60 px-4 py-2 text-xs text-muted-foreground"><span className="font-medium text-foreground">{conversation.agent.name}</span><span>·</span><span className="truncate">{companies.find(company => company.id === issue.companyId)?.name}</span><span className="ml-auto">{uiText(issue.proxyAttention ? "Proxy handling" : "Agent hosted")}</span></div> : hasVisibleMonitorSurface(issue) ? (
                       <IssueMonitorComposerStrip
                         issue={issue}
                         workProducts={workProducts}

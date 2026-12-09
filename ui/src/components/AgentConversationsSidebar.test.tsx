@@ -13,14 +13,15 @@ vi.mock("@/hooks/useAgentChatNavigation", () => ({ useAgentChatNavigation: () =>
 vi.mock("@/api/agentChats", () => ({ agentChatsApi: { createThread: state.create } }));
 vi.mock("@/api/issues", () => ({ issuesApi: { update: state.update, archiveFromInbox: state.archive, unarchiveFromInbox: state.restore } }));
 let root: Root; let container: HTMLDivElement; let client: QueryClient;
-async function click(text: string) { await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === text)!.click()); }
+async function click(text: string) { await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === text || button.getAttribute("aria-label") === text)!.click()); }
 beforeEach(async () => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); state.pathname = "/A/chats/alice"; state.create.mockResolvedValue({ id: "three" }); client = new QueryClient(); container = document.createElement("div"); document.body.append(container); root = createRoot(container); await act(async () => root.render(<QueryClientProvider client={client}><AgentConversationsSidebar /></QueryClientProvider>)); });
 afterEach(async () => { await act(async () => root.unmount()); client.clear(); container.remove(); vi.unstubAllGlobals(); });
 it("lists independent topics and creates another for the same agent", async () => { expect(container.textContent).toContain("one"); expect(container.textContent).toContain("two"); await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="New topic"]')!.click()); expect(state.create).toHaveBeenCalledWith("company-a", "alice", {}); expect(state.navigate).toHaveBeenCalledWith("/chats/alice/three"); });
-it("folds colleagues and archives by default and supports direct chat", async () => { expect([...container.querySelectorAll("details")].every(details => !details.open)).toBe(true); await click("bob"); expect(state.navigate).toHaveBeenCalledWith("/chats/bob"); });
-it("renames, archives and restores topics", async () => { await click("Rename topic"); await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))); expect(state.update).toHaveBeenCalledWith("one", { title: "one" }); await click("Archive topic"); expect(state.archive).toHaveBeenCalledWith("one"); await click("Restore topic"); expect(state.restore).toHaveBeenCalledWith("old"); });
+it("keeps colleagues in a searchable dropdown and hides archives by default", async () => { expect(container.textContent).not.toContain("old"); expect(container.textContent).not.toContain("bob"); await click("alice"); await click("bob"); expect(state.navigate).toHaveBeenCalledWith("/chats/bob"); });
+it("renames, archives and restores topics", async () => { await click("Rename topic"); await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))); expect(state.update).toHaveBeenCalledWith("one", { title: "one" }); await click("Archive topic"); expect(state.archive).toHaveBeenCalledWith("one"); await click("Show archived topics"); await click("Restore topic"); expect(state.restore).toHaveBeenCalledWith("old"); });
 
 it("searches all colleagues while their group remains folded", async () => {
+  await click("alice");
   const input = container.querySelector<HTMLInputElement>('[aria-label="Find an agent"]')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "bob");
@@ -40,4 +41,17 @@ it("does not navigate back when an old create request finishes after switching a
   await act(async () => root.render(<QueryClientProvider client={client}><AgentConversationsSidebar /></QueryClientProvider>));
   await act(async () => resolve({ id: "late-topic" }));
   expect(state.navigate).not.toHaveBeenCalled();
+});
+
+
+it("reveals topic search on demand and filters the topic list", async () => {
+  expect(container.querySelector('[aria-label="Search topics"][placeholder]')).toBeNull();
+  await click("Search topics");
+  const input = container.querySelector<HTMLInputElement>('input[aria-label="Search topics"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "two");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(container.textContent).toContain("two");
+  expect(container.textContent).not.toContain("one");
 });

@@ -9,6 +9,7 @@ import {
 } from "react";
 
 interface SidebarContextValue {
+  setChatRoute: (active: boolean) => void;
   // Desktop navigation visibility is persisted independently from chat navigation.
   sidebarOpen: boolean;
   chatSidebarOpen: boolean;
@@ -20,9 +21,9 @@ interface SidebarContextValue {
   collapsed: boolean;
   setCollapsed: (next: boolean) => void;
   toggleCollapsed: () => void;
-  // Retained compatibility value; always false now that the rail is retired.
+  // Legacy lock remains disabled; Chat owns its independent navigation state.
   collapseLocked: boolean;
-  // Retained compatibility value; the retired rail can no longer peek.
+  // Chat rail stays compact until explicitly expanded.
   peeking: boolean;
   setPeeking: (next: boolean) => void;
   // Legacy requests remain observable without affecting the global nav.
@@ -41,6 +42,15 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
   const [isMobile, setIsMobile] = useState(() => window.innerWidth < MOBILE_BREAKPOINT);
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= MOBILE_BREAKPOINT && localStorage.getItem("paperclip.sidebar.open") !== "0");
 
+  const [chatRoute, setChatRoute] = useState(false);
+  const [chatNav, setChatNav] = useState(() => localStorage.getItem("paperclip.chat-nav") ?? "rail");
+  const collapsed = !isMobile && chatRoute && chatNav === "rail";
+  const visible = !isMobile && chatRoute ? chatNav !== "hidden" : sidebarOpen;
+  const toggleSidebar = useCallback(() => {
+    if (!isMobile && chatRoute) setChatNav(value => value === "expanded" ? "rail" : value === "rail" ? "hidden" : "expanded");
+    else setSidebarOpen(value => !value);
+  }, [chatRoute, isMobile]);
+  useEffect(() => { localStorage.setItem("paperclip.chat-nav", chatNav); }, [chatNav]);
   const [chatSidebarOpen, setChatSidebarOpen] = useState(() => localStorage.getItem("paperclip.chat-sidebar.open") !== "0");
   const toggleChatSidebar = useCallback(() => setChatSidebarOpen(value => !value), []);
   useEffect(() => { localStorage.setItem("paperclip.chat-sidebar.open", chatSidebarOpen ? "1" : "0"); }, [chatSidebarOpen]);
@@ -51,11 +61,11 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
       if (event.defaultPrevented || event.repeat || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "b" || event.altKey || event.shiftKey) return;
       if (target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=textbox]")) return;
       event.preventDefault();
-      setSidebarOpen(value => !value);
+      toggleSidebar();
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, []);
+  }, [toggleSidebar]);
   const [routeRequestsCollapsed, setRouteRequestsCollapsed] = useState(false);
   const [forceCollapsed, setForceCollapsed] = useState(false);
 
@@ -69,22 +79,19 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
     return () => mql.removeEventListener("change", onChange);
   }, []);
 
-  // The icon rail has been retired. Keep the old API inert so routes and
-  // plugins compiled against it cannot collapse the global navigation.
-  const collapsed = false;
+  // Keep legacy requests inert so other routes and plugins retain their layout.
   const collapseLocked = false;
   const peeking = false;
   const setCollapsed = useCallback((_next: boolean) => {}, []);
   const toggleCollapsed = useCallback(() => {}, []);
   const setPeeking = useCallback((_next: boolean) => {}, []);
 
-  const toggleSidebar = useCallback(() => setSidebarOpen((v) => !v), []);
-
   const value = useMemo<SidebarContextValue>(
     () => ({
       chatSidebarOpen,
       toggleChatSidebar,
-      sidebarOpen,
+      sidebarOpen: visible,
+      setChatRoute,
       setSidebarOpen,
       toggleSidebar,
       isMobile,
@@ -102,7 +109,7 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
     [
       chatSidebarOpen,
       toggleChatSidebar,
-      sidebarOpen,
+      visible,
       setSidebarOpen,
       toggleSidebar,
       isMobile,

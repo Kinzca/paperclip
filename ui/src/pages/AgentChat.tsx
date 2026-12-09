@@ -1,3 +1,7 @@
+import { TaskSidePanel } from "@/components/task-side-panel";
+import { useDialogActions } from "@/context/DialogContext";
+import { Folder, PanelLeftOpen, PanelLeftClose } from "lucide-react";
+import { useSidebar } from "@/context/SidebarContext";
 import { ChatHandoffTracker } from "@/components/ChatHandoffTracker";
 import { issuesApi } from "@/api/issues";
 import { Input } from "@/components/ui/input";
@@ -20,10 +24,13 @@ export function AgentChat() {
   useUiLocale();
   const { agentRef = "", chatId } = useParams<{ agentRef: string; chatId: string }>();
   const navigate = useNavigate();
+  const { openNewIssue } = useDialogActions();
+  const { chatSidebarOpen, toggleChatSidebar, sidebarOpen, toggleSidebar, isMobile } = useSidebar();
+  const [panelSize, setPanelSize] = useState("closed");
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
   const [titleError, setTitleError] = useState<string | null>(null);
-  useEffect(() => { setEditing(false); setTitleError(null); }, [agentRef, chatId]);
+  useEffect(() => { setEditing(false); setTitleError(null); setPanelSize("closed"); }, [agentRef, chatId]);
   const { selectedCompanyId } = useCompany();
   const { enabled, loaded } = useAgentChatEnabled();
   const client = useQueryClient();
@@ -103,8 +110,12 @@ export function AgentChat() {
     );
   if (chat.data && chat.data.conversationAgentId !== agent.id) return <p className="text-sm text-destructive">{uiText("Conversation not found.")}</p>;
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-2 px-3 py-2">
+    <div data-workbench={panelSize} className="agent-chat-desktop relative flex h-full min-h-0 min-w-0 flex-col">
+      <div className="flex h-14 shrink-0 items-center gap-2 px-4"
+      >
+        {!isMobile && <button type="button" title={uiText("Toggle main sidebar")} aria-label={uiText("Toggle main sidebar")} onClick={toggleSidebar} className="rounded-lg p-2 text-muted-foreground hover:bg-accent">{sidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}</button>}
+        {!chatSidebarOpen && <button type="button" title={uiText("Expand chat sidebar")} aria-label={uiText("Expand chat sidebar")} onClick={toggleChatSidebar} className="rounded-lg p-2 text-muted-foreground hover:bg-accent"><PanelLeftOpen className="size-4" /></button>}
+        <Folder className="size-4 shrink-0 text-muted-foreground" />
         {editing ? <Input autoFocus aria-label={uiText("Topic title")} defaultValue={title} onChange={event => setTitle(event.target.value)} onKeyDown={async event => {
           if (event.key === "Escape") setEditing(false);
           if (event.key === "Enter" && title.trim() && chat.data) {
@@ -112,12 +123,14 @@ export function AgentChat() {
           }
         }} /> : <button type="button" disabled={!chat.data} aria-label={uiText("Rename topic")} onClick={() => { setTitle(chat.data?.title ?? ""); setEditing(true); }} className="truncate text-sm font-medium">{chat.data?.title ?? uiText("New topic")}</button>}
         {titleError && <p role="alert" className="text-sm text-destructive">{titleError}</p>}
-      <ChatHandoffTracker key={chat.data?.id ?? "draft"} chatId={chat.data?.id} companyId={agent.companyId} userId={userId} />
+      <ChatHandoffTracker key={chat.data?.id ?? "draft"} chatId={chat.data?.id} companyId={agent.companyId} userId={userId} onPanelChange={setPanelSize} onNewTask={openNewIssue} details={chat.data ? <TaskSidePanel conversationScope="topic" issue={chat.data} accountScope={userId ?? "anonymous"} inline streamlinedTabs fileTabsEnabled onUpdate={async data => { const updated = await issuesApi.update(chat.data!.id, data); client.setQueryData(chatKey, updated); await client.invalidateQueries({ queryKey: queryKeys.issues.detail(updated.id) }); }} /> : <p className="p-4 text-sm text-muted-foreground">{uiText("Send your first message and delegate work to track tasks and worktrees here.")}</p>} />
       </div>
+      <div className="min-h-0 flex-1">
       <TaskDetailSurface
       key={`${agent.id}:${userId}:${chat.data?.id ?? "draft"}`}
       conversation={{ agent, issue: chat.data ?? null, ensureIssue }}
     />
+      </div>
     </div>
   );
 }

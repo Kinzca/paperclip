@@ -60,6 +60,7 @@ type SidebarShellProps = {
   open: boolean;
   /** Pinned collapsed (rail) mode. Desktop-only; the caller gates this. */
   collapsed?: boolean;
+  compactRail?: boolean;
   /** Ephemeral hover/focus peek. Only meaningful while collapsed. */
   peeking?: boolean;
   resizable?: boolean;
@@ -93,6 +94,7 @@ export function SidebarShell({
   children,
   open,
   collapsed = false,
+  compactRail = false,
   peeking = false,
   resizable = false,
   storageKey = "paperclip.sidebar.width",
@@ -125,12 +127,12 @@ export function SidebarShell({
   const canResize = resizable && open && !collapsed;
 
   const reservedStyle = useMemo(
-    () => ({ width: `${reservedWidth}px` }),
-    [reservedWidth],
+    () => ({ width: open && collapsed && compactRail ? "var(--chat-rail-width)" : `${reservedWidth}px` }),
+    [reservedWidth, open, collapsed, compactRail],
   );
   const panelStyle = useMemo(
-    () => ({ width: `${panelWidth}px` }),
-    [panelWidth],
+    () => ({ width: open && collapsed && !peeking && compactRail ? "var(--chat-rail-width)" : `${panelWidth}px` }),
+    [panelWidth, open, collapsed, peeking, compactRail],
   );
 
   const commitWidth = useCallback(

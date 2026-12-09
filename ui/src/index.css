@@ -3500,3 +3500,44 @@ span.paperclip-mention-chip[data-mention-kind="external-object"] {
 @media (prefers-reduced-motion: reduce) {
   .cleanup-feedback-enter, .cleanup-progress-sweep { animation: none; }
 }
+
+/* Desktop agent conversations: values stay in the shared token layer. */
+:root {
+  --chat-rail-width: 52px;
+  --chat-navigation-width: 248px;
+  --chat-reading-width: 48rem;
+  --chat-workbench-width: 400px;
+  --chat-workbench-wide-width: 560px;
+  --chat-welcome-height: 22rem;
+}
+.chat-conversations-column { width: var(--chat-navigation-width); }
+.chat-primary-rail a { margin-inline: calc(var(--spacing) * 2); padding-inline: calc(var(--spacing) * 2); }
+.chat-primary-rail > div { padding-inline: calc(var(--spacing) * 2); }
+.agent-chat-desktop { transition: padding-right var(--motion-duration-base) var(--motion-ease-standard); }
+.agent-chat-desktop[data-workbench="normal"] { padding-right: var(--chat-workbench-width); }
+.agent-chat-desktop[data-workbench="wide"] { padding-right: var(--chat-workbench-wide-width); }
+.chat-workbench { width: var(--chat-workbench-width); max-width: 100%; }
+.chat-workbench-wide { width: var(--chat-workbench-wide-width); }
+[data-agent-conversation] { --tc-shell-max-w: var(--chat-reading-width); }
+[data-agent-conversation] [data-testid="task-chat-composer-dock"] {
+  padding-inline: calc(var(--spacing) * 4);
+  padding-bottom: calc(var(--spacing) * 5);
+}
+[data-agent-conversation] .paperclip-task-chat-composer {
+  border-radius: var(--radius-2xl);
+  background: var(--muted);
+  border-color: transparent;
+}
+[data-agent-conversation] .chat-composer-context { margin-bottom: calc(var(--spacing) * -2); padding-bottom: calc(var(--spacing) * 4); }
+.chat-welcome { min-height: var(--chat-welcome-height); }
+@media (max-width: 1100px) {
+  .agent-chat-desktop[data-workbench] { padding-right: 0; }
+  .chat-workbench { box-shadow: var(--shadow-profile-popover); }
+}
+@media (prefers-reduced-motion: reduce) { .agent-chat-desktop { transition: none; } }
+
+[data-agent-conversation] [data-testid="task-chat-human-bubble"][class~="bg-(--liveness-blue)"] {
+  background: var(--accent);
+  color: var(--foreground);
+  border-radius: var(--radius-2xl);
+}

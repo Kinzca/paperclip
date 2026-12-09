@@ -2965,6 +2965,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
               !isMobile && "min-h-0 flex-1",
               isMobile && !historyRevealed && "task-chat-history-pending",
             )}
+            data-conversation-mode={conversationMode ? "" : undefined}
             data-testid="task-chat-thread"
           >
             <div
@@ -3012,7 +3013,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                 {items.length === 0 && !tailRunId ? (
                   <div
                     className={
-                      isMobile ? undefined : "min-h-0 flex-1 overflow-y-auto"
+                      cn(!isMobile && "min-h-0 flex-1 overflow-y-auto", conversationMode && "flex flex-col")
                     }
                   >
                     {threadHeaderWithBlockers ? (
@@ -3027,9 +3028,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                         {threadHeaderWithBlockers}
                       </div>
                     ) : null}
-                    <div className="px-3 py-10 text-center text-sm text-muted-foreground">
-                      {emptyMessage}
-                    </div>
+                    {conversationMode ? <div className="chat-welcome flex flex-1 flex-col items-center justify-center gap-6 px-6 py-10 text-center"><span className="flex size-14 items-center justify-center rounded-2xl bg-muted/40 text-2xl text-muted-foreground" aria-hidden>✳</span><h2 className="text-2xl font-medium tracking-tight">{uiText("What would you like {{agentName}} to move forward today?", { agentName: agentMap?.get(issueAssigneeAgentId ?? "")?.name ?? uiText("your agent") })}</h2><p className="text-sm text-muted-foreground">{uiText("Share a goal, explore an idea, or delegate the next step.")}</p></div> : <div className="px-3 py-10 text-center text-sm text-muted-foreground">{emptyMessage}</div>}
                     {bottomBlockerLinks ? (
                       <div
                         className={cn(

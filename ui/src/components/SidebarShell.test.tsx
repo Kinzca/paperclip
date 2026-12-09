@@ -168,6 +168,12 @@ describe("SidebarShell", () => {
     expect(handle()).toBeNull();
   });
 
+  it("uses the token width only for the compact Chat rail", () => {
+    act(() => root.render(<SidebarShell open collapsed compactRail><div>Chat</div></SidebarShell>));
+    expect(spacer().style.width).toBe("var(--chat-rail-width)");
+    expect(panel().style.width).toBe("var(--chat-rail-width)");
+  });
+
   it("hides all sidebar width when closed, even if pinned collapsed", () => {
     window.localStorage.setItem("test.sidebar.width", "320");
 
