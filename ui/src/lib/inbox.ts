@@ -1,5 +1,6 @@
 import { isHeartbeatRunVisibleInMine } from "@paperclipai/shared";
 import type {
+  ExecutiveProxyConfig,
   Approval,
   DashboardSummary,
   HeartbeatRun,
@@ -1290,7 +1291,11 @@ export function buildInboxActionSections({
   dismissedAtByKey,
   currentUserId,
   now = Date.now(),
+  executiveProxy,
+  showRawAlerts = false,
 }: {
+  executiveProxy?: ExecutiveProxyConfig;
+  showRawAlerts?: boolean;
   approvals: Approval[];
   joinRequests: JoinRequest[];
   heartbeatRuns: HeartbeatRun[];
@@ -1303,6 +1308,7 @@ export function buildInboxActionSections({
   const sections: Record<InboxActionSection, InboxWorkItem[]> = {
     rescue: [], decision: [], review: [], updates: [],
   };
+  const proxyHandlingItems: InboxWorkItem[] = [];
   const issues = new Map(mineIssues.map((issue) => [issue.id, issue]));
   const personalIssueIds = new Set(issues.keys());
   const blockedIssueIds = new Set(blockedIssues.map((issue) => issue.id));
@@ -1317,12 +1323,32 @@ export function buildInboxActionSections({
     for (const candidate of keys) seen.add(candidate);
     if (alreadyRepresented) return;
     const dismissalKey = item.kind === "issue" ? `attention:${item.issue.id}` : key;
-    if (!isInboxEntityDismissed(dismissedAtByKey, dismissalKey, item.timestamp)) sections[section].push(item);
+    if (isInboxEntityDismissed(dismissedAtByKey, dismissalKey, item.timestamp)) return;
+    const entity = item.kind === "issue" ? item.issue : item.kind === "failed_run" ? item.run : null;
+    const proxy = entity?.proxyAttention;
+    const proxyId = executiveProxy?.proxyAgentId;
+    const ownFailure = item.kind === "failed_run" ? item.run.agentId === proxyId
+      : item.kind === "issue" && (section === "rescue" || section === "decision") && item.issue.assigneeAgentId === proxyId;
+    const mustShow = !entity || ownFailure || proxy?.decisionTier === "L2"
+      || proxy?.handlingState === "escalated_to_board" || proxy?.handlingState === "direct_board"
+      || (item.kind === "issue" && !!item.issue.blockedInboxAttention?.approvalId);
+    const childUpdate = item.kind === "issue" && (section === "review" || section === "updates")
+      && executiveProxy?.filterNonTopLevelUpdates !== false && !!item.issue.parentId
+      && item.issue.assigneeAgentId !== proxyId
+      && !(section === "updates" && item.issue.latestExternalComment?.authorType === "agent"
+        && item.issue.latestExternalComment.authorId === proxyId);
+    const hidden = executiveProxy?.enabled && !!proxyId && !mustShow
+      && (((section === "rescue" || section === "decision") && proxy?.handlingState === "proxy_handling") || childUpdate);
+    if (hidden) proxyHandlingItems.push(item);
+    if (!hidden || showRawAlerts) sections[section].push(item);
   }
 
   for (const run of getLatestFailedRunsByAgent(heartbeatRuns)) {
-    if (isHeartbeatRunVisibleInMine(run, currentUserId)) {
+    if (isHeartbeatRunVisibleInMine(run, currentUserId) || (executiveProxy?.enabled && (showRawAlerts || run.agentId === executiveProxy.proxyAgentId || run.proxyAttention?.handlingState === "proxy_handling" || run.proxyAttention?.handlingState === "escalated_to_board" || run.proxyAttention?.decisionTier === "L2"))) {
       const issueId = inboxRunIssueId(run);
+      const issueAttention = issueId ? issues.get(issueId)?.proxyAttention : null;
+      // Prefer the task card when it carries a board decision that the run does not.
+      if (executiveProxy?.enabled && (issueAttention?.decisionTier === "L2" || issueAttention?.handlingState === "escalated_to_board")) continue;
       if (!issueId || !issues.get(issueId)?.archivedAt) {
         add("rescue", { kind: "failed_run", run, timestamp: normalizeTimestamp(run.createdAt) }, issueId);
       }
@@ -1331,7 +1357,7 @@ export function buildInboxActionSections({
   for (const issue of issues.values()) {
     if (issue.archivedAt) continue;
     const attention = issue.blockedInboxAttention;
-    if (issue.executionBlocker || issue.activeRecoveryAction || issue.activeRun?.execution?.phase === "recovery_needed"
+    if ((executiveProxy?.enabled && issue.proxyAttention?.handlingState === "escalated_to_board") || issue.executionBlocker || issue.activeRecoveryAction || issue.activeRun?.execution?.phase === "recovery_needed"
       || attention?.reason === "open_recovery_issue" || attention?.state === "recovery_open") {
       add("rescue", { kind: "issue", issue, timestamp: issueLastActivityTimestamp(issue) },
         attention?.sourceIssue?.id, attention?.recoveryIssue?.id, issue.activeRecoveryAction?.sourceIssueId,
@@ -1355,13 +1381,14 @@ export function buildInboxActionSections({
   for (const issue of issues.values()) {
     if (issue.archivedAt) continue;
     const item = { kind: "issue", issue, timestamp: issueLastActivityTimestamp(issue) } as const;
-    if (blockedIssueIds.has(issue.id) || issue.blockedInboxAttention) {
+    if (blockedIssueIds.has(issue.id) || issue.blockedInboxAttention || (executiveProxy?.enabled && issue.proxyAttention?.decisionTier === "L2")) {
       const approvalId = issue.blockedInboxAttention?.approvalId;
       if (!approvalId || !representedApprovals.has(approvalId)) add("decision", item);
     } else if (personalIssueIds.has(issue.id) && issue.status === "done") {
       const completedAt = normalizeTimestamp(issue.completedAt);
       const recentDelivery = completedAt <= now && completedAt >= now - INBOX_REVIEW_WINDOW_MS
-        && !(issue.parentId && String(issue.originKind) === "workflow_node");
+        && (!(issue.parentId && String(issue.originKind) === "workflow_node")
+          || (executiveProxy?.enabled && issue.assigneeAgentId === executiveProxy.proxyAgentId));
       if (issue.isUnreadForMe || recentDelivery) add("review", item);
     } else if (personalIssueIds.has(issue.id) && issue.status !== "cancelled" && issue.isUnreadForMe) {
       add("updates", item);
@@ -1370,7 +1397,7 @@ export function buildInboxActionSections({
   for (const section of INBOX_ACTION_SECTIONS) {
     sections[section].sort((a, b) => b.timestamp - a.timestamp);
   }
-  return sections;
+  return { ...sections, proxyHandlingItems };
 }
 
 export function computeInboxBadgeData({
@@ -1381,12 +1408,12 @@ export function computeInboxBadgeData({
   dashboard: DashboardSummary | undefined;
   dismissedAlerts: Set<string>;
 }): InboxBadgeData {
-  const sections = buildInboxActionSections(sources);
+  const sections = buildInboxActionSections({ ...sources, showRawAlerts: false });
   const visibleFailedRuns = getLatestFailedRunsByAgent(sources.heartbeatRuns).filter(
     (run) => !isInboxEntityDismissed(sources.dismissedAtByKey, `run:${run.id}`, run.createdAt),
   );
   const items = INBOX_ACTION_SECTIONS.flatMap((section) => sections[section]);
-  const showAggregateAgentError = (dashboard?.agents.error ?? 0) > 0
+  const showAggregateAgentError = !sources.executiveProxy?.enabled && (dashboard?.agents.error ?? 0) > 0
     && visibleFailedRuns.length === 0
     && !dismissedAlerts.has("alert:agent-errors");
   const showBudgetAlert = (dashboard?.costs.monthBudgetCents ?? 0) > 0

@@ -1,3 +1,4 @@
+import { issueRecoveryActionService } from "../issue-recovery-actions.js";
 import {
   DEFERRED_WAKE_CONTEXT_KEY,
   EXECUTION_PATH_HEARTBEAT_RUN_STATUSES,
@@ -1298,7 +1299,7 @@ export function createHeartbeatLifecycle(db: Db, dependencies: HeartbeatLifecycl
       triggerDetail: run.triggerDetail,
       error: run.error,
       errorCode: run.errorCode,
-      issueId: readNonEmptyString(parseObject(run.contextSnapshot).issueId),
+      issueId: run.nativeIssueId ?? run.issueId ?? readNonEmptyString(parseObject(run.contextSnapshot).issueId),
       startedAt: run.startedAt,
       finishedAt: run.finishedAt,
     });
@@ -1317,6 +1318,13 @@ export function createHeartbeatLifecycle(db: Db, dependencies: HeartbeatLifecycl
     startedAt: Date | null;
     finishedAt: Date | null;
   }) {
+    if (run.issueId && ["succeeded", "failed", "timed_out"].includes(run.status)) {
+      void issueRecoveryActionService(db).handleProxyEvent({ companyId: run.companyId, issueId: run.issueId,
+        agentId: run.agentId, event: run.status as "succeeded" | "failed" | "timed_out",
+        eventId: run.runId, cause: run.errorCode ?? run.status, occurredAt: run.finishedAt ?? undefined },
+        async (agentId, options) => (await import("../heartbeat.js")).heartbeatService(db).wakeup(agentId, options),
+      ).catch(err => logger.error({ err, runId: run.runId }, "Executive proxy event handling failed; board attention retained"));
+    }
     const eventType =
       run.status === "running"
         ? "agent.run.started"

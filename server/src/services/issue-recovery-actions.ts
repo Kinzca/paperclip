@@ -1,7 +1,7 @@
-import { and, desc, eq, inArray, isNull, isNotNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, isNotNull, lte, or, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { heartbeatRuns, issueRecoveryActions, workspaceOperations } from "@paperclipai/db";
-import { isUuidLike } from "@paperclipai/shared";
+import { agents, companies, issues, issueApprovals, approvals, issueThreadInteractions, workflowRuns, heartbeatRuns, issueRecoveryActions, workspaceOperations } from "@paperclipai/db";
+import { EXECUTION_RECONCILIATION_CAUSES, resolveExecutiveProxyConfig, isExecutiveProxyActive, type ExecutiveProxyAttention, isUuidLike } from "@paperclipai/shared";
 import type {
   IssueRecoveryAction,
   IssueRecoveryActionKind,
@@ -10,6 +10,10 @@ import type {
   IssueRecoveryActionStatus,
 } from "@paperclipai/shared";
 
+import { logActivity, publishActivity, type ActivityPublication } from "./activity-log.js";
+import { forbidden } from "../errors.js";
+import { issueTreeControlService } from "./issue-tree-control.js";
+import type { WakeupOptions } from "./heartbeat/run-preparation.js";
 import { isNativeWorkspaceFinalizationOperationActive } from "./workspace-operations.js";
 
 const ACTIVE_RECOVERY_ACTION_STATUSES = ["active", "escalated"] as const satisfies readonly IssueRecoveryActionStatus[];
@@ -359,6 +363,14 @@ export function issueRecoveryActionService(db: Db) {
     const now = new Date();
     const ownerType = input.ownerType ?? (input.ownerAgentId ? "agent" : "board");
     if (existing) {
+      if (input.evidence?.executiveProxy === true) return existing;
+      if (existing.evidence?.executiveProxy === true) {
+        if (EXECUTION_RECONCILIATION_CAUSES.some(cause => cause === input.cause)) {
+          return (await escalateProxy(input.companyId, input.sourceIssueId,
+            `Independent infrastructure recovery requires board attention: ${input.cause}`, {}, existing.id)) ?? existing;
+        }
+        return existing;
+      }
       // A distinct failure identity must not overwrite the active action of a
       // prior identity. Resolve the prior action and insert a new one, so the
       // operator gets a new notice for the new failure.
@@ -567,7 +579,137 @@ export function issueRecoveryActionService(db: Db) {
     return updated ? toReadModel(updated) : null;
   }
 
+  async function escalateProxy(companyId: string, sourceIssueId: string, reason: string,
+    actor: { agentId?: string | null; userId?: string | null } = {}, actionId?: string) {
+    const publications: ActivityPublication[] = [];
+    const result = await db.transaction(async tx => {
+      const [current] = await tx.select().from(issueRecoveryActions).where(and(
+        eq(issueRecoveryActions.companyId, companyId), eq(issueRecoveryActions.sourceIssueId, sourceIssueId),
+        inArray(issueRecoveryActions.status, ["active", "escalated"]),
+        ...(actionId ? [eq(issueRecoveryActions.id, actionId)] : []),
+      )).for("update");
+      if (!current || current.evidence?.executiveProxy !== true) return null;
+      if (actor.agentId && (current.ownerType !== "agent" || current.ownerAgentId !== actor.agentId)) {
+        throw forbidden("Only the handling proxy may escalate this recovery action");
+      }
+      if (current.status === "escalated") return toReadModel(current);
+      const now = new Date();
+      const [row] = await tx.update(issueRecoveryActions).set({
+        status: "escalated", ownerType: "board", ownerAgentId: null, ownerUserId: null,
+        previousOwnerAgentId: current.ownerAgentId, outcome: "escalated",
+        evidence: { ...current.evidence, escalationReason: reason, escalatedAt: now.toISOString() },
+        nextAction: reason, wakePolicy: null, monitorPolicy: null, updatedAt: now,
+      }).where(eq(issueRecoveryActions.id, current.id)).returning();
+      await logActivity(tx as unknown as Db, { companyId, actorType: actor.agentId ? "agent" : actor.userId ? "user" : "system",
+        actorId: actor.agentId ?? actor.userId ?? "executive-proxy", action: "issue.proxy_escalated",
+        entityType: "issue", entityId: sourceIssueId, details: { recoveryActionId: current.id, escalationReason: reason } }, publications);
+      return toReadModel(row!);
+    });
+    for (const publication of publications) publishActivity(publication);
+    return result;
+  }
+
+  async function handleProxyEvent(input: { companyId: string; issueId: string; agentId: string | null;
+    event: "failed" | "timed_out" | "blocked" | "succeeded" | "closed"; eventId: string; cause?: string; occurredAt?: Date },
+    wake: (agentId: string, options: WakeupOptions) => Promise<unknown>) {
+    const context = await loadExecutiveProxyContext(db, input.companyId);
+    if (!context.config.enabled) return null;
+    const current = await getActiveForIssue(input.companyId, input.issueId);
+    if (current?.evidence?.executiveProxy === true && input.occurredAt
+      && input.occurredAt.getTime() < new Date(current.createdAt).getTime()
+      && current.evidence.sourceEventId !== input.eventId) return current;
+    if (input.event === "closed" || input.event === "succeeded") {
+      if (current?.evidence?.executiveProxy === true && (input.event === "closed" || current.returnOwnerAgentId === input.agentId)) {
+        return resolveActiveForIssue({ companyId: input.companyId, sourceIssueId: input.issueId, actionId: current.id,
+          status: "resolved", outcome: "restored", resolutionNote: "Original employee succeeded or task closed" });
+      }
+      return null;
+    }
+    const [issue] = await db.select().from(issues).where(and(eq(issues.id, input.issueId), eq(issues.companyId, input.companyId)));
+    if (!issue || ["done", "cancelled"].includes(issue.status)) return null;
+    // Personal conversations and explicit human-owned blockers retain their existing owner.
+    if (issue.conversationAgentId || issue.unblockDescriptor?.owner === "board"
+      || typeof issue.unblockDescriptor?.owner === "object" && "userId" in issue.unblockDescriptor.owner) return null;
+    const stopped = await executiveProxyIssueStopped(db, input.companyId, input.issueId);
+    if (!context.active || stopped || input.agentId === context.config.proxyAgentId) {
+      if (current?.evidence?.executiveProxy === true) return escalateProxy(input.companyId, input.issueId,
+        stopped ? "Task or workflow paused by user" : "Proxy unavailable or cannot diagnose itself", {}, current.id);
+      return null;
+    }
+    if (current?.evidence?.executiveProxy === true && current.status === "active" && current.timeoutAt
+      && new Date(current.timeoutAt).getTime() <= Date.now()) {
+      return escalateProxy(input.companyId, input.issueId, "Proxy diagnosis timed out", {}, current.id);
+    }
+    if (!input.agentId) return null;
+    if (!(input.event === "blocked" ? context.config.autoHandleBlocked : context.config.autoHandleFailures)) return null;
+    const dispatchProxy = async (action: IssueRecoveryAction) => {
+      try {
+        if (issue.visibility === "private") {
+          const { ensureAssignmentIssueAccessGrant } = await import("./issues.js");
+          await db.transaction(tx => ensureAssignmentIssueAccessGrant(tx,
+            { ...issue, assigneeAgentId: context.config.proxyAgentId, assigneeUserId: null }, null, {}));
+        }
+        await wake(context.config.proxyAgentId!, proxyWake(action));
+        return action;
+      } catch {
+        return escalateProxy(input.companyId, input.issueId, "Proxy diagnosis delivery failed; board intervention required", {}, action.id);
+      }
+    };
+    if (current?.evidence?.executiveProxy === true && current.returnOwnerAgentId === input.agentId
+      && input.event !== "blocked" && current.evidence.sourceEventId !== input.eventId) {
+      const failures = Array.isArray(current.evidence.proxyFailedEmployeeRunIds) ? current.evidence.proxyFailedEmployeeRunIds as string[] : [];
+      if (failures.includes(input.eventId) || current.status === "escalated") return current;
+      // Count distinct failed employee runs after proxy diagnosis, never cleanup lease retries.
+      const [updated] = await db.update(issueRecoveryActions).set({
+        attemptCount: sql`${issueRecoveryActions.attemptCount} + 1`,
+        evidence: sql`jsonb_set(${issueRecoveryActions.evidence}, '{proxyFailedEmployeeRunIds}', coalesce(${issueRecoveryActions.evidence}->'proxyFailedEmployeeRunIds', '[]'::jsonb) || ${JSON.stringify([input.eventId])}::jsonb)`,
+        lastAttemptAt: new Date(), updatedAt: new Date(),
+      }).where(and(eq(issueRecoveryActions.id, current.id), eq(issueRecoveryActions.status, "active"),
+        sql`${issueRecoveryActions.attemptCount} < coalesce(${issueRecoveryActions.maxAttempts}, 2)`,
+        sql`not (coalesce(${issueRecoveryActions.evidence}->'proxyFailedEmployeeRunIds', '[]'::jsonb) @> ${JSON.stringify([input.eventId])}::jsonb)`)).returning();
+      if (!updated) return current;
+      if (updated.attemptCount >= (updated.maxAttempts ?? 2)) return escalateProxy(input.companyId, input.issueId, "Proxy attempt budget exhausted", {}, updated.id);
+      return dispatchProxy(toReadModel(updated));
+    }
+    // An infrastructure action owns its native cleanup contract. Never replace or consume that budget.
+    if (current && current.evidence?.executiveProxy !== true) return null;
+    if (current) return current;
+    const action = await upsertSourceScoped({ companyId: input.companyId, sourceIssueId: input.issueId,
+      kind: "issue_graph_liveness", cause: input.cause ?? input.event,
+      fingerprint: `executive-proxy:${input.issueId}:${input.agentId}:${input.cause ?? input.event}`,
+      ownerType: "agent", ownerAgentId: context.config.proxyAgentId, returnOwnerAgentId: input.agentId,
+      evidence: { executiveProxy: true, sourceEventId: input.eventId, sourceAgentId: input.agentId,
+        sourceEvent: input.event, proxyFailedEmployeeRunIds: [], retryDomain: "executive_proxy_diagnosis" },
+      attemptCount: 0, maxAttempts: context.config.maxProxyAttempts, timeoutAt: new Date(Date.now() + 30 * 60_000),
+      nextAction: "Diagnose employee failure; resolve it or explicitly escalate to the board",
+    });
+    if (action.evidence?.executiveProxy === true && action.status === "active" && action.ownerAgentId === context.config.proxyAgentId) {
+      await logActivity(db, { companyId: input.companyId, actorType: "system", actorId: "executive-proxy",
+        action: "issue.proxy_handling", entityType: "issue", entityId: input.issueId, details: { recoveryActionId: action.id } });
+      return dispatchProxy(action);
+    }
+    return action;
+  }
+
+  async function sweepExecutiveProxyTimeouts(now = new Date()) {
+    const expired = await db.select({ companyId: issueRecoveryActions.companyId,
+      issueId: issueRecoveryActions.sourceIssueId, actionId: issueRecoveryActions.id }).from(issueRecoveryActions)
+      .innerJoin(companies, eq(companies.id, issueRecoveryActions.companyId)).where(and(
+        eq(issueRecoveryActions.status, "active"),
+        sql`${issueRecoveryActions.evidence}->>'executiveProxy' = 'true'`,
+        sql`${companies.interactionResolverGovernance}->'executiveProxy'->>'enabled' = 'true'`,
+        lte(issueRecoveryActions.timeoutAt, now),
+      ));
+    for (const action of expired) {
+      await escalateProxy(action.companyId, action.issueId, "Proxy diagnosis timed out", {}, action.actionId);
+    }
+    return expired.length;
+  }
+
   return {
+    sweepExecutiveProxyTimeouts,
+    escalateProxy,
+    handleProxyEvent,
     getActiveForIssue,
     listActiveForIssues,
     resolveActiveForIssue,
@@ -576,3 +718,111 @@ export function issueRecoveryActionService(db: Db) {
 }
 
 export { toReadModel as issueRecoveryActionReadModel };
+
+function proxyWake(action: IssueRecoveryAction): WakeupOptions {
+  return { source: "automation", triggerDetail: "system", reason: "executive_proxy_recovery",
+    idempotencyKey: `executive-proxy:${action.id}:${action.attemptCount}`,
+    payload: { issueId: action.sourceIssueId, recoveryActionId: action.id }, requestedByActorType: "system",
+    contextSnapshot: { issueId: action.sourceIssueId, recoveryActionId: action.id, executiveProxy: true,
+      recoveryIntent: "diagnose", sourceAgentId: action.returnOwnerAgentId, allowDeliverableWork: false } };
+}
+
+export async function loadExecutiveProxyContext(db: Pick<Db, "select">, companyId: string) {
+  const [company] = await db.select({ governance: companies.interactionResolverGovernance, status: companies.status })
+    .from(companies).where(eq(companies.id, companyId));
+  const config = resolveExecutiveProxyConfig(company?.governance);
+  const [agent] = config.enabled && config.proxyAgentId ? await db.select({ id: agents.id, status: agents.status })
+    .from(agents).where(and(eq(agents.companyId, companyId), eq(agents.id, config.proxyAgentId))) : [];
+  return { config, active: company?.status === "active" && isExecutiveProxyActive(company?.governance, agent) };
+}
+
+export async function executiveProxyIssueStopped(db: Db, companyId: string, issueId: string) {
+  if (await issueTreeControlService(db).getActivePauseHoldGate(companyId, issueId)) return true;
+  const [workflow] = await db.select({ id: workflowRuns.id }).from(workflowRuns).where(and(
+    eq(workflowRuns.companyId, companyId), inArray(workflowRuns.status, ["paused", "waiting_human", "cancelled"]),
+    sql`(${workflowRuns.issueId} = ${issueId} or ${workflowRuns.id}::text in (
+      with recursive ancestry as (
+        select id, parent_id, origin_id from issues where id = ${issueId} and company_id = ${companyId}
+        union select p.id, p.parent_id, p.origin_id from issues p join ancestry c on p.id = c.parent_id where p.company_id = ${companyId}
+      ) select origin_id from ancestry))`,
+  )).limit(1);
+  return !!workflow;
+}
+
+export function projectExecutiveProxyAttention(input: {
+  enabled: boolean; active: boolean; proxyAgentId: string | null;
+  action?: IssueRecoveryAction | null; stopped?: boolean; humanOnly?: boolean;
+}): ExecutiveProxyAttention | null {
+  if (!input.enabled) return null;
+  const action = input.action?.evidence?.executiveProxy === true ? input.action : null;
+  const expired = !!action?.timeoutAt && new Date(action.timeoutAt).getTime() <= Date.now();
+  const escalated = action?.status === "escalated" || expired;
+  const handling = input.active && !input.stopped && !input.humanOnly && action?.status === "active"
+    && action.ownerAgentId === input.proxyAgentId && !expired;
+  return { handlingState: input.humanOnly ? "direct_board" : escalated ? "escalated_to_board" : handling ? "proxy_handling" : "direct_board",
+    decisionTier: input.humanOnly ? "L2" : "L1", handlingAgentId: handling ? input.proxyAgentId : null,
+    recoveryActionId: action?.id ?? null, proxyAttemptCount: action?.attemptCount,
+    proxyMaxAttempts: action?.maxAttempts ?? undefined,
+    escalatedAt: action?.evidence?.escalatedAt as string | undefined ?? (expired ? action?.timeoutAt : null),
+    escalationReason: action?.evidence?.escalationReason as string | undefined ?? (expired ? "Proxy diagnosis timed out" : null) };
+}
+
+/** Shared issue/run projection, so the same incident has the same attention state. */
+export async function executiveProxyAttentionForIssues(db: Db, companyId: string, issueIds: string[]) {
+  const result = new Map<string, ExecutiveProxyAttention>();
+  const context = await loadExecutiveProxyContext(db, companyId);
+  if (!context.config.enabled || !issueIds.length) return result;
+  const service = issueRecoveryActionService(db);
+  const actions = await service.listActiveForIssues(companyId, issueIds);
+  const pending = await db.select({ issueId: issueThreadInteractions.issueId, policy: issueThreadInteractions.effectiveResolverPolicy,
+    addresseeAgentId: issueThreadInteractions.addresseeAgentId, kind: issueThreadInteractions.kind, payload: issueThreadInteractions.payload }).from(issueThreadInteractions).where(and(
+    eq(issueThreadInteractions.companyId, companyId), inArray(issueThreadInteractions.issueId, issueIds), eq(issueThreadInteractions.status, "pending")));
+  const sourceIssues = await db.select({ id: issues.id, status: issues.status, unblockDescriptor: issues.unblockDescriptor })
+    .from(issues).where(and(eq(issues.companyId, companyId), inArray(issues.id, issueIds)));
+  const sourceById = new Map(sourceIssues.map(issue => [issue.id, issue]));
+  const formalApprovals = await db.select({ issueId: issueApprovals.issueId }).from(issueApprovals)
+    .innerJoin(approvals, and(eq(approvals.id, issueApprovals.approvalId), eq(approvals.companyId, companyId)))
+    .where(and(eq(issueApprovals.companyId, companyId), inArray(issueApprovals.issueId, issueIds),
+      inArray(approvals.status, ["pending", "revision_requested"])));
+  const workflows = await db.select({ nodes: workflowRuns.nodes, snapshot: workflowRuns.snapshot }).from(workflowRuns)
+    .where(and(eq(workflowRuns.companyId, companyId), inArray(workflowRuns.status, ["running", "waiting_human", "paused"])));
+  const humanIssueIds = new Set(formalApprovals.map(row => row.issueId));
+  for (const issue of sourceIssues) {
+    const owner = issue.unblockDescriptor?.owner;
+    if (owner === "board" || typeof owner === "object" && "userId" in owner) humanIssueIds.add(issue.id);
+  }
+  for (const workflow of workflows) {
+    for (const [nodeId, node] of Object.entries(workflow.nodes)) {
+      if (node.issueId && node.status === "running" && workflow.snapshot.definition.nodes.some(n => n.id === nodeId && n.kind === "approval")) {
+        humanIssueIds.add(node.issueId);
+      }
+    }
+  }
+  for (const issueId of issueIds) {
+    let action = actions.get(issueId);
+    const stopped = await executiveProxyIssueStopped(db, companyId, issueId);
+    if (action?.evidence?.executiveProxy === true && ["done", "cancelled"].includes(sourceById.get(issueId)?.status ?? "")) {
+      await service.resolveActiveForIssue({ companyId, sourceIssueId: issueId, actionId: action.id,
+        status: "resolved", outcome: "restored", resolutionNote: "Source task closed" });
+      action = undefined;
+    }
+    if (action?.evidence?.executiveProxy === true && action.status === "active" &&
+      (!context.active || stopped || action.timeoutAt && new Date(action.timeoutAt).getTime() <= Date.now())) {
+      action = await service.escalateProxy(companyId, issueId, stopped ? "Task or workflow paused by user" :
+        !context.active ? "Proxy agent unavailable" : "Proxy diagnosis timed out", {}, action.id) ?? action;
+    }
+    const interactions = pending.filter(row => row.issueId === issueId);
+    const humanOnly = humanIssueIds.has(issueId) || interactions.some(row => ["human_only", "board_only"].includes(row.policy)
+      || row.kind === "request_confirmation" && !!row.payload && typeof row.payload === "object"
+        && (("toolAction" in row.payload && row.payload.toolAction !== undefined)
+          || ("secretProposal" in row.payload && row.payload.secretProposal !== undefined)));
+    const attention = projectExecutiveProxyAttention({ enabled: true, active: context.active,
+      proxyAgentId: context.config.proxyAgentId, action, stopped, humanOnly })!;
+    if (!action && !humanOnly && context.active && !stopped && interactions.length > 0 &&
+      interactions.every(row => row.addresseeAgentId === context.config.proxyAgentId)) {
+      attention.handlingState = "proxy_handling"; attention.handlingAgentId = context.config.proxyAgentId;
+    }
+    result.set(issueId, attention);
+  }
+  return result;
+}

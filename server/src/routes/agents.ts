@@ -1,3 +1,4 @@
+import { executiveProxyAttentionForIssues } from "../services/issue-recovery-actions.js";
 import { resolveRunTimeoutExtensionDirect } from "../services/run-timeout-extension.js";
 import { cancellationRequestId } from "../services/native-runtime/native-cancellation-request.js";
 import { agentEnvironmentTestService } from "../services/agent-environment-test.js";
@@ -6685,7 +6686,16 @@ export function agentRoutes(
     const limit = limitParam ? Math.max(1, Math.min(1000, parseInt(limitParam, 10) || 200)) : undefined;
     const summary = req.query.summary === "true" || req.query.summary === "1";
     const runs = await heartbeat.list(companyId, agentId, limit, { summary });
-    res.json(await runRedactions.redactForRuns(companyId, await Promise.all(runs.map(run => serializeRunListRow(req, run))),
+    const unboundRunIds = summary ? runs.filter(run => !run.issueId && !readRunIssueId(run.contextSnapshot)).map(run => run.id) : [];
+    const nativeBindings = unboundRunIds.length ? await db.select({ id: heartbeatRuns.id, issueId: heartbeatRuns.nativeIssueId })
+      .from(heartbeatRuns).where(and(eq(heartbeatRuns.companyId, companyId), inArray(heartbeatRuns.id, unboundRunIds))) : [];
+    const nativeIssueByRun = new Map(nativeBindings.map(run => [run.id, run.issueId]));
+    const proxyIssueId = (run: (typeof runs)[number]) => run.issueId ?? nativeIssueByRun.get(run.id) ?? readRunIssueId(run.contextSnapshot);
+    const attention = summary ? await executiveProxyAttentionForIssues(db, companyId,
+      [...new Set(runs.flatMap(run => { const id = proxyIssueId(run); return id ? [id] : []; }))]) : new Map();
+    const projectedRuns = runs.map(run => attention.has(proxyIssueId(run))
+      ? { ...run, proxyAttention: attention.get(proxyIssueId(run)) } : run);
+    res.json(await runRedactions.redactForRuns(companyId, await Promise.all(projectedRuns.map(run => serializeRunListRow(req, run))),
       req.actor.type === "board" ? getActorInfo(req).actorId : null));
   });
 

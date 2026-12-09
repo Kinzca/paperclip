@@ -1,3 +1,4 @@
+import { issueRecoveryActionService } from "../issue-recovery-actions.js";
 import {
   issues,
   issueComments,
@@ -1230,6 +1231,7 @@ export function createHeartbeatScheduling(
         else skipped += 1;
       }
 
+      await issueRecoveryActionService(db).sweepExecutiveProxyTimeouts(now);
       const issueMonitors = await tickDueIssueMonitors(now);
 
       return {

@@ -157,7 +157,7 @@ describe("CompanySettings archive departure", () => {
           <TooltipProvider>
             <MemoryRouter initialEntries={["/OLD/company/settings"]}>
               <LocationProbe />
-              <CompanySettings />
+              <CompanySettings section="organization" />
             </MemoryRouter>
           </TooltipProvider>
         </QueryClientProvider>,

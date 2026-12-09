@@ -1,3 +1,4 @@
+import { issueRecoveryActionService, loadExecutiveProxyContext, executiveProxyIssueStopped } from "../issue-recovery-actions.js";
 import { readModelQuotaFallback } from "./model-quota-fallback.js";
 import { isPendingInteractionWakeContext, isVerifiedPendingInteractionWake } from "../pending-interaction-wake.js";
 import { isStageHandoff, isCurrentStageWait, stageWaitSnapshot } from "./stage-handoff.js";
@@ -2139,6 +2140,21 @@ export function createHeartbeatQueue(db: Db, dependencies: HeartbeatQueueDepende
 
     let agent = await getAgent(agentId);
     if (!agent) throw notFound("Agent not found");
+    if (reason === "executive_proxy_recovery") {
+      if (!issueId || source !== "automation" || triggerDetail !== "system" || opts.requestedByActorType !== "system") return null;
+      const service = issueRecoveryActionService(db);
+      const action = await service.getActiveForIssue(agent.companyId, issueId);
+      if (!action || action.evidence?.executiveProxy !== true || action.status !== "active"
+        || action.ownerAgentId !== agentId || payload?.recoveryActionId !== action.id
+        || opts.idempotencyKey !== `executive-proxy:${action.id}:${action.attemptCount}`) return null;
+      const proxy = await loadExecutiveProxyContext(db, agent.companyId);
+      if (!proxy.active || proxy.config.proxyAgentId !== agentId
+        || await executiveProxyIssueStopped(db, agent.companyId, issueId)
+        || action.timeoutAt && new Date(action.timeoutAt).getTime() <= Date.now()) {
+        await service.escalateProxy(agent.companyId, issueId, "Proxy admission stopped, unavailable or expired", {}, action.id);
+        return null;
+      }
+    }
     // Mentions only annotate comments. Ignore legacy callers before creating
     // a run or deferred request; assignment and review have their own wakes.
     if (reason === "issue_comment_mentioned" || enrichedContextSnapshot.wakeReason === "issue_comment_mentioned") return null;

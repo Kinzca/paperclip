@@ -1,3 +1,4 @@
+import { isAgentStatusInvokable } from "../agent-eligibility.js";
 import type {
   CompanyStatus,
   IssueThreadInteractionKind,
@@ -12,7 +13,7 @@ export interface InteractionResolverKindGovernance {
 
 export type InteractionResolverGovernance = Partial<
   Record<IssueThreadInteractionKind, InteractionResolverKindGovernance>
->;
+> & { executiveProxy?: ExecutiveProxyConfig };
 
 export interface Company {
   id: string;
@@ -38,4 +39,49 @@ export interface Company {
   logoUrl: string | null;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** Stored in companies.interactionResolverGovernance; no schema migration. */
+export interface ExecutiveProxyConfig {
+  enabled?: boolean;
+  proxyAgentId?: string | null;
+  maxProxyAttempts?: number;
+  autoHandleFailures?: boolean;
+  autoHandleBlocked?: boolean;
+  autoRouteL1Interactions?: boolean;
+  filterNonTopLevelUpdates?: boolean;
+}
+
+export interface ExecutiveProxyAttention {
+  handlingState: "proxy_handling" | "escalated_to_board" | "direct_board";
+  decisionTier: "L1" | "L2";
+  handlingAgentId: string | null;
+  recoveryActionId?: string | null;
+  proxyAttemptCount?: number;
+  proxyMaxAttempts?: number;
+  escalatedAt?: string | Date | null;
+  escalationReason?: string | null;
+}
+
+export function resolveExecutiveProxyConfig(governance?: InteractionResolverGovernance | null): Required<ExecutiveProxyConfig> {
+  const config = governance?.executiveProxy;
+  return {
+    enabled: config?.enabled ?? false,
+    proxyAgentId: config?.proxyAgentId ?? null,
+    maxProxyAttempts: config?.maxProxyAttempts ?? 2,
+    autoHandleFailures: config?.autoHandleFailures ?? true,
+    autoHandleBlocked: config?.autoHandleBlocked ?? true,
+    autoRouteL1Interactions: config?.autoRouteL1Interactions ?? true,
+    filterNonTopLevelUpdates: config?.filterNonTopLevelUpdates ?? true,
+  };
+}
+
+/** Callers supply a company-scoped, freshly loaded agent; missing agents fail closed. */
+export function isExecutiveProxyActive(
+  governance: InteractionResolverGovernance | null | undefined,
+  agent: { id: string; status: string } | null | undefined,
+): boolean {
+  const config = resolveExecutiveProxyConfig(governance);
+  return config.enabled && !!config.proxyAgentId && agent?.id === config.proxyAgentId
+    && isAgentStatusInvokable(agent.status);
 }

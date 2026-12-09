@@ -13,7 +13,18 @@ const interactionResolverKindGovernanceSchema = z.object({
   cap: z.enum(ISSUE_THREAD_INTERACTION_RESOLVER_POLICIES).optional(),
 }).strict();
 
+export const executiveProxyConfigSchema = z.object({
+  enabled: z.boolean().optional(),
+  proxyAgentId: z.string().uuid().nullable().optional(),
+  maxProxyAttempts: z.number().int().min(1).max(5).optional(),
+  autoHandleFailures: z.boolean().optional(),
+  autoHandleBlocked: z.boolean().optional(),
+  autoRouteL1Interactions: z.boolean().optional(),
+  filterNonTopLevelUpdates: z.boolean().optional(),
+}).strict();
+
 export const interactionResolverGovernanceSchema = z.object({
+  executiveProxy: executiveProxyConfigSchema.optional(),
   suggest_tasks: interactionResolverKindGovernanceSchema.optional(),
   ask_user_questions: interactionResolverKindGovernanceSchema.optional(),
   request_confirmation: interactionResolverKindGovernanceSchema.optional(),

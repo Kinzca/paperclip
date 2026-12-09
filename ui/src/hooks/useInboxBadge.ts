@@ -1,3 +1,4 @@
+import { useCompany } from "../context/CompanyContext";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Issue } from "@paperclipai/shared";
@@ -180,6 +181,8 @@ export function useReadInboxItems() {
 }
 
 function useInboxActionSources(companyId: string | null | undefined) {
+  const { selectedCompany } = useCompany();
+  const executiveProxy = selectedCompany && selectedCompany.id === companyId ? selectedCompany.interactionResolverGovernance?.executiveProxy : undefined;
   const locallyArchivedIssueIds = useLocalInboxArchiveIssueIds(companyId);
   const { dismissedAtByKey, dismiss, isPending: dismissing, actionError: dismissalActionError, isLoading: dismissalsLoading, error: dismissalsError } = useInboxDismissals(companyId);
   const session = useQuery({
@@ -249,6 +252,7 @@ function useInboxActionSources(companyId: string | null | undefined) {
   const sources = useMemo(() => {
     const withoutLocalArchives = (rows: Issue[]) => rows.filter((issue) => !locallyArchivedIssueIds.has(issue.id));
     return {
+      executiveProxy,
       approvals: approvals.data ?? [],
       joinRequests: joinRequests.data ?? [],
       mineIssues: withoutLocalArchives(issues.data?.mine ?? []),
@@ -257,7 +261,7 @@ function useInboxActionSources(companyId: string | null | undefined) {
       dismissedAtByKey,
       currentUserId: session.data?.user.id ?? session.data?.session.userId ?? null,
     };
-  }, [approvals.data, joinRequests.data, issues.data, heartbeatRuns.data, dismissedAtByKey, locallyArchivedIssueIds, session.data]);
+  }, [executiveProxy, approvals.data, joinRequests.data, issues.data, heartbeatRuns.data, dismissedAtByKey, locallyArchivedIssueIds, session.data]);
   return {
     sources,
     dismiss,
@@ -268,9 +272,9 @@ function useInboxActionSources(companyId: string | null | undefined) {
   };
 }
 
-export function useInboxActionCenter(companyId: string | null | undefined) {
+export function useInboxActionCenter(companyId: string | null | undefined, showRawAlerts = false) {
   const actionCenter = useInboxActionSources(companyId);
-  return { ...actionCenter, sections: buildInboxActionSections(actionCenter.sources) };
+  return { ...actionCenter, sections: buildInboxActionSections({ ...actionCenter.sources, showRawAlerts }) };
 }
 
 export function useInboxBadge(companyId: string | null | undefined) {

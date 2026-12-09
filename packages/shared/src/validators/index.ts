@@ -76,6 +76,7 @@ export {
 export {
   createCompanySchema,
   interactionResolverGovernanceSchema,
+  executiveProxyConfigSchema,
   updateCompanySchema,
   updateCompanyBrandingSchema,
   type CreateCompany,

@@ -1,3 +1,4 @@
+import { loadExecutiveProxyContext, executiveProxyIssueStopped } from "./issue-recovery-actions.js";
 import {
   TIMEOUT_EXTENSION_KEY_PREFIX, assertLiveTimeoutExtensionResponse,
   handleTimeoutExtensionInteractionResponse, readTimeoutExtensionDecision,
@@ -3434,6 +3435,16 @@ export function issueThreadInteractionService(
           data.kind === "request_confirmation" &&
           data.payload.secretProposal !== undefined,
       });
+      const proxy = await loadExecutiveProxyContext(db, issue.companyId);
+      let executiveProxyRouted = false;
+      if (proxy.active && proxy.config.autoRouteL1Interactions && actor.agentId
+        && actor.agentId !== proxy.config.proxyAgentId && !data.addresseeAgentId && !data.addresseeUserId
+        && !timeoutExtension && policy.effectiveResolverPolicy !== "human_only"
+        && ["ask_user_questions", "request_confirmation", "request_checkbox_confirmation"].includes(data.kind)
+        && !(await executiveProxyIssueStopped(db, issue.companyId, issue.id))) {
+        data.addresseeAgentId = proxy.config.proxyAgentId;
+        executiveProxyRouted = true;
+      }
       const normalizedData = {
         ...data,
         resolverPolicy: policy.requestedResolverPolicy,
@@ -3479,22 +3490,20 @@ export function issueThreadInteractionService(
           .where(eq(agents.id, normalizedData.addresseeAgentId))
           .then((rows) => rows[0] ?? null);
         if (!addressee || addressee.companyId !== issue.companyId) {
-          throw unprocessable(
-            "addresseeAgentId must belong to the same company",
-          );
-        }
-        const invokability = await evaluateAgentInvokabilityFromDb(
-          db,
-          addressee,
-        );
-        if (!invokability.invokable) {
-          throw unprocessable(
-            "addresseeAgentId must reference an invokable agent",
-            {
-              reason: invokability.reason,
-              ...invokability.details,
-            },
-          );
+          if (!executiveProxyRouted) {
+            throw unprocessable("addresseeAgentId must belong to the same company");
+          }
+          data.addresseeAgentId = normalizedData.addresseeAgentId = null;
+        } else {
+          const invokability = await evaluateAgentInvokabilityFromDb(db, addressee);
+          if (!invokability.invokable) {
+            if (!executiveProxyRouted) {
+              throw unprocessable("addresseeAgentId must reference an invokable agent", {
+                reason: invokability.reason, ...invokability.details,
+              });
+            }
+            data.addresseeAgentId = normalizedData.addresseeAgentId = null;
+          }
         }
       }
 

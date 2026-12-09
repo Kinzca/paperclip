@@ -775,6 +775,8 @@ export {
 
 export type {
   Company,
+  ExecutiveProxyConfig,
+  ExecutiveProxyAttention,
   InteractionResolverGovernance,
   InteractionResolverKindGovernance,
   GenerateSummarySlotRequest,
@@ -1858,6 +1860,7 @@ export {
 export {
   createCompanySchema,
   interactionResolverGovernanceSchema,
+  executiveProxyConfigSchema,
   updateCompanySchema,
   updateCompanyBrandingSchema,
   feedbackTargetTypeSchema,
@@ -2895,3 +2898,5 @@ export { resolveArchivedChatCleanupSelection } from "./archived-chat-cleanup.js"
 
 export { DEFAULT_TIMEOUT_EXTENSION_POLICY, resolveAdapterTimeoutExtensionPolicy, type AdapterTimeoutExtensionPolicy } from "./types/agent.js";
 export { resolveRunTimeoutExtensionSchema } from "./validators/agent.js";
+
+export { resolveExecutiveProxyConfig, isExecutiveProxyActive } from "./types/company.js";

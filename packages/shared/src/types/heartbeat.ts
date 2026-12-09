@@ -1,3 +1,4 @@
+import type { ExecutiveProxyAttention } from "./company.js";
 import type {
   AgentRole,
   AgentStatus,
@@ -154,6 +155,7 @@ export interface GitWorktreeBranchIncoherenceEvidence {
 }
 
 export interface HeartbeatRun {
+  proxyAttention?: ExecutiveProxyAttention | null;
   execution?: import("./execution-projection.js").ExecutionProjection | null;
   id: string;
   companyId: string;

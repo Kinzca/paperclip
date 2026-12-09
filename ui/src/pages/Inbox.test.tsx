@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ExecutiveProxyConfig } from "@paperclipai/shared";
 
 import type { ComponentProps } from "react";
 import { flushSync } from "react-dom";
@@ -106,8 +107,10 @@ vi.mock("../api/projects", () => ({
   projectsApi: { list: apiMocks.projectsList },
 }));
 
+const proxyState = vi.hoisted(() => ({ config: undefined as ExecutiveProxyConfig | undefined }));
+
 vi.mock("../context/CompanyContext", () => ({
-  useCompany: () => ({ selectedCompanyId: "company-1" }),
+  useCompany: () => ({ selectedCompanyId: "company-1", selectedCompany: { id: "company-1", interactionResolverGovernance: { executiveProxy: proxyState.config } } }),
 }));
 
 vi.mock("../context/BreadcrumbContext", () => ({
@@ -393,6 +396,7 @@ describe("Inbox toolbar", () => {
   beforeEach(() => {
     localStorage.clear();
     resetInboxApiMocks();
+    proxyState.config = undefined;
     container = document.createElement("div");
     document.body.appendChild(container);
   });
@@ -402,6 +406,34 @@ describe("Inbox toolbar", () => {
       clearLocalInboxArchive("company-1", issueId);
     }
     container.remove();
+  });
+
+  it("quiets proxy work, shows escalations and toggles raw alerts without mutations", async () => {
+    proxyState.config = { enabled: true, proxyAgentId: "producer" };
+    const handling = createIssue({ id: "child-proxy", title: "Employee discussion", parentId: "parent", isUnreadForMe: true,
+      proxyAttention: { handlingState: "proxy_handling", decisionTier: "L1", handlingAgentId: "producer" } });
+    const escalated = createIssue({ id: "escalated", title: "Board help needed", status: "blocked",
+      proxyAttention: { handlingState: "escalated_to_board", decisionTier: "L2", handlingAgentId: "producer", proxyAttemptCount: 2, proxyMaxAttempts: 2, escalationReason: "Attempts exhausted" } });
+    apiMocks.issuesList.mockImplementation(async (_id, filters) => filters?.attention === "blocked" ? [escalated] : filters?.status?.includes("backlog") ? [handling] : []);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const root = createRoot(container);
+    try {
+      await act(() => root.render(<QueryClientProvider client={client}><Inbox tab="needs_you" /></QueryClientProvider>));
+      await vi.waitFor(() => expect(container.textContent).toContain("handling 1 background items"));
+      expect(container.textContent).not.toContain("Employee discussion");
+      expect(container.textContent).toContain("Escalated to board");
+      expect(container.textContent).toContain("Attempts exhausted");
+      expect(container.textContent).toContain("2/2");
+      const toggle = container.querySelector<HTMLButtonElement>('button[role="switch"]')!;
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      await act(() => toggle.click());
+      expect(container.textContent).toContain("Employee discussion");
+      expect(container.textContent).toContain("Proxy handling");
+      await act(() => toggle.click());
+      expect(container.textContent).not.toContain("Employee discussion");
+      expect(apiMocks.archiveFromInbox).not.toHaveBeenCalled();
+      expect(apiMocks.archiveSelectedIssues).not.toHaveBeenCalled();
+    } finally { await act(() => root.unmount()); client.clear(); }
   });
 
   it("shows Inbox Zero with Combined history and task ledger links after the action queries load", async () => {

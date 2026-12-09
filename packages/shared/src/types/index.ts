@@ -19,6 +19,8 @@ export type {
 } from "./connection-intent.js";
 export type {
   Company,
+  ExecutiveProxyConfig,
+  ExecutiveProxyAttention,
   InteractionResolverGovernance,
   InteractionResolverKindGovernance,
 } from "./company.js";
@@ -1104,3 +1106,5 @@ export * from "./skill-source.js";
 export * from "./agent-lifecycle.js";
 
 export type { StorageCleanupKind, StorageCleanupItem, StorageCleanupInventory, StorageCleanupPreview, StorageCleanupResult } from "./storage-usage.js";
+
+export { resolveExecutiveProxyConfig, isExecutiveProxyActive } from "./company.js";

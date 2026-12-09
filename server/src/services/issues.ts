@@ -1,3 +1,4 @@
+import { issueRecoveryActionService } from "./issue-recovery-actions.js";
 import { resolveArchivedChatCleanupSelection } from "@paperclipai/shared";
 import { buildArchiveCleanupPlan } from "./archive-cleanup-files.js";
 import { archiveCleanupJobs } from "@paperclipai/db";
@@ -268,7 +269,8 @@ const ISSUE_WAKE_DIAGNOSTICS_ACTIVITY_ACTIONS = [
   "issue.tree_hold_wakeup_deferred",
 ] as const;
 
-export type IssuePostCommitAction = {
+export type IssuePostCommitAction = { type: "executive_proxy_event"; companyId: string; issueId: string;
+  agentId: string | null; event: "blocked" | "closed"; eventId: string; occurredAt: Date } | {
   type: "cancel_native_question_run";
   runId: string;
   issueId: string;
@@ -285,6 +287,10 @@ export async function executeIssuePostCommitActions(
   const heartbeat = heartbeatService(db);
   const cancelledRunIds = new Set<string>();
   for (const action of actions) {
+    if (action.type === "executive_proxy_event") {
+      await issueRecoveryActionService(db).handleProxyEvent(action, heartbeat.wakeup);
+      continue;
+    }
     if (cancelledRunIds.has(action.runId)) continue;
     cancelledRunIds.add(action.runId);
     try {
@@ -11799,6 +11805,15 @@ export function issueService(db: Db) {
           .returning()
           .then((rows: Array<typeof issues.$inferSelect>) => rows[0] ?? null);
         if (!updated) return null;
+        if (updated.status !== receiptExisting.status && ["blocked", "done", "cancelled"].includes(updated.status)) {
+          const [proxyCompany] = await tx.select({ governance: companies.interactionResolverGovernance })
+            .from(companies).where(eq(companies.id, updated.companyId));
+          if (proxyCompany?.governance.executiveProxy?.enabled) {
+            (postCommitActions ?? ownedPostCommitActions).push({ type: "executive_proxy_event", companyId: updated.companyId,
+              issueId: updated.id, agentId: updated.assigneeAgentId,
+              event: updated.status === "blocked" ? "blocked" : "closed", eventId: `${updated.id}:${updated.statusVersion}`, occurredAt: updated.updatedAt });
+          }
+        }
         if (workflowAdmission) await persistWorkflowAdmission(tx, updated, workflowAdmission);
         if (issueData.description !== undefined) await attachOwnedDraftImages(tx, updated, updated.description,
           { userId: actorUserId, agentId: actorAgentId });

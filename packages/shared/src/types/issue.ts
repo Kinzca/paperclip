@@ -1,3 +1,4 @@
+import type { ExecutiveProxyAttention } from "./company.js";
 import type { ExecutionProjection, ExecutionBlocker } from "./execution-projection.js";
 import type {
   IssueCommentAuthorType,
@@ -847,6 +848,7 @@ export interface IssueInboxSummary {
 }
 
 export interface Issue extends IssueInboxSummary {
+  proxyAttention?: ExecutiveProxyAttention | null;
   /** True only while the title is the provisional slice of the initial prompt. */
   titleNeedsGeneration?: boolean;
   conversationAgentId?: string | null;
@@ -957,6 +959,7 @@ export interface Issue extends IssueInboxSummary {
 
 export type CompactIssue = Pick<
   Issue,
+  | "proxyAttention"
   | "externalConversationState"
   | "id"
   | "companyId"

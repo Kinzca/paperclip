@@ -14,7 +14,7 @@ import {
   heartbeatRuns,
   costEvents,
 } from "@paperclipai/db";
-import { notFound, unprocessable } from "../errors.js";
+import { badRequest, notFound, unprocessable } from "../errors.js";
 import { isCloudManagedInstance } from "./cloud-instance.js";
 import { notifyCloudOfPrimaryCompanyLifecycleChange } from "./cloud-lifecycle-sync.js";
 import {
@@ -324,6 +324,16 @@ export function companyService(db: Db, budgetHooks: BudgetServiceHooks = {}) {
           if (!nextLogoAsset) throw notFound("Logo asset not found");
           if (nextLogoAsset.companyId !== existing.id) {
             throw unprocessable("Logo asset must belong to the same company");
+          }
+        }
+
+        if (companyPatch.interactionResolverGovernance?.executiveProxy?.enabled === true) {
+          const proxyId = companyPatch.interactionResolverGovernance.executiveProxy.proxyAgentId;
+          const proxy = proxyId ? await tx.select({ id: agents.id, status: agents.status })
+            .from(agents).where(and(eq(agents.id, proxyId), eq(agents.companyId, id)))
+            .for("share").then(rows => rows[0]) : null;
+          if (!proxy || proxy.status === "terminated" || proxy.status === "pending_approval") {
+            throw badRequest("Executive proxy must be an existing, hired agent in this company");
           }
         }
 

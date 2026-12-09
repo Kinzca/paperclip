@@ -1,8 +1,13 @@
+import { agentsApi } from "../api/agents";
+import { SelectField } from "../components/ui/select-field";
 import { uiText, useUiLocale, getUiLocale } from "@/i18n/ui";
 import { ChangeEvent, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  resolveExecutiveProxyConfig,
+  isAgentStatusInvokable,
+  type ExecutiveProxyConfig,
   type InteractionResolverGovernance,
   type IssueThreadInteractionKind,
 } from "@paperclipai/shared";
@@ -28,6 +33,7 @@ import { CompanyPatternIcon } from "../components/CompanyPatternIcon";
 import {
   Field,
   ToggleField,
+  roleLabels,
 } from "../components/agent-config-primitives";
 import { SettingsNavigation, generalSettingsLinks } from "@/components/SettingsNavigation";
 import { useSettingsDraft } from "../hooks/useSettingsDraft";
@@ -59,11 +65,22 @@ export function CompanySettings({ section = "general" }: { section?: "general" |
   const [logoUploadError, setLogoUploadError] = useState<string | null>(null);
   const [governance, setGovernance] = useState<InteractionResolverGovernance>({});
 
+  const { data: proxyAgents = [], isPending: proxyAgentsLoading, error: proxyAgentsError } = useQuery({
+    queryKey: queryKeys.agents.list(selectedCompanyId!),
+    queryFn: () => agentsApi.list(selectedCompanyId!),
+    enabled: !!selectedCompanyId && section === "policies",
+  });
+  const [proxyDraft, setProxyDraft] = useState<ExecutiveProxyConfig>({});
+  const proxy = resolveExecutiveProxyConfig({ executiveProxy: proxyDraft });
+  const eligibleProxyAgents = proxyAgents.filter((agent) => agent.companyId === selectedCompanyId && isAgentStatusInvokable(agent.status));
+  const proxyValid = !!proxy.proxyAgentId && eligibleProxyAgents.some((agent) => agent.id === proxy.proxyAgentId);
+
   // Sync local state from selected company
   useEffect(() => {
     if (!selectedCompany) return;
     setLogoUrl(selectedCompany.logoUrl ?? "");
     setGovernance(selectedCompany.interactionResolverGovernance ?? {});
+    setProxyDraft(selectedCompany.interactionResolverGovernance?.executiveProxy ?? {});
   }, [selectedCompany]);
 
   const generalDirty =
@@ -99,6 +116,7 @@ export function CompanySettings({ section = "general" }: { section?: "general" |
       companiesApi.update(selectedCompanyId!, { interactionResolverGovernance: next }),
     onSuccess: (company) => {
       setGovernance(company.interactionResolverGovernance ?? {});
+      setProxyDraft(company.interactionResolverGovernance?.executiveProxy ?? {});
       queryClient.invalidateQueries({ queryKey: queryKeys.companies.all });
     }
   });
@@ -350,6 +368,46 @@ export function CompanySettings({ section = "general" }: { section?: "general" |
           />
         </div>
       </div>
+
+      <section id="executive-proxy" className="max-w-2xl flex flex-col gap-4 rounded-lg border bg-card p-4" aria-label={uiText("Executive Proxy Mode")}>
+        <h2 className="text-sm font-semibold">{uiText("Executive Proxy Mode")}</h2>
+        <ToggleField label={uiText("Enable executive proxy")} hint={uiText("Choose an active agent, such as your producer or CEO, to handle routine work.")}
+          checked={proxy.enabled} onChange={(enabled) => setProxyDraft({ ...proxy, enabled })} />
+        <label className="flex flex-col gap-2 text-sm">
+          {uiText("Proxy agent")}
+          <SelectField aria-label={uiText("Proxy agent")} value={proxy.proxyAgentId ?? ""} disabled={proxyAgentsLoading || governanceMutation.isPending}
+            onValueChange={(proxyAgentId) => setProxyDraft({ ...proxy, proxyAgentId: proxyAgentId || null })}>
+            <option value="">{uiText("Choose an active proxy agent")}</option>
+            {proxy.proxyAgentId && !proxyValid && <option value={proxy.proxyAgentId} disabled>{uiText("Selected proxy is unavailable")}</option>}
+            {eligibleProxyAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name} · {roleLabels[agent.role] ?? agent.role}</option>)}
+          </SelectField>
+        </label>
+        {proxy.enabled && !proxyValid && <p role="alert" className="text-sm text-destructive">{uiText("Proxy mode requires an active company agent. Select a replacement before saving; unavailable proxies fall back to the board.")}</p>}
+        {proxyAgentsError && <p role="alert" className="text-sm text-destructive">{uiText("Could not load proxy agents.")}</p>}
+        <label className="flex flex-col gap-2 text-sm">
+          {uiText("Maximum proxy attempts")}
+          <SelectField aria-label={uiText("Maximum proxy attempts")} value={proxy.maxProxyAttempts}
+            onValueChange={(value) => setProxyDraft({ ...proxy, maxProxyAttempts: Number(value) })}>
+            {[1, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{value}</option>)}
+          </SelectField>
+          <span className="text-xs text-muted-foreground">{uiText("Maximum automatic consultations for the same failure; further attempts escalate to the board.")}</span>
+        </label>
+        {([
+          ["autoHandleFailures", "Automatically handle employee failures and timed-out runs"],
+          ["autoHandleBlocked", "Automatically handle routine blockers"],
+          ["autoRouteL1Interactions", "Route everyday questions that do not require a human to the proxy"],
+          ["filterNonTopLevelUpdates", "Show only top-level deliveries and proxy reports; quiet intermediate child-task discussions"],
+        ] as const).map(([field, label]) => <ToggleField key={field} label={uiText(label)} checked={proxy[field]}
+          onChange={(value) => setProxyDraft({ ...proxy, [field]: value })} />)}
+        <p className="text-sm text-muted-foreground">{uiText("L2 boundaries: hiring, budget overrides, CEO strategy, explicit board approvals and human_only cards always require the board. The proxy cannot approve them.")}</p>
+        <div className="flex items-center justify-between gap-3">
+          <Button variant="ghost" disabled={governanceMutation.isPending} onClick={() => setProxyDraft(selectedCompany.interactionResolverGovernance?.executiveProxy ?? {})}>{uiText("Cancel")}</Button>
+          <Button disabled={governanceMutation.isPending || (proxy.enabled && (!proxyValid || proxyAgentsLoading || !!proxyAgentsError))}
+            onClick={() => { if (!proxy.enabled || proxyValid) governanceMutation.mutate({ ...governance, executiveProxy: proxy }); }}>{uiText("Save proxy settings")}</Button>
+        </div>
+        {governanceMutation.isSuccess && <p role="status" className="text-sm text-muted-foreground">{uiText("Saved")}</p>}
+        {governanceMutation.isError && <p role="alert" className="text-sm text-destructive">{governanceMutation.error.message}</p>}
+      </section>
 
       {/* Interaction governance */}
       <InteractionGovernancePanel

@@ -1,3 +1,4 @@
+import { executiveProxyAttentionForIssues } from "../services/issue-recovery-actions.js";
 import { archiveCleanupJobs } from "@paperclipai/db";
 import { buildArchiveCleanupPlan, executeArchiveCleanupJob } from "../services/archive-cleanup-files.js";
 import { parseObject } from "../adapters/utils.js";
@@ -4387,6 +4388,10 @@ export function issueRoutes(
           )
         : input.activeRecoveryAction;
     if (!activeRecoveryAction) return null;
+    // A proxy diagnosis remains active while the proxy or the original employee
+    // runs. Ordinary liveness revalidation must not cancel it merely for that activity.
+    if (activeRecoveryAction.evidence?.executiveProxy === true
+      && !["done", "cancelled"].includes(input.issue.status)) return activeRecoveryAction;
 
     const resolutionNote = await classifySourceRecoveryRevalidation(input);
     if (!resolutionNote) return activeRecoveryAction;
@@ -8773,9 +8778,13 @@ export function issueRoutes(
         const summaries = includeInboxSummary && issueIds.length > 0
           ? await svc.listInboxSummaries(companyId, issueIds, req.actor)
           : null;
+        const proxyAttention = includeInboxSummary || listFilters.includeBlockedInboxAttention
+          ? await executiveProxyAttentionForIssues(db, companyId, issueIds) : new Map();
         const result = summaries
           ? redactedRows.map((issue) => ({ ...issue, ...summaries.get(issue.id) }))
           : redactedRows;
+        const withProxyAttention = result.map(issue => proxyAttention.has(issue.id)
+          ? { ...issue, proxyAttention: proxyAttention.get(issue.id) } : issue);
         if (compactView) {
           const [handoffStates, recoveryActionByIssue] = await Promise.all([
             listSuccessfulRunHandoffStates(db, companyId, issueIds),
@@ -8797,12 +8806,12 @@ export function issueRoutes(
               else recoveryActionByIssue.delete(issue.id);
             }),
           );
-          const compactResult = result.map((issue) =>
-            toCompactIssue({
+          const compactResult = withProxyAttention.map((issue) =>
+            ({ ...toCompactIssue({
               ...issue,
               activeRecoveryAction: recoveryActionByIssue.get(issue.id) ?? null,
               successfulRunHandoff: handoffStates.get(issue.id) ?? null,
-            }),
+            }), ...(proxyAttention.has(issue.id) ? { proxyAttention: proxyAttention.get(issue.id) } : {}) }),
           );
           return {
             kind: "compact",
@@ -8833,7 +8842,7 @@ export function issueRoutes(
         );
         return {
           kind: "full",
-          body: result.map((issue) => ({
+          body: withProxyAttention.map((issue) => ({
             ...issue,
             successfulRunHandoff: handoffStates.get(issue.id) ?? null,
             activeRecoveryAction: recoveryActionByIssue.get(issue.id) ?? null,
@@ -10459,6 +10468,26 @@ export function issueRoutes(
     if (!(await assertIssueReadAllowed(req, res, issue))) return;
     const objects = await externalObjectsSvc.listForIssue(issue.id);
     res.json(objects);
+  });
+
+  router.post("/issues/:id/recovery-actions/:actionId/escalate", async (req, res) => {
+    const issue = await svc.getById(req.params.id as string);
+    if (!issue) throw notFound("Issue not found");
+    assertCompanyAccess(req, issue.companyId);
+    if (!(await assertIssueReadAllowed(req, res, issue))) return;
+    const { reason } = z.object({ reason: z.string().trim().min(1).max(4000) }).strict().parse(req.body);
+    const actionId = z.string().uuid().parse(req.params.actionId);
+    if (req.actor.type === "agent") {
+      if (!requireAgentRunId(req, res)) return;
+      if (!(await assertIssueWriteInfluenceAllowed(req, res, issue))) return;
+      if (!(await assertCrossIssueInfluenceWithinRunCap(req, res, issue, "update"))) return;
+    }
+    if (req.actor.type !== "agent") assertBoard(req);
+    const actor = getActorInfo(req);
+    const action = await recoveryActionsSvc.escalateProxy(issue.companyId, issue.id, reason,
+      { agentId: actor.agentId, userId: req.actor.type === "board" ? actor.actorId : null }, actionId);
+    if (!action) throw notFound("Active executive proxy recovery action not found");
+    res.json(action);
   });
 
   router.get("/issues/:id/external-object-summary", async (req, res) => {

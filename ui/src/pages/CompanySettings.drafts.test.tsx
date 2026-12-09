@@ -37,7 +37,7 @@ describe("organization settings drafts", () => {
     const root = createRoot(container);
     const render = () => flushSync(() => root.render(<QueryClientProvider client={client}><MemoryRouter><TooltipProvider><CompanySettings /></TooltipProvider></MemoryRouter></QueryClientProvider>));
     render();
-    const input = container.querySelector("input")!;
+    const input = container.querySelector('input[type="text"]')!;
     flushSync(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Renamed A");
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -48,57 +48,22 @@ describe("organization settings drafts", () => {
     state.company = { ...original, id: "studio-b", name: "Studio B", description: "Description B" };
     render();
     finishSave({ ...original, name: "Renamed A" });
-    await vi.waitFor(() => expect(container.querySelectorAll("input")[0]!.value).toBe("Studio B"));
-    expect(container.querySelectorAll("input")[1]!.value).toBe("Description B");
+    await vi.waitFor(() => expect(container.querySelectorAll<HTMLInputElement>('input[type="text"]')[0]!.value).toBe("Studio B"));
+    expect(container.querySelectorAll<HTMLInputElement>('input[type="text"]')[1]!.value).toBe("Description B");
     state.company = { ...original, name: "Renamed A" };
     render();
-    expect(container.querySelectorAll("input")[0]!.value).toBe("Renamed A");
+    expect(container.querySelectorAll<HTMLInputElement>('input[type="text"]')[0]!.value).toBe("Renamed A");
     flushSync(() => root.unmount()); client.clear(); container.remove(); state.company = original;
   });
 
-  it("preserves name and description while saving rules, and previews saved rules instead of drafts", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const container = document.createElement("div"); document.body.append(container);
-    const root = createRoot(container);
-    const render = () => flushSync(() => root.render(<QueryClientProvider client={client}><MemoryRouter><TooltipProvider><CompanySettings /></TooltipProvider></MemoryRouter></QueryClientProvider>));
-    update.mockImplementation(async (_id, patch) => ({ ...state.company, ...patch } as Company));
-    render();
-    await vi.waitFor(() => expect(container.querySelectorAll("textarea")).toHaveLength(2));
-    const fields = container.querySelectorAll("input");
-    const type = (field: HTMLInputElement | HTMLTextAreaElement, text: string) => flushSync(() => {
-      const prototype = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-      Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(field, text);
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    type(fields[0]!, "My organization name draft");
-    type(fields[1]!, "My description draft");
-    type(container.querySelectorAll("textarea")[1]!, "New additions");
-    const save = () => Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Save organization additions")!;
-    await vi.waitFor(() => expect(save().disabled).toBe(false));
-    expect(container.querySelectorAll("pre")[1]!.textContent).toBe("Saved additions");
-    flushSync(() => save().click());
-    await vi.waitFor(() => expect(update).toHaveBeenCalledWith("studio-a", { agentInstructions: "New additions" }));
-    state.company = { ...state.company, agentInstructions: "New additions" };
-    render();
-    await vi.waitFor(() => expect(container.querySelectorAll("pre")[1]!.textContent).toBe("New additions"));
-    expect(container.querySelectorAll("input")[0]!.value).toBe("My organization name draft");
-    expect(container.querySelectorAll("input")[1]!.value).toBe("My description draft");
-    expect(container.querySelectorAll("pre")[0]!.textContent).toBe("GLOBAL_SAVED");
-    flushSync(() => root.unmount()); client.clear(); container.remove();
-  });
-
-  it("shows global rules as read-only to a company member while keeping organization additions editable", async () => {
-    access.source = "session"; access.isInstanceAdmin = false;
-    access.memberships = [{ companyId: "studio-a", membershipRole: "member", status: "active" }];
+  it("keeps general information editable and links to the dedicated agent rules page", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const container = document.createElement("div"); document.body.append(container);
     const root = createRoot(container);
     flushSync(() => root.render(<QueryClientProvider client={client}><MemoryRouter><TooltipProvider><CompanySettings /></TooltipProvider></MemoryRouter></QueryClientProvider>));
-    await vi.waitFor(() => expect(container.querySelectorAll("textarea")).toHaveLength(2));
-    expect(container.querySelectorAll("textarea")[0]!.readOnly).toBe(true);
-    expect(container.querySelectorAll("textarea")[1]!.readOnly).toBe(false);
-    expect(Array.from(container.querySelectorAll("button")).some(button => button.textContent === "Save global rules")).toBe(false);
-    expect(container.textContent).toContain("Only instance administrators can edit this layer.");
+    expect(container.querySelectorAll<HTMLInputElement>('input[type="text"]')).toHaveLength(2);
+    expect(container.querySelectorAll("textarea")).toHaveLength(0);
+    expect(container.querySelector('a[href$="/company/settings/agent-rules"]')).not.toBeNull();
     flushSync(() => root.unmount()); client.clear(); container.remove();
   });
 });

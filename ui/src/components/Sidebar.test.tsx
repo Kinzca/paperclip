@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { computeInboxBadgeData } from "../lib/inbox";
+import type { HeartbeatRun } from "@paperclipai/shared";
 
 import { type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -184,6 +186,24 @@ describe("Sidebar", () => {
     container.remove();
     document.body.innerHTML = "";
     vi.clearAllMocks();
+  });
+
+  it("keeps proxy-handled failures quiet and lights the red dot on escalation", async () => {
+    mockInstanceSettingsApi.getExperimental.mockResolvedValue({ enableCombinedInboxTasks: true });
+    const run = { id: "failure", agentId: "employee", status: "failed", createdAt: new Date(), scopeKind: "company", responsibleUserId: "board", proxyAttention: { handlingState: "proxy_handling", decisionTier: "L1", handlingAgentId: "proxy" } } as HeartbeatRun;
+    const sources = { approvals: [], joinRequests: [], mineIssues: [], heartbeatRuns: [run], currentUserId: "board", dismissedAtByKey: new Map<string, number>(), dashboard: undefined, dismissedAlerts: new Set<string>(), executiveProxy: { enabled: true, proxyAgentId: "proxy" } };
+    Object.assign(mockInboxBadge, computeInboxBadgeData(sources));
+    let root = await renderSidebar();
+    const taskLink = () => [...container.querySelectorAll("a")].find(anchor => anchor.getAttribute("href") === "/issues");
+    expect(taskLink()?.querySelector('[data-slot="sidebar-icon-alert-badge"]')).toBeNull();
+    expect(mockInboxBadge.inbox).toBe(0);
+    flushSync(() => root.unmount());
+    run.proxyAttention!.handlingState = "escalated_to_board";
+    Object.assign(mockInboxBadge, computeInboxBadgeData(sources));
+    root = await renderSidebar();
+    expect(mockInboxBadge.inbox).toBe(1);
+    expect(taskLink()?.querySelector('[data-slot="sidebar-icon-alert-badge"]')).not.toBeNull();
+    flushSync(() => root.unmount());
   });
 
   it("keeps the default sidebar edge borderless", async () => {

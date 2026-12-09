@@ -1659,3 +1659,67 @@ describe("inbox helpers", () => {
     expect(shouldResetInboxWorkspaceGrouping("none", false, true)).toBe(false);
   });
 });
+
+describe("executive proxy action classification", () => {
+  const config = { enabled: true, proxyAgentId: "proxy" };
+  const handling = { handlingState: "proxy_handling", decisionTier: "L1", handlingAgentId: "proxy" } as const;
+  const sources = () => ({ approvals: [], joinRequests: [], heartbeatRuns: [], mineIssues: [], blockedIssues: [], currentUserId: "user-1", dismissedAtByKey: new Map<string, number>() });
+  it("preserves disabled behavior and exposes handling runs only in raw mode", () => {
+    const run = { ...makeRun("failed", "failed", "2026-03-11T00:00:00Z"), proxyAttention: handling };
+    const input = { ...sources(), heartbeatRuns: [run] };
+    expect(buildInboxActionSections(input).rescue).toHaveLength(1);
+    expect(buildInboxActionSections({ ...input, executiveProxy: { ...config, enabled: false } }).rescue).toHaveLength(1);
+    expect(buildInboxActionSections({ ...input, executiveProxy: config }).rescue).toHaveLength(0);
+    expect(buildInboxActionSections({ ...input, executiveProxy: config }).proxyHandlingItems).toHaveLength(1);
+    expect(buildInboxActionSections({ ...input, executiveProxy: config, showRawAlerts: true }).rescue).toHaveLength(1);
+    expect(computeInboxBadgeData({ ...input, executiveProxy: config, showRawAlerts: true, dashboard: undefined, dismissedAlerts: new Set() }).inbox).toBe(0);
+  });
+  it.each(["escalated", "proxy failure", "L2"])("keeps %s visible", (kind) => {
+    const run = { ...makeRun("failed", "failed", "2026-03-11T00:00:00Z", kind === "proxy failure" ? "proxy" : "employee"), proxyAttention: {
+      ...handling, ...(kind === "escalated" ? { handlingState: "escalated_to_board" as const } : {}), ...(kind === "L2" ? { decisionTier: "L2" as const } : {}),
+    } };
+    expect(buildInboxActionSections({ ...sources(), heartbeatRuns: [run], executiveProxy: config }).rescue).toHaveLength(1);
+  });
+  it("always keeps board approvals and join requests", () => {
+    const sections = buildInboxActionSections({ ...sources(), approvals: [makeApproval("pending")], joinRequests: [makeJoinRequest("join")], executiveProxy: config });
+    expect(sections.decision).toHaveLength(2);
+  });
+  it("filters child discussions while retaining top-level and proxy reports", () => {
+    const child = { ...makeIssue("child", true), parentId: "parent", assigneeAgentId: "employee" };
+    const top = makeIssue("top", true);
+    const report = { ...child, id: "report", latestExternalComment: { authorType: "agent" as const, authorId: "proxy", authorName: "Producer", bodyExcerpt: "Report", createdAt: new Date() } };
+    const input = { ...sources(), mineIssues: [child, top, report], executiveProxy: config };
+    expect(buildInboxActionSections(input).updates.map(item => item.kind === "issue" && item.issue.id)).toEqual(["top", "report"]);
+    expect(buildInboxActionSections(input).proxyHandlingItems).toHaveLength(1);
+    expect(buildInboxActionSections({ ...input, showRawAlerts: true }).updates).toHaveLength(3);
+    expect(buildInboxActionSections({ ...input, executiveProxy: { ...config, filterNonTopLevelUpdates: false } }).updates).toHaveLength(3);
+  });
+  it("filters handling blockers but retains human-only L2 decisions", () => {
+    const child = { ...makeIssue("blocked", true), status: "blocked" as const, proxyAttention: handling };
+    const input = { ...sources(), blockedIssues: [child], executiveProxy: config };
+    expect(buildInboxActionSections(input).decision).toHaveLength(0);
+    expect(buildInboxActionSections({ ...input, blockedIssues: [{ ...child, proxyAttention: { ...handling, decisionTier: "L2" } }] }).decision).toHaveLength(1);
+  });
+});
+
+
+describe("proxy deliveries and board precedence", () => {
+  const executiveProxy = { enabled: true, proxyAgentId: "proxy" };
+  const base = { approvals: [], joinRequests: [], heartbeatRuns: [], dismissedAtByKey: new Map<string, number>() };
+  it("keeps top-level and proxy deliveries while making child deliveries inspectable in raw mode", () => {
+    const delivery = { ...makeIssue("child", true), status: "done" as const, parentId: "parent", assigneeAgentId: "worker" };
+    const sources = { ...base, executiveProxy, mineIssues: [delivery, { ...delivery, id: "top", parentId: null }, { ...delivery, id: "proxy-report", assigneeAgentId: "proxy" }] };
+    const clean = buildInboxActionSections(sources);
+    expect(clean.review.map(item => item.kind === "issue" && item.issue.id)).toEqual(["top", "proxy-report"]);
+    expect(clean.proxyHandlingItems).toHaveLength(1);
+    expect(buildInboxActionSections({ ...sources, showRawAlerts: true }).review).toHaveLength(3);
+  });
+  it("does not let a handling run deduplicate away its task's board escalation", () => {
+    const issue = { ...makeIssue("board", false), proxyAttention: { handlingState: "escalated_to_board" as const, decisionTier: "L1" as const, handlingAgentId: "proxy" } };
+    const run = { ...makeRun("run", "failed", "2026-03-11T00:00:00Z"), issueId: issue.id, proxyAttention: { ...issue.proxyAttention, handlingState: "proxy_handling" as const } };
+    const result = buildInboxActionSections({ ...base, executiveProxy, mineIssues: [issue], heartbeatRuns: [run] });
+    expect(result.rescue).toHaveLength(1);
+    expect(result.rescue[0].kind).toBe("issue");
+    expect(result.proxyHandlingItems).toHaveLength(0);
+  });
+});

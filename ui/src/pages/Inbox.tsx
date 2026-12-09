@@ -856,7 +856,10 @@ function InboxActionCenter({
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [inboxOnlyId, setInboxOnlyId] = useState<string | null>(null);
-  const { sections, sources, isLoading, error, dismiss, dismissing, dismissalActionError } = useInboxActionCenter(companyId);
+  const [showRawAlerts, setShowRawAlerts] = useState(false);
+  const { sections, sources, isLoading, error, dismiss, dismissing, dismissalActionError } = useInboxActionCenter(companyId, showRawAlerts);
+  const proxy = sources.executiveProxy;
+  const proxyHandlingCount = sections.proxyHandlingItems.length;
   const { data: agents = [] } = useQuery({
     queryKey: queryKeys.agents.list(companyId!),
     queryFn: () => agentsApi.list(companyId!),
@@ -981,6 +984,7 @@ function InboxActionCenter({
 
   function renderCard(section: InboxActionSection, item: InboxWorkItem) {
     const key = getInboxWorkItemKey(item);
+    const proxyHandling = !!proxy?.enabled && sections.proxyHandlingItems.some((hidden) => getInboxWorkItemKey(hidden) === key);
     if (item.kind === "failed_run") {
       const run = item.run;
       const issue = sources.mineIssues.find(({ id }) => id === inboxRunIssueId(run))
@@ -989,7 +993,7 @@ function InboxActionCenter({
       const title = issue?.title ?? (run.status === "timed_out" ? uiText("Run timed out") : uiText("Failed run"));
       const summary = uiText(runFailureMessage(run));
       if (!matches(title, issue?.identifier, actor, summary)) return null;
-      return <InboxActionCard key={key} urgent reason={uiText("Recovery needed")}
+      return <InboxActionCard key={key} proxyHandling={proxyHandling} proxyAttention={proxy?.enabled ? run.proxyAttention : null} urgent={!proxyHandling} reason={uiText("Recovery needed")}
         actor={actor} identifier={issue?.identifier} title={title} summary={summary}
         href={`/agents/${run.agentId}/runs/${run.id}`}
         actions={<>
@@ -1086,7 +1090,7 @@ function InboxActionCenter({
           })}>{uiText("Mark as read")}</Button>
         </>;
     }
-    return <InboxActionCard key={key} reason={uiText(reason)} urgent={section === "rescue"} actor={actor}
+    return <InboxActionCard key={key} proxyHandling={proxyHandling} proxyAttention={proxy?.enabled ? issue.proxyAttention : null} reason={uiText(reason)} urgent={section === "rescue" && !proxyHandling} actor={actor}
       identifier={issue.identifier} title={issue.title} summary={summary} detail={detail}
       href={href} linkState={issueLinkState} actions={actions}
     />;
@@ -1115,6 +1119,15 @@ function InboxActionCenter({
           {INBOX_ACTION_SECTIONS.map((section) => <option key={section} value={section}>{uiText(ACTION_SECTION_LABELS[section])}</option>)}
         </SelectField>}
       />
+      {proxy?.enabled && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted p-4 text-sm">
+        <p role="status">{proxyHandlingCount > 0
+          ? uiText("Proxy mode · {{agent}} is handling {{count}} background items", { agent: agentName(proxy.proxyAgentId) ?? uiText("Proxy agent"), count: proxyHandlingCount })
+          : uiText("Proxy mode enabled · {{agent}} handles first-line triage", { agent: agentName(proxy.proxyAgentId) ?? uiText("Proxy agent") })}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" role="switch" aria-checked={showRawAlerts} onClick={() => setShowRawAlerts((value) => !value)}>{uiText("Show raw alerts")}</Button>
+          <Button variant="ghost" size="sm" asChild><Link to="/company/settings/members/policies#executive-proxy">{uiText("Proxy settings")}</Link></Button>
+        </div>
+      </div>}
       {failure && <p role="alert" className="text-sm text-destructive">{uiText("Could not complete the action.")} {failure.message}</p>}
       {inboxOnlyId && <p role="status" className="text-sm text-muted-foreground">
         {uiText("Some related tasks are still active or need attention. You can inspect the task or archive this conversation from your inbox only.")}
@@ -1135,7 +1148,7 @@ function InboxActionCenter({
       {!error && !isLoading && !archive.isPending && groups.length === 0 && (
         total === 0 && !q && filter === "all" ? (
           <div className="text-center">
-            <EmptyState icon={InboxIcon} title={uiText("Inbox Zero")} message={uiText("You’re all caught up.")} />
+            <EmptyState icon={InboxIcon} title={uiText("Inbox Zero")} message={proxy?.enabled ? uiText("No items need your personal decision. Your proxy is handling {{count}} background items.", { count: proxyHandlingCount }) : uiText("You’re all caught up.")} />
             <div className="flex flex-wrap justify-center gap-2">
               <Button variant="outline" asChild><Link to={toolbarContext ? taskViewPath("recent") : "/inbox/recent"}>{uiText("Recent activity")}</Link></Button>
               <Button variant="outline" asChild><Link to={toolbarContext ? taskViewPath("all") : "/issues"}>{uiText("Task ledger")}</Link></Button>
