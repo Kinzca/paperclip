@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "@paperclipai/db";
 import {
-  executiveProxyConfigSchema, interactionResolverGovernanceSchema, isExecutiveProxyActive,
+  ISSUE_THREAD_INTERACTION_KINDS, executiveProxyConfigSchema, interactionResolverGovernanceSchema, isExecutiveProxyActive,
+  updateCompanySchema,
   resolveExecutiveProxyConfig, type IssueRecoveryAction,
 } from "@paperclipai/shared";
 import { evaluateIssueThreadInteractionResolverAudience } from "../services/issue-thread-interaction-resolution.js";
@@ -50,6 +51,18 @@ function database(selects: unknown[][], writeRows: unknown[][] = []) {
 beforeEach(() => { holds.paused = false; vi.clearAllMocks(); });
 
 describe("executive proxy shared contract", () => {
+  it.each(ISSUE_THREAD_INTERACTION_KINDS)("accepts %s governance alongside executiveProxy", kind => {
+    for (const policy of ["human_only", "not_creator"] as const) {
+      const governance = {
+        executiveProxy: config,
+        [kind]: { defaultPolicy: policy, cap: policy },
+      };
+      expect(interactionResolverGovernanceSchema.parse(governance)).toEqual(governance);
+      expect(updateCompanySchema.parse({ interactionResolverGovernance: governance }))
+        .toEqual({ interactionResolverGovernance: governance });
+    }
+  });
+
   it("preserves the disabled governance wire shape and resolves safe defaults", () => {
     expect(interactionResolverGovernanceSchema.parse({})).toEqual({});
     expect(resolveExecutiveProxyConfig()).toEqual({ enabled: false, proxyAgentId: null, maxProxyAttempts: 2,
