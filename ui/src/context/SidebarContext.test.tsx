@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 
+import { AppearanceProvider } from "./AppearanceContext";
+import { APPEARANCE_STORAGE_KEY } from "@/lib/appearance";
+
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,9 +28,9 @@ function renderProvider(): { root: Root; host: HTMLDivElement } {
   const root = createRoot(host);
   act(() => {
     root.render(
-      <SidebarProvider>
-        <Capture />
-      </SidebarProvider>,
+      <AppearanceProvider>
+        <SidebarProvider><Capture /></SidebarProvider>
+      </AppearanceProvider>,
     );
   });
   return { root, host };
@@ -126,20 +129,31 @@ describe("SidebarContext", () => {
     expect(capturedValue?.chatSidebarOpen).toBe(false);
   });
 
-  it("defaults Chat to a rail and cycles independently from other routes", () => {
+  it("keeps Classic Studio wide when opening Chat", () => {
     active = renderProvider();
     act(() => capturedValue?.setChatRoute(true));
-    expect(capturedValue?.collapsed).toBe(true);
+    expect(capturedValue?.collapsed).toBe(false);
     expect(capturedValue?.sidebarOpen).toBe(true);
+  });
+
+  it("uses Cmd/Ctrl+B only for the Desktop Minimal drawer", () => {
+    localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify({ preset: "desktop-minimal" }));
+    active = renderProvider();
+
     act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true })));
-    expect(capturedValue?.sidebarOpen).toBe(false);
-    act(() => capturedValue?.toggleSidebar());
     expect(capturedValue?.sidebarOpen).toBe(true);
-    expect(capturedValue?.collapsed).toBe(false);
-    act(() => capturedValue?.toggleSidebar());
+    expect(capturedValue?.contextualSidebarOpen).toBe(true);
+
+    act(() => capturedValue?.setContextualRoute(true));
+    act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true })));
+    expect(capturedValue?.contextualSidebarOpen).toBe(false);
+    expect(capturedValue?.sidebarOpen).toBe(true);
     expect(capturedValue?.collapsed).toBe(true);
-    act(() => capturedValue?.setChatRoute(false));
-    expect(capturedValue?.collapsed).toBe(false);
+
+    act(() => capturedValue?.setChatRoute(true));
+    expect(capturedValue?.contextualSidebarOpen).toBe(true);
+    act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", metaKey: true })));
+    expect(capturedValue?.chatSidebarOpen).toBe(false);
     expect(capturedValue?.sidebarOpen).toBe(true);
   });
 });

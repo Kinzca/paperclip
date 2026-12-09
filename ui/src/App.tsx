@@ -1,3 +1,5 @@
+import { AppearanceProvider, useAppearance } from "./context/AppearanceContext";
+import { SidebarProvider } from "./context/SidebarContext";
 import { Workflows } from "./pages/Workflows";
 import { lazy, Suspense, type ReactNode } from "react";
 import type { ToolConnectionCredentialSource } from "@paperclipai/shared";
@@ -38,6 +40,7 @@ import { Issues } from "./pages/Issues";
 import { Search } from "./pages/Search";
 import { IssueDetail } from "./pages/IssueDetail";
 import { AgentChats } from "./pages/AgentChats";
+import { AppearanceSettings } from "./pages/AppearanceSettings";
 import { AgentChat } from "./pages/AgentChat";
 import { IssueChatLongThreadPerf } from "./pages/IssueChatLongThreadPerf";
 import { Routines } from "./pages/Routines";
@@ -169,6 +172,7 @@ function boardRoutes(streamlinedUiEnabled: boolean, combinedInboxTasksEnabled: b
       <Route path="onboarding" element={<OnboardingRoutePage />} />
       <Route path="companies" element={<Companies />} />
       <Route path="company/settings" element={<CompanySettings />} />
+      <Route path="company/settings/appearance" element={<AppearanceSettings />} />
       <Route path="company/settings/general/privacy" element={<InstanceGeneralSettings section="privacy" />} />
       <Route path="company/settings/general/deployment" element={<InstanceGeneralSettings section="deployment" />} />
       <Route path="company/settings/general/organization" element={<CompanySettings section="organization" />} />
@@ -829,6 +833,19 @@ function NoCompaniesStartPage() {
 }
 
 export function App() {
+  return (
+    <AppearanceProvider>
+      <SidebarProvider>
+        <AppRoutes />
+      </SidebarProvider>
+    </AppearanceProvider>
+  );
+}
+
+function AppRoutes() {
+  const { usesIconRail } = useAppearance();
+  const { pathname } = useLocation();
+  const isChatPath = /^\/[^/]+\/chats(?:\/|$)/i.test(pathname);
   const { enabled: streamlinedUiEnabled, loaded: streamlinedUiLoaded } = useStreamlinedUiEnabled();
   const { enabled: combinedInboxTasksEnabled } = useCombinedInboxTasksEnabled();
 
@@ -860,6 +877,7 @@ export function App() {
           <Route path="instance" element={<LegacySettingsRedirect />} />
           <Route path="instance/settings" element={<LegacySettingsRedirect />} />
           <Route path="instance/settings/*" element={<LegacySettingsRedirect />} />
+          <Route path="company/settings/appearance" element={<UnprefixedBoardRedirect />} />
           <Route path="companies" element={<UnprefixedBoardRedirect />} />
           <Route path="issues" element={<UnprefixedBoardRedirect />} />
           <Route path="tasks" element={<UnprefixedBoardRedirect />} />
@@ -925,7 +943,7 @@ export function App() {
           <Route path="execution-workspaces/:workspaceId/runtime-logs" element={<UnprefixedExecutionWorkspaceRedirect />} />
           <Route path="execution-workspaces/:workspaceId/issues" element={<UnprefixedExecutionWorkspaceRedirect />} />
           <Route path="execution-workspaces/:workspaceId/routines" element={<UnprefixedExecutionWorkspaceRedirect />} />
-          <Route path=":companyPrefix" element={streamlinedUiEnabled ? <Layout /> : <ProductionLayout />}>
+          <Route path=":companyPrefix" element={streamlinedUiEnabled || usesIconRail || isChatPath ? <Layout /> : <ProductionLayout />}>
             {boardRoutes(streamlinedUiEnabled, combinedInboxTasksEnabled)}
           </Route>
           <Route path="*" element={<NotFoundPage scope="global" />} />

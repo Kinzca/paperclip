@@ -117,9 +117,10 @@ export function SidebarShell({
   }, [storageKey]);
 
   // Unified width function (plan §5): one code path for every pinned state.
+  const fixedRail = compactRail && collapsed;
   const expandedWidth = open ? width : 0;
   const reservedWidth = !open ? 0 : collapsed ? SIDEBAR_RAIL_WIDTH : expandedWidth;
-  const panelWidth = !open ? 0 : collapsed && !peeking ? SIDEBAR_RAIL_WIDTH : expandedWidth;
+  const panelWidth = !open ? 0 : collapsed && (!peeking || fixedRail) ? SIDEBAR_RAIL_WIDTH : expandedWidth;
   const isOverlay = panelWidth > reservedWidth;
 
   // The drag handle can only resize the expanded width, so it is disabled while
@@ -127,12 +128,12 @@ export function SidebarShell({
   const canResize = resizable && open && !collapsed;
 
   const reservedStyle = useMemo(
-    () => ({ width: open && collapsed && compactRail ? "var(--chat-rail-width)" : `${reservedWidth}px` }),
-    [reservedWidth, open, collapsed, compactRail],
+    () => ({ width: open && fixedRail ? "var(--chat-rail-width)" : `${reservedWidth}px` }),
+    [reservedWidth, open, fixedRail],
   );
   const panelStyle = useMemo(
-    () => ({ width: open && collapsed && !peeking && compactRail ? "var(--chat-rail-width)" : `${panelWidth}px` }),
-    [panelWidth, open, collapsed, peeking, compactRail],
+    () => ({ width: open && fixedRail ? "var(--chat-rail-width)" : `${panelWidth}px` }),
+    [panelWidth, open, fixedRail],
   );
 
   const commitWidth = useCallback(
@@ -201,6 +202,7 @@ export function SidebarShell({
   return (
     <div className={cn("relative h-full shrink-0", className)} style={reservedStyle}>
       <div
+        data-fixed-icon-rail={fixedRail ? "" : undefined}
         className={cn(
           "absolute inset-y-0 left-0 flex flex-col overflow-hidden",
           // Open/close is instant (PAP-10676): no width transition so the rail and

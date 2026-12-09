@@ -1,3 +1,4 @@
+import { useAppearance } from "@/context/AppearanceContext";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { uiText, useUiLocale } from "@/i18n/ui";
 import { SetupWizardSidebarOutlet } from "./SetupWizard";
@@ -87,6 +88,9 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
   useUiLocale();
   const {
     setChatRoute,
+    setContextualRoute,
+    contextualSidebarOpen,
+    toggleChatSidebar,
     chatSidebarOpen,
     sidebarOpen,
     setSidebarOpen,
@@ -97,6 +101,8 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
     isMobile,
     setForceCollapsed,
   } = useSidebar();
+  const { usesIconRail } = useAppearance();
+  const desktopRail = usesIconRail && !isMobile;
   const { openNewIssue, openOnboarding } = useDialogActions();
   const { togglePanelVisible } = usePanel();
   // Optional: Layout also renders in harnesses without a ToastProvider.
@@ -223,7 +229,11 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
     <SkillsContextualSidebar />
   ) : sharedSecondarySidebar;
   const hasSecondarySidebar = secondarySidebar != null;
-  const keepsPrimarySidebar = streamlinedUiEnabled && hasSecondarySidebar && (
+  useEffect(() => {
+    setContextualRoute?.(hasSecondarySidebar);
+    return () => setContextualRoute?.(false);
+  }, [hasSecondarySidebar, setContextualRoute]);
+  const keepsPrimarySidebar = !desktopRail && streamlinedUiEnabled && hasSecondarySidebar && (
     isAgentChatRoute
     || shellRoute.builtInContextualSurface === "skills"
     || shellRoute.builtInContextualSurface === "agent"
@@ -231,8 +241,8 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
     || isAppsRoute
     || isToolsRoute
   );
-  const replacesPrimarySidebar = streamlinedUiEnabled && hasSecondarySidebar && !keepsPrimarySidebar;
-  const showsAdjacentSecondarySidebar = hasSecondarySidebar && (!streamlinedUiEnabled || keepsPrimarySidebar);
+  const replacesPrimarySidebar = !desktopRail && streamlinedUiEnabled && hasSecondarySidebar && !keepsPrimarySidebar;
+  const showsAdjacentSecondarySidebar = hasSecondarySidebar && (desktopRail || !streamlinedUiEnabled || keepsPrimarySidebar);
   const contextualSurface: ContextualSidebarSurface | null = !streamlinedUiEnabled || !hasSecondarySidebar
     ? null
     : routeSidebarSlot && !shellRoute.builtInContextualSurface
@@ -590,6 +600,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
         // computed as visible, so native body scroll + the sticky breadcrumb keep
         // working.
         isMobile ? "min-h-dvh overflow-x-clip" : "flex h-dvh flex-col overflow-clip",
+        desktopRail && "appearance-desktop-shell",
       )}
       >
       <a
@@ -631,21 +642,21 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
           </div>
         ) : (
           <SidebarShell
-            compactRail={isAgentChatRoute}
+            compactRail={desktopRail}
             open={sidebarOpen}
             collapsed={replacesPrimarySidebar ? false : collapsed}
             peeking={replacesPrimarySidebar ? false : peeking}
-            resizable
-            onPanelMouseEnter={replacesPrimarySidebar ? undefined : handlePanelPointerEnter}
-            onPanelMouseLeave={replacesPrimarySidebar ? undefined : handlePanelPointerLeave}
-            onPanelFocusCapture={!replacesPrimarySidebar && collapsed ? handlePanelFocus : undefined}
-            onPanelBlurCapture={!replacesPrimarySidebar && collapsed ? handlePanelBlur : undefined}
+            resizable={!desktopRail}
+            onPanelMouseEnter={desktopRail || replacesPrimarySidebar ? undefined : handlePanelPointerEnter}
+            onPanelMouseLeave={desktopRail || replacesPrimarySidebar ? undefined : handlePanelPointerLeave}
+            onPanelFocusCapture={!desktopRail && !replacesPrimarySidebar && collapsed ? handlePanelFocus : undefined}
+            onPanelBlurCapture={!desktopRail && !replacesPrimarySidebar && collapsed ? handlePanelBlur : undefined}
           >
             <div className="flex flex-1 min-h-0">
               {replacesPrimarySidebar ? (
                 <SecondarySidebar>{secondarySidebar}</SecondarySidebar>
               ) : (
-                <Sidebar>{sidebarSections}</Sidebar>
+                <Sidebar hasContextualDrawer={desktopRail && hasSecondarySidebar}>{sidebarSections}</Sidebar>
               )}
             </div>
             <SidebarAccountMenu
@@ -655,20 +666,21 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
           </SidebarShell>
         )}
 
-        {!isMobile && showsAdjacentSecondarySidebar && !keepsPrimarySidebar && (!isAgentChatRoute || chatSidebarOpen) ? (
-          <SecondarySidebar className={isAgentChatRoute ? "chat-conversations-column shrink-0" : "w-60 shrink-0"}>
+        {!isMobile && showsAdjacentSecondarySidebar && !keepsPrimarySidebar && (desktopRail ? contextualSidebarOpen : !isAgentChatRoute || chatSidebarOpen) ? (
+          <SecondarySidebar className={cn(isAgentChatRoute ? "chat-conversations-column shrink-0" : "w-60 shrink-0", desktopRail && "appearance-drawer")}>
             {secondarySidebar}
           </SecondarySidebar>
         ) : null}
 
         <div className={cn("flex min-w-0 flex-col", isMobile ? "w-full" : "h-full flex-1")}>
-          {!isMobile && !isAgentChatRoute && <div className="flex shrink-0 items-center gap-2 px-3 py-1">
+          {!isMobile && !desktopRail && <div className="flex shrink-0 items-center gap-2 px-3 py-1">
             <button type="button" onClick={toggleSidebar} aria-label={uiText(sidebarOpen ? "Collapse main sidebar" : "Expand main sidebar")} className="rounded-md px-2 py-1 text-sm hover:bg-accent">{sidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}</button>
+            {isAgentChatRoute && !chatSidebarOpen && <button type="button" onClick={toggleChatSidebar} className="rounded-md px-2 py-1 text-sm hover:bg-accent">{uiText("Expand chat sidebar")}</button>}
           </div>}
 
           <div
             className={cn(
-              !isMobile && useStreamlinedTaskDetailShell && "hidden",
+              !isMobile && (useStreamlinedTaskDetailShell || isAgentChatRoute) && "hidden",
               isMobile && "sticky top-0 z-20 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/85",
             )}
           >
@@ -725,7 +737,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
                 // The task thread owns its scrollable top spacing. Leaving the
                 // page shell's top padding in place creates a stationary dark
                 // strip below the breadcrumb while messages scroll behind it.
-                !isMobile && useStreamlinedTaskDetailShell && "pt-0 md:pt-0",
+                !isMobile && (useStreamlinedTaskDetailShell || isAgentChatRoute) && "min-w-0 pt-0 md:pt-0",
                 // Reserve the scrollbar gutter on desktop so pages whose height
                 // changes (e.g. switching skill-detail tabs) don't widen/shift
                 // when the vertical scrollbar appears or disappears (PAP-10907).
@@ -733,7 +745,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
                   ? isTaskDetailRoute
                     ? "overflow-visible pb-(--tc-composer-visible-nav-offset)"
                     : "overflow-visible pb-(--sz-calc-14)"
-                  : "overflow-auto [scrollbar-gutter:stable]",
+                  : isAgentChatRoute ? "overflow-hidden" : "overflow-auto [scrollbar-gutter:stable]",
               )}
             >
               {hasUnknownCompanyPrefix ? (

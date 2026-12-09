@@ -1,6 +1,11 @@
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { SidebarNavExpandedProvider } from "./SidebarNavItem";
 import { uiText, useUiLocale } from "@/i18n/ui";
 import {
   Inbox,
+  Ellipsis,
+  PanelLeft,
   ListChecks,
   CircleCheck,
   Target,
@@ -51,7 +56,7 @@ import { SidebarPlugins } from "./SidebarPlugins";
 import { SidebarCompanyMenu } from "./SidebarCompanyMenu";
 import { primarySidebarStyles } from "./primary-sidebar-styles";
 
-export function Sidebar({ children }: { children?: ReactNode }) {
+export function Sidebar({ children, hasContextualDrawer }: { children?: ReactNode; hasContextualDrawer?: boolean }) {
   useUiLocale();
   const { openNewIssue } = useDialogActions();
   const { enabled: agentChatEnabled } = useAgentChatEnabled();
@@ -60,8 +65,9 @@ export function Sidebar({ children }: { children?: ReactNode }) {
   const [workOpen, setWorkOpen] = useState(true);
   const [organizationOpen, setOrganizationOpen] = useState(true);
   const { selectedCompanyId, selectedCompany } = useCompany();
-  const { collapsed, peeking } = useSidebar();
+  const { collapsed, peeking, contextualSidebarOpen, toggleSidebar } = useSidebar();
   const { enabled: streamlinedUiEnabled } = useStreamlinedUiEnabled();
+  const [moreOpen, setMoreOpen] = useState(false);
   const rail = collapsed && !peeking;
   const inboxBadge = useInboxBadge(selectedCompanyId);
   const { data: experimentalSettings } = useQuery({
@@ -127,17 +133,53 @@ export function Sidebar({ children }: { children?: ReactNode }) {
     companyPrefix: selectedCompany?.issuePrefix ?? null,
   };
 
-  if (rail) return <aside className="chat-primary-rail flex h-full flex-col bg-sidebar">
-    <div className="flex h-14 items-center justify-center"><SidebarCompanyMenu /></div>
-    <nav className="flex flex-1 flex-col gap-2 py-3">
+  if (rail) return <aside className="appearance-rail flex h-full min-h-0 w-full flex-col items-center">
+    <div className="flex h-14 shrink-0 items-center">
+      {hasContextualDrawer && <Button variant="ghost" size="icon-sm" onClick={toggleSidebar}
+        aria-expanded={contextualSidebarOpen} aria-label={uiText("Toggle contextual drawer")} title={uiText("Toggle contextual drawer")}>
+        <PanelLeft className="size-4" />
+      </Button>}
+    </div>
+    <nav className="appearance-rail-links flex min-h-0 w-full flex-1 flex-col overflow-y-auto" aria-label={uiText("Main navigation")}>
+      {agentChatEnabled && <SidebarNavItem to="/chats" label={uiText("Chat")} icon={MessageCircle} />}
       <SidebarNavItem to="/inbox" label={uiText("Inbox")} icon={Inbox} badge={inboxBadge.inbox} badgeTone="danger" />
-      <SidebarNavItem to="/chats" label={uiText("Chat")} icon={MessageCircle} />
       <SidebarNavItem to="/issues" label={uiText("Tasks")} icon={CircleCheck} />
       <SidebarNavItem to="/projects" label={uiText("Projects")} icon={FolderOpen} />
       <SidebarNavItem to="/routines" label={uiText("Routines")} icon={Repeat} />
       <SidebarNavItem to="/agents" label={uiText("Agents")} icon={Users} />
+      <div className="flex justify-center">
+        <Popover open={moreOpen} onOpenChange={setMoreOpen}>
+          <PopoverTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label={uiText("More features")} title={uiText("More features")}><Ellipsis className="size-4" /></Button>
+          </PopoverTrigger>
+          <PopoverContent side="right" align="start" aria-label={uiText("More features")} className="appearance-elevated max-h-(--radix-popover-content-available-height) w-56 overflow-y-auto p-1">
+            <SidebarNavExpandedProvider>
+              <div onClick={event => { if (event.target instanceof Element && event.target.closest("a")) setMoreOpen(false); }}>
+                <SidebarNavItem to="/dashboard" label={uiText("Dashboard")} icon={LayoutDashboard} liveCount={liveRunCount} />
+                <SidebarNavItem to="/search" label={uiText("Search")} icon={Search} />
+                <SidebarPlugins context={pluginContext} />
+                <SidebarNavItem to="/apps" label={uiText("Connectors")} icon={Unplug} />
+                <SidebarNavItem to="/skills" label={uiText("Skills")} icon={Boxes} />
+                <SidebarNavItem to="/artifacts" label={uiText("Artifacts")} icon={Package} />
+                <SidebarNavItem to="/activity" label={uiText("Audit")} icon={History} />
+                <SidebarNavItem to="/workflows" label={uiText("Task workflows")} icon={GitBranch} />
+                {!streamlinedUiEnabled && <SidebarNavItem to="/org" label={uiText("Org")} icon={Network} />}
+                {!streamlinedUiEnabled && <SidebarNavItem to="/timeline" label={uiText("Timeline")} icon={GanttChartSquare} />}
+                {!streamlinedUiEnabled && <SidebarNavItem to="/costs" label={uiText("Costs")} icon={DollarSign} />}
+                {experimentalSettings?.enableIsolatedWorkspaces && <SidebarNavItem to="/workspaces" label={uiText("Workspaces")} icon={GitBranch} />}
+                {showDecisions && <SidebarNavItem to="/decisions" label={uiText("Decisions")} icon={CircleCheck} badge={attentionCount} />}
+                {showStatusCards && <SidebarNavItem to="/status" label={uiText("Status")} icon={LayoutGrid} />}
+                {showCases && <SidebarNavItem to="/cases" label={uiText("Cases")} icon={Layers} />}
+                {showPipelines && <SidebarNavItem to="/pipelines" label={uiText("Pipelines")} icon={GitBranch} />}
+                {showGoalsLink && <SidebarNavItem to="/goals" label={uiText("Goals")} icon={Target} />}
+                {conferenceRoomChatEnabled && <SidebarNavItem to="/board-chat" label={uiText("Conference Room")} icon={MessagesSquare} />}
+              </div>
+            </SidebarNavExpandedProvider>
+          </PopoverContent>
+        </Popover>
+      </div>
     </nav>
-    <SidebarNavItem to="/company/settings" label={uiText("Settings")} icon={Settings} />
+    <div className="appearance-company-switch flex w-full shrink-0 justify-center py-1"><SidebarCompanyMenu /></div>
   </aside>;
   return (
     <aside

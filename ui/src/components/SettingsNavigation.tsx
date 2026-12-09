@@ -15,6 +15,7 @@ export interface SettingsDestination {
 }
 
 export const generalSettingsLinks: SettingsDestination[] = [
+  { title: "Appearance", description: "Choose your layout, theme, and interface details.", path: "/company/settings/appearance", keywords: "外观 主题 圆角 密度 布局" },
   { title: "Agent rules", description: "Shared instructions and AI assistance.", path: "/company/settings/agent-rules", keywords: "智能体 指令 提示词 决策 快速响应" },
   { title: "Storage", description: "Review usage, backups and cleanup.", path: "/company/settings/instance/storage", keywords: "存储 占用 清理 备份" },
   { title: "Members and permissions", description: "Manage people, hiring and interaction policies.", path: "/company/settings/members", hiddenSetting: "company.members" },

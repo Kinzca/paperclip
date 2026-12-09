@@ -61,6 +61,8 @@ const mockSidebar = vi.hoisted(() => ({
   collapseLocked: false,
   peeking: false,
   toggleCollapsed: vi.fn(),
+  toggleSidebar: vi.fn(),
+  contextualSidebarOpen: true,
   setCollapsed: vi.fn(),
 }));
 
@@ -148,7 +150,7 @@ async function flushReact() {
 describe("Sidebar", () => {
   let container: HTMLDivElement;
 
-  async function renderSidebar() {
+  async function renderSidebar(hasContextualDrawer = false) {
     const root = createRoot(container);
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -158,7 +160,7 @@ describe("Sidebar", () => {
       root.render(
         <QueryClientProvider client={queryClient}>
           <TooltipProvider>
-            <Sidebar />
+            <Sidebar hasContextualDrawer={hasContextualDrawer} />
           </TooltipProvider>
         </QueryClientProvider>,
       );
@@ -167,6 +169,23 @@ describe("Sidebar", () => {
 
     return root;
   }
+
+  it("renders one drawer toggle and exposes secondary destinations in More", async () => {
+    mockSidebar.collapsed = true;
+    const root = await renderSidebar(true);
+    const toggles = container.querySelectorAll<HTMLButtonElement>('[aria-label="Toggle contextual drawer"]');
+    expect(toggles).toHaveLength(1);
+    expect(toggles[0]?.getAttribute("aria-expanded")).toBe("true");
+    toggles[0]?.click();
+    expect(mockSidebar.toggleSidebar).toHaveBeenCalledOnce();
+
+    flushSync(() => container.querySelector<HTMLButtonElement>('[aria-label="More features"]')?.click());
+    const menu = document.querySelector('[role="dialog"][aria-label="More features"]');
+    expect(menu?.querySelector('a[href="/apps"]')?.textContent).toBe("Connectors");
+    expect(menu?.querySelector('a[href="/skills"]')?.textContent).toBe("Skills");
+    expect(menu?.textContent).toContain("Fixture plugin");
+    flushSync(() => root.unmount());
+  });
 
   beforeEach(() => {
     container = document.createElement("div");

@@ -1,3 +1,5 @@
+import { Palette } from "lucide-react";
+import { LanguageSelect } from "./LanguageSelect";
 import { uiText, useUiLocale } from "@/i18n/ui";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -171,7 +173,7 @@ export function SidebarAccountMenu({
   }
 
   return (
-    <div className="bg-border/50 px-3 py-2 dark:bg-muted">
+    <div className={cn(rail ? "appearance-rail-account p-1" : "bg-border/50 px-3 py-2 dark:bg-muted")}>
       <div className={cn("flex items-center gap-0.5", !rail && "px-2")}>
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
@@ -179,7 +181,7 @@ export function SidebarAccountMenu({
               type="button"
               className={cn(
                 "flex min-w-0 items-center gap-2.5 rounded-lg text-left text-(length:--text-compact) font-medium text-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                rail ? "w-full px-3 py-2" : "flex-1 px-2 py-1.5",
+                rail ? "w-full justify-center py-2" : "flex-1 px-2 py-1.5",
               )}
               aria-label={uiText("Open account menu")}
             >
@@ -194,7 +196,7 @@ export function SidebarAccountMenu({
             side="top"
             align="start"
             sideOffset={10}
-            className="min-h-(--profile-popover-min-height) w-(--profile-popover-width) max-w-(--sz-calc-24) overflow-hidden rounded-xl border-border bg-popover p-0 shadow-(--shadow-profile-popover)"
+            className={cn(rail && "appearance-elevated", "min-h-(--profile-popover-min-height) w-(--profile-popover-width) max-w-(--sz-calc-24) overflow-hidden rounded-xl border-border bg-popover p-0 shadow-(--shadow-profile-popover)")}
           >
             {/* The profile link is a stretched overlay so the staging SHA anchor can sit beside the email without nesting anchors. */}
             <div className="relative flex h-(--profile-popover-header-height) shrink-0 items-center gap-2.5 px-3.5">
@@ -231,11 +233,13 @@ export function SidebarAccountMenu({
 
             <div className="flex flex-1 flex-col gap-0.5 border-t border-border px-2.5 pb-2.5 pt-2">
               <MenuAction
-                label={uiText("Settings")}
+                label={uiText(rail ? "Company settings" : "Settings")}
                 icon={Settings}
                 href="/company/settings"
                 onClick={closeNavigationChrome}
               />
+              <MenuAction label={uiText("Appearance")} icon={Palette} href="/company/settings/appearance" onClick={closeNavigationChrome} />
+              {rail && <div className="px-2.5 py-1"><LanguageSelect /></div>}
               {showInvite && inviteHref ? (
                 <MenuAction
                   label={uiText("Invite")}

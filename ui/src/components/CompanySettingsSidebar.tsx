@@ -2,6 +2,7 @@ import { uiText, useUiLocale } from "@/i18n/ui";
 import { useQuery } from "@tanstack/react-query";
 import {
   HardDrive,
+  Palette,
   ArrowLeft,
   Cpu,
   Download,
@@ -109,6 +110,7 @@ export function CompanySettingsSidebar() {
         <div data-slot="contextual-sidebar-group" className={primarySidebarStyles.group}>
           <SidebarNavItem to="/company/settings" label={uiText("General")} icon={SlidersHorizontal} end
             active={pathname.endsWith("/company/settings") || pathname.includes("/company/settings/general/")} />
+          <SidebarNavItem to="/company/settings/appearance" label={uiText("Appearance")} icon={Palette} />
           <SidebarNavItem to="/company/settings/agent-rules" label={uiText("Agent rules")} icon={Bot} />
           <SidebarNavItem to={`${INSTANCE_SETTINGS_PATH_PREFIX}/storage`} label={uiText("Storage")} icon={HardDrive} />
           {showPage("instance.profile") && (

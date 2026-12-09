@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AppearanceProvider } from "@/context/AppearanceContext";
+import { APPEARANCE_STORAGE_KEY } from "@/lib/appearance";
 import { AgentConversationsSidebar } from "./AgentConversationsSidebar";
 const state = vi.hoisted(() => ({ pathname: "/A/chats/alice", navigate: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), restore: vi.fn() }));
 vi.mock("@/context/CompanyContext", () => ({ useCompany: () => ({ selectedCompany: { interactionResolverGovernance: { executiveProxy: { enabled: true, proxyAgentId: "alice" } } } }) }));
@@ -54,4 +56,18 @@ it("reveals topic search on demand and filters the topic list", async () => {
   });
   expect(container.textContent).toContain("two");
   expect(container.textContent).not.toContain("one");
+});
+
+it("leaves the Desktop Minimal drawer toggle to the global rail", async () => {
+  expect(container.querySelector('[aria-label="Collapse chat sidebar"]')).not.toBeNull();
+  localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify({ preset: "desktop-minimal" }));
+  try {
+    await act(async () => root.render(
+      <AppearanceProvider><QueryClientProvider client={client}><AgentConversationsSidebar /></QueryClientProvider></AppearanceProvider>,
+    ));
+    expect(container.querySelector('[aria-label="Collapse chat sidebar"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Search topics"]')).not.toBeNull();
+  } finally {
+    localStorage.removeItem(APPEARANCE_STORAGE_KEY);
+  }
 });

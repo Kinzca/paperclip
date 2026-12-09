@@ -1268,6 +1268,7 @@ export function TaskChatComposer({
           : "paperclip-task-chat-composer rounded-xl bg-card p-(--sz-18px)",
         mobile && "p-3",
       )}
+        data-conversation-composer={conversationMode ? "" : undefined}
         onKeyDownCapture={(e) => {
         // Capture mode shortcuts on the wrapper so they work while the rich
         // editor is focused and win over Lexical/browser bindings. Match the

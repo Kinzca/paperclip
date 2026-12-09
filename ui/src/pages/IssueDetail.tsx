@@ -2976,6 +2976,7 @@ export function IssueDetail({ tasksTab }: { tasksTab?: TaskSidePanelProps["tasks
 /** One controller and surface for both task URLs and agent conversations. */
 export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskSidePanelProps["tasksTab"]; conversation?: {
   agent: Agent; issue: Issue | null; ensureIssue: () => Promise<Issue>;
+  onMessagePresenceChange?: (hasMessages: boolean) => void;
 } }) {
   useUiLocale();
   const { issueId: routeIssueId, companyPrefix } = useParams<{ issueId: string; companyPrefix: string }>();
@@ -3196,6 +3197,12 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
     () => flattenIssueCommentPages(commentPages?.pages),
     [commentPages?.pages],
   );
+  const onMessagePresenceChange = conversation?.onMessagePresenceChange;
+  const hasConversationMessages = comments.length > 0;
+  useEffect(() => {
+    onMessagePresenceChange?.(hasConversationMessages);
+  }, [hasConversationMessages, onMessagePresenceChange]);
+
 
   useLayoutEffect(() => {
     beginIssueDetailNavigation();
@@ -8046,7 +8053,7 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
                   onRefreshLatestComments={refetchLatestComments}
                   composerRef={commentComposerRef}
                   composerAccessory={
-                    conversation ? <div className="chat-composer-context flex items-center gap-2 rounded-t-2xl bg-muted/60 px-4 py-2 text-xs text-muted-foreground"><span className="font-medium text-foreground">{conversation.agent.name}</span><span>·</span><span className="truncate">{companies.find(company => company.id === issue.companyId)?.name}</span><span className="ml-auto">{uiText(issue.proxyAttention ? "Proxy handling" : "Agent hosted")}</span></div> : hasVisibleMonitorSurface(issue) ? (
+                    conversation ? <div className="chat-composer-context flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"><span className="min-w-0 flex-1 truncate"><span className="font-medium text-foreground">{conversation.agent.name}</span> · {companies.find(company => company.id === issue.companyId)?.name}</span><span className="shrink-0">{uiText(issue.proxyAttention ? "Proxy handling" : "Agent hosted")}</span></div> : hasVisibleMonitorSurface(issue) ? (
                       <IssueMonitorComposerStrip
                         issue={issue}
                         workProducts={workProducts}

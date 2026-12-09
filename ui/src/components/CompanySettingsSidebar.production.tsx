@@ -14,6 +14,7 @@ import {
   Puzzle,
   Shield,
   SlidersHorizontal,
+  Palette,
   Upload,
   UserRoundPen,
   Users,
@@ -107,6 +108,7 @@ export function CompanySettingsSidebar() {
         <div className="flex flex-col gap-0.5">
           <SidebarNavItem to="/company/settings" label={uiText("General")} icon={SlidersHorizontal} end
             active={pathname.endsWith("/company/settings") || pathname.includes("/company/settings/general/")} />
+          <SidebarNavItem to="/company/settings/appearance" label={uiText("Appearance")} icon={Palette} />
           <SidebarNavItem to="/company/settings/agent-rules" label={uiText("Agent rules")} icon={Bot} />
           <SidebarNavItem to={`${INSTANCE_SETTINGS_PATH_PREFIX}/storage`} label={uiText("Storage")} icon={HardDrive} />
           {showPage("instance.profile") && (

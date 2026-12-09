@@ -1,3 +1,4 @@
+import { Sparkles } from "lucide-react";
 import { getUiLocale } from "@/i18n/ui";
 import { uiText, useUiLocale } from "@/i18n/ui";
 import {
@@ -3028,7 +3029,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                         {threadHeaderWithBlockers}
                       </div>
                     ) : null}
-                    {conversationMode ? <div className="chat-welcome flex flex-1 flex-col items-center justify-center gap-6 px-6 py-10 text-center"><span className="flex size-14 items-center justify-center rounded-2xl bg-muted/40 text-2xl text-muted-foreground" aria-hidden>✳</span><h2 className="text-2xl font-medium tracking-tight">{uiText("What would you like {{agentName}} to move forward today?", { agentName: agentMap?.get(issueAssigneeAgentId ?? "")?.name ?? uiText("your agent") })}</h2><p className="text-sm text-muted-foreground">{uiText("Share a goal, explore an idea, or delegate the next step.")}</p></div> : <div className="px-3 py-10 text-center text-sm text-muted-foreground">{emptyMessage}</div>}
+                    {conversationMode ? <div className="chat-welcome mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center gap-6 px-6 py-10 text-center"><Sparkles className="size-8 text-muted-foreground" strokeWidth={1.25} aria-hidden="true" /><h2 className="text-2xl font-medium tracking-tight">{uiText("What would you like {{agentName}} to move forward today?", { agentName: agentMap?.get(issueAssigneeAgentId ?? "")?.name ?? uiText("your agent") })}</h2><p className="text-sm text-muted-foreground">{uiText("Share a goal, explore an idea, or delegate the next step.")}</p></div> : <div className="px-3 py-10 text-center text-sm text-muted-foreground">{emptyMessage}</div>}
                     {bottomBlockerLinks ? (
                       <div
                         className={cn(
@@ -3160,7 +3161,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
             ) : null}
             {showComposer ? (
               <TaskChatComposerDock mobile={isMobile} streamlined={streamlinedUiEnabled} concealed={!historyRevealed}>
-                {composerAccessory}
+                {!conversationMode && composerAccessory}
                 {tailTurnStatus ? (
                   <TaskChatTurnStatusIsland model={tailTurnStatus} />
                 ) : null}
@@ -3212,6 +3213,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                     />
                   ) : null}
                   <div className="relative z-10">
+                    {conversationMode && composerAccessory}
                     <TaskChatComposer
                       onAdd={handleThreadAdd}
                       confirmedSubmissionIds={new Set(comments.filter((comment) =>

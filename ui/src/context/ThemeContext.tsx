@@ -8,11 +8,13 @@ import {
   type ReactNode,
 } from "react";
 
+export type ThemePreference = Theme | "system";
 type Theme = "light" | "dark";
 
 interface ThemeContextValue {
   theme: Theme;
-  setTheme: (theme: Theme) => void;
+  preference: ThemePreference;
+  setTheme: (theme: ThemePreference) => void;
   toggleTheme: () => void;
 }
 
@@ -55,9 +57,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // follow OS-level changes mid-session without being persisted.
   const [hasExplicitChoice, setHasExplicitChoice] = useState<boolean>(() => hasStoredTheme());
 
-  const setTheme = useCallback((nextTheme: Theme) => {
-    setHasExplicitChoice(true);
-    setThemeState(nextTheme);
+  const setTheme = useCallback((nextTheme: ThemePreference) => {
+    setHasExplicitChoice(nextTheme !== "system");
+    setThemeState(nextTheme === "system" ? (window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ? "dark" : "light") : nextTheme);
   }, []);
 
   const toggleTheme = useCallback(() => {
@@ -67,9 +69,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     applyTheme(theme);
-    if (!hasExplicitChoice) return;
     try {
-      localStorage.setItem(THEME_STORAGE_KEY, theme);
+      if (hasExplicitChoice) localStorage.setItem(THEME_STORAGE_KEY, theme);
+      else localStorage.removeItem(THEME_STORAGE_KEY);
     } catch {
       // Ignore local storage write failures in restricted environments.
     }
@@ -91,10 +93,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       theme,
+      preference: hasExplicitChoice ? theme : "system" as const,
       setTheme,
       toggleTheme,
     }),
-    [theme, setTheme, toggleTheme],
+    [theme, hasExplicitChoice, setTheme, toggleTheme],
   );
 
   return (

@@ -21,11 +21,11 @@ it("starts folded, renders progress, branch and worktree and accepts a delivery"
 it("switches from a compact floating summary to the workbench", async () => {
   await render("11111111-1111-4111-8111-111111111111");
   await click("Outputs & tasks");
-  expect(container.querySelector(".chat-floating-card")).not.toBeNull();
+  expect(container.querySelector(".chat-floating-card.appearance-elevated")).not.toBeNull();
   expect(container.querySelector(".chat-workbench")).toBeNull();
   await click("View all");
   expect(container.querySelector(".chat-floating-card")).toBeNull();
-  expect(container.querySelector(".chat-workbench")).not.toBeNull();
+  expect(container.querySelector(".chat-workbench.appearance-elevated")).not.toBeNull();
   await click("Expand workbench");
   expect(container.querySelector(".chat-workbench-wide")).not.toBeNull();
   await click("Conversation details");

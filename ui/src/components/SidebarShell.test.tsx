@@ -168,10 +168,13 @@ describe("SidebarShell", () => {
     expect(handle()).toBeNull();
   });
 
-  it("uses the token width only for the compact Chat rail", () => {
-    act(() => root.render(<SidebarShell open collapsed compactRail><div>Chat</div></SidebarShell>));
+  it("keeps the Desktop Minimal rail fixed even if peek and resize are requested", () => {
+    act(() => root.render(<SidebarShell open collapsed compactRail peeking resizable><div>Chat</div></SidebarShell>));
     expect(spacer().style.width).toBe("var(--chat-rail-width)");
     expect(panel().style.width).toBe("var(--chat-rail-width)");
+    expect(panel().hasAttribute("data-fixed-icon-rail")).toBe(true);
+    expect(panel().hasAttribute("data-sidebar-overlay")).toBe(false);
+    expect(handle()).toBeNull();
   });
 
   it("hides all sidebar width when closed, even if pinned collapsed", () => {

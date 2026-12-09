@@ -1,3 +1,4 @@
+import { useAppearance } from "./AppearanceContext";
 import {
   createContext,
   useCallback,
@@ -9,6 +10,8 @@ import {
 } from "react";
 
 interface SidebarContextValue {
+  setContextualRoute: (active: boolean) => void;
+  contextualSidebarOpen: boolean;
   setChatRoute: (active: boolean) => void;
   // Desktop navigation visibility is persisted independently from chat navigation.
   sidebarOpen: boolean;
@@ -23,7 +26,7 @@ interface SidebarContextValue {
   toggleCollapsed: () => void;
   // Legacy lock remains disabled; Chat owns its independent navigation state.
   collapseLocked: boolean;
-  // Chat rail stays compact until explicitly expanded.
+  // Legacy hover and focus peek state.
   peeking: boolean;
   setPeeking: (next: boolean) => void;
   // Legacy requests remain observable without affecting the global nav.
@@ -43,16 +46,19 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= MOBILE_BREAKPOINT && localStorage.getItem("paperclip.sidebar.open") !== "0");
 
   const [chatRoute, setChatRoute] = useState(false);
-  const [chatNav, setChatNav] = useState(() => localStorage.getItem("paperclip.chat-nav") ?? "rail");
-  const collapsed = !isMobile && chatRoute && chatNav === "rail";
-  const visible = !isMobile && chatRoute ? chatNav !== "hidden" : sidebarOpen;
-  const toggleSidebar = useCallback(() => {
-    if (!isMobile && chatRoute) setChatNav(value => value === "expanded" ? "rail" : value === "rail" ? "hidden" : "expanded");
-    else setSidebarOpen(value => !value);
-  }, [chatRoute, isMobile]);
-  useEffect(() => { localStorage.setItem("paperclip.chat-nav", chatNav); }, [chatNav]);
+  const [hasContextualRoute, setContextualRoute] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(true);
+  const { usesIconRail } = useAppearance();
+  const collapsed = !isMobile && usesIconRail;
+  const visible = collapsed || sidebarOpen;
   const [chatSidebarOpen, setChatSidebarOpen] = useState(() => localStorage.getItem("paperclip.chat-sidebar.open") !== "0");
   const toggleChatSidebar = useCallback(() => setChatSidebarOpen(value => !value), []);
+  const contextualSidebarOpen = chatRoute ? chatSidebarOpen : drawerOpen;
+  const toggleSidebar = useCallback(() => {
+    if (!collapsed) setSidebarOpen(value => !value);
+    else if (chatRoute) toggleChatSidebar();
+    else if (hasContextualRoute) setDrawerOpen(value => !value);
+  }, [collapsed, chatRoute, hasContextualRoute, toggleChatSidebar]);
   useEffect(() => { localStorage.setItem("paperclip.chat-sidebar.open", chatSidebarOpen ? "1" : "0"); }, [chatSidebarOpen]);
   useEffect(() => { if (!isMobile) localStorage.setItem("paperclip.sidebar.open", sidebarOpen ? "1" : "0"); }, [sidebarOpen, isMobile]);
   useEffect(() => {
@@ -60,17 +66,19 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
       const target = event.target;
       if (event.defaultPrevented || event.repeat || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "b" || event.altKey || event.shiftKey) return;
       if (target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=textbox]")) return;
+      if (collapsed && !hasContextualRoute && !chatRoute) return;
       event.preventDefault();
       toggleSidebar();
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [toggleSidebar]);
+  }, [toggleSidebar, collapsed, hasContextualRoute, chatRoute]);
   const [routeRequestsCollapsed, setRouteRequestsCollapsed] = useState(false);
   const [forceCollapsed, setForceCollapsed] = useState(false);
 
   useEffect(() => {
-    const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`);
+    const mql = window.matchMedia?.(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`);
+    if (!mql) return;
     const onChange = (e: MediaQueryListEvent) => {
       setIsMobile(e.matches);
       setSidebarOpen(!e.matches && localStorage.getItem("paperclip.sidebar.open") !== "0");
@@ -88,10 +96,12 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<SidebarContextValue>(
     () => ({
+      contextualSidebarOpen,
       chatSidebarOpen,
       toggleChatSidebar,
       sidebarOpen: visible,
       setChatRoute,
+      setContextualRoute,
       setSidebarOpen,
       toggleSidebar,
       isMobile,
@@ -107,6 +117,7 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
       setRouteRequestsCollapsed,
     }),
     [
+      contextualSidebarOpen,
       chatSidebarOpen,
       toggleChatSidebar,
       visible,

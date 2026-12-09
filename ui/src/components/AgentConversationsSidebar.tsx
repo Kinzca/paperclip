@@ -1,3 +1,4 @@
+import { useAppearance } from "@/context/AppearanceContext";
 import { useState, useRef, useEffect } from "react";
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { isExecutiveProxyActive, resolveExecutiveProxyConfig, type Agent, type Issue } from "@paperclipai/shared";
@@ -15,7 +16,7 @@ import { queryKeys } from "@/lib/queryKeys";
 import { uiText, useUiLocale } from "@/i18n/ui";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { SquarePen, PanelLeftClose, ChevronDown, Search, ListFilter, Pencil, Archive, ArchiveRestore, Folder } from "lucide-react";
+import { SquarePen, ChevronLeft, ChevronDown, Search, ListFilter, Pencil, Archive, ArchiveRestore, Folder } from "lucide-react";
 
 /** Company-scoped contacts and independent topics share the existing second column. */
 export function AgentConversationsSidebar() {
@@ -24,6 +25,7 @@ export function AgentConversationsSidebar() {
   const { selectedCompany } = useCompany();
   const client = useQueryClient();
   const navigate = useNavigate();
+  const { usesIconRail } = useAppearance();
   const { isMobile, setSidebarOpen, toggleChatSidebar } = useSidebar();
   const { pathname } = useLocation();
   const [agentMenu, setAgentMenu] = useState(false);
@@ -88,7 +90,7 @@ export function AgentConversationsSidebar() {
       <Button variant="ghost" className="min-w-0 flex-1 justify-start gap-1 px-2" aria-expanded={agentMenu} onClick={() => setAgentMenu(value => !value)}>{selected?.name ?? uiText("Chat")}<ChevronDown className="size-3.5 shrink-0" /></Button>
       <Button variant="ghost" size="icon-xs" aria-label={uiText("Show archived topics")} aria-pressed={showArchived} title={uiText("Show archived topics")} onClick={() => setShowArchived(value => !value)}><ListFilter className="size-4" /></Button>
       <Button variant="ghost" size="icon-xs" aria-label={uiText("Search topics")} title={uiText("Search topics")} aria-expanded={searchOpen} onClick={() => setSearchOpen(value => !value)}><Search className="size-4" /></Button>
-      <Button variant="ghost" size="icon-xs" aria-label={uiText("Collapse chat sidebar")} title={uiText("Collapse chat sidebar")} onClick={toggleChatSidebar}><PanelLeftClose className="size-4" /></Button>
+      {!usesIconRail && !isMobile && <Button variant="ghost" size="icon-xs" aria-label={uiText("Collapse chat sidebar")} title={uiText("Collapse chat sidebar")} onClick={toggleChatSidebar}><ChevronLeft className="size-4" /></Button>}
       {agentMenu && <div className="absolute inset-x-0 top-full z-30 flex max-h-80 flex-col gap-2 overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-lg" onKeyDown={event => { if (event.key === "Escape") setAgentMenu(false); }}>
         <Input autoFocus aria-label={uiText("Find an agent")} placeholder={uiText("Find an agent")} value={search} onChange={event => setSearch(event.target.value)} />
         <nav aria-label={uiText("Search results")}>{colleagues.filter(agent => `${agent.name} ${agent.title ?? ""} ${agent.role}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())).map(agent => <Button key={agent.id} variant="ghost" className="w-full justify-start" onClick={() => { selectAgent(agent); setAgentMenu(false); }}>{agent.name}</Button>)}</nav>
