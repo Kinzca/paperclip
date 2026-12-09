@@ -27,6 +27,8 @@ import {
   heartbeatRuns,
   issueComments,
   issueInboxArchives,
+  issueReadStates,
+  issueWorkProducts,
   issues,
   principalPermissionGrants,
   userInboxAgentPolicies,
@@ -193,6 +195,76 @@ describeEmbeddedPostgres("inbox archive routes", () => {
       }],
     };
   }
+
+  it("filters by completion before pagination and adds summaries only on opt-in", async () => {
+    const { companyId, issueId, responsibleUserId, agentId } = await seed();
+    const completedAt = new Date("2026-10-02T00:00:00Z");
+    await db.update(issues).set({ status: "done", completedAt }).where(eq(issues.id, issueId));
+    await db.insert(issues).values({
+      companyId, title: "Old issue with recent activity", status: "done",
+      completedAt: new Date("2026-10-01T00:00:00Z"), updatedAt: new Date(),
+    });
+    await db.insert(issueComments).values([
+      { companyId, issueId, authorAgentId: agentId, body: ` Check   this\n${"x".repeat(200)} `, createdAt: completedAt },
+      { companyId, issueId, authorUserId: responsibleUserId, body: "My newer comment" },
+      { companyId, issueId, body: "Deleted comment", deletedAt: new Date() },
+    ]);
+    await db.insert(issueWorkProducts).values({
+      companyId, issueId, type: "artifact", provider: "paperclip", title: "Output", status: "active",
+    });
+    const app = appFor({
+      type: "board", source: "session", userId: responsibleUserId,
+      companyIds: [companyId], isInstanceAdmin: true,
+    });
+    const endpoint = `/api/companies/${companyId}/issues`;
+    await request(app).get(endpoint).query({ completedAfter: "2026-02-30" }).expect(400);
+    const full = await request(app).get(endpoint).query({ completedAfter: completedAt.toISOString(), limit: 1 }).expect(200);
+    expect(full.body.map(({ id }: { id: string }) => id)).toEqual([issueId]);
+    expect(full.body[0]).not.toHaveProperty("latestExternalComment");
+    expect(full.body[0]).not.toHaveProperty("deliverableCounts");
+    const query = { view: "compact", includeInboxSummary: true, limit: 1 };
+    const summary = await request(app).get(endpoint).query({ ...query, completedAfter: completedAt.toISOString() }).expect(200);
+    expect(summary.body).toEqual([expect.objectContaining({
+      id: issueId,
+      latestExternalComment: {
+        authorId: agentId, authorName: "InboxAgent", authorType: "agent",
+        bodyExcerpt: `Check this ${"x".repeat(169)}`, createdAt: completedAt.toISOString(),
+      },
+      deliverableCounts: { documents: 0, attachments: 0, workProducts: 1, total: 1 },
+    })]);
+    const later = await request(app).get(endpoint).query({ ...query, completedAfter: "2026-10-03" }).expect(200);
+    expect(later.body).toEqual([]);
+  });
+
+  it("marks only archived issues read when requested and keeps read state on undo", async () => {
+    const { companyId, issueId, responsibleUserId } = await seed();
+    const childId = randomUUID();
+    const activeId = randomUUID();
+    const selectedId = randomUUID();
+    await db.insert(issues).values([
+      { id: childId, companyId, parentId: issueId, title: "Completed child", status: "done" },
+      { id: activeId, companyId, parentId: issueId, title: "Active child", status: "todo" },
+      { id: selectedId, companyId, title: "Selected issue", status: "done" },
+    ]);
+    const app = appFor({
+      type: "board", source: "session", userId: responsibleUserId,
+      companyIds: [companyId], isInstanceAdmin: true,
+    });
+    const endpoint = `/api/issues/${issueId}/inbox-archive`;
+    const readIds = async () => (await db.select().from(issueReadStates)
+      .where(eq(issueReadStates.userId, responsibleUserId))).map((row) => row.issueId).sort();
+    await request(app).post(endpoint).send({}).expect(200);
+    expect(await readIds()).toEqual([]);
+    await request(app).delete(endpoint).send({}).expect(200);
+    const tree = await request(app).post(endpoint).send({ includeDescendants: true, markRead: true }).expect(200);
+    expect(tree.body.archivedIssueIds.sort()).toEqual([issueId, childId].sort());
+    await request(app).delete(endpoint).send({ undo: tree.body.undo }).expect(200);
+    expect(await readIds()).toEqual([issueId, childId].sort());
+    const selection = await request(app).post(`/api/companies/${companyId}/issues/archive-selection`)
+      .send({ tasks: [{ id: selectedId, parentId: null }], markRead: true }).expect(200);
+    expect(selection.body.archivedIssueIds).toEqual([selectedId]);
+    expect(await readIds()).toEqual([issueId, childId, selectedId].sort());
+  });
 
   it("lists only the current user's archived chats and rejects agents and other companies", async () => {
     const seeded = await seed();

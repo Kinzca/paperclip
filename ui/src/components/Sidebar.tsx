@@ -183,9 +183,9 @@ export function Sidebar({ children }: { children?: ReactNode }) {
               label={uiText("Inbox")}
               icon={Inbox}
               badge={inboxBadge.inbox}
-              badgeLabel={uiText("unread")}
-              badgeTone={inboxBadge.failedRuns > 0 ? "danger" : "default"}
-              alert={inboxBadge.failedRuns > 0}
+              badgeLabel={uiText("items needing your attention")}
+              badgeTone={inboxBadge.rescue > 0 ? "danger" : "default"}
+              alert={inboxBadge.rescue > 0}
             />
           ) : null}
           {agentChatEnabled && !chatRail ? <SidebarNavItem to="/chats" label={uiText("Chat")} icon={MessageCircle} /> : null}
@@ -214,16 +214,16 @@ export function Sidebar({ children }: { children?: ReactNode }) {
             <SidebarNavItem to="/chats" label={uiText("Chat")} icon={MessageCircle} />
           ) : null}
           {/* Combined Inbox + Task List: Inbox is a view inside Tasks, so the
-              unread/failed-run badge rides on Tasks. */}
+              action center badge rides on Tasks. */}
           {combinedInboxTasks ? (
             <SidebarNavItem
               to="/issues"
               label={uiText("Tasks")}
               icon={CircleCheck}
               badge={inboxBadge.inbox}
-              badgeLabel={uiText("unread")}
-              badgeTone={inboxBadge.failedRuns > 0 ? "danger" : "default"}
-              alert={inboxBadge.failedRuns > 0}
+              badgeLabel={uiText("items needing your attention")}
+              badgeTone={inboxBadge.rescue > 0 ? "danger" : "default"}
+              alert={inboxBadge.rescue > 0}
             />
           ) : (
             <SidebarNavItem to="/issues" label={uiText("Tasks")} icon={CircleCheck} />

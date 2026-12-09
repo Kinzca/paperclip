@@ -16,6 +16,7 @@ import type { InboxTab } from "./inbox";
  * component that already owns those behaviours is what keeps them intact.
  */
 export const TASK_VIEW_KEYS = [
+  "needs_you",
   "mine",
   "unread",
   "blocked",
@@ -51,6 +52,7 @@ export const TASK_VIEW_GROUPS: TaskViewGroup[] = [
   {
     label: "My work",
     views: [
+      { key: "needs_you", label: "Needs You", surface: "inbox", inboxTab: "needs_you", hint: "Recover runs, make decisions, and review deliveries" },
       { key: "mine", label: "Mine", surface: "inbox", inboxTab: "mine", hint: "Assigned to you or waiting on you" },
       { key: "unread", label: "Unread", surface: "inbox", inboxTab: "unread", hint: "Tasks you touched with new activity" },
       { key: "blocked", label: "Blocked", surface: "inbox", inboxTab: "blocked", hint: "Blocked tasks, grouped by blocker" },
@@ -73,7 +75,7 @@ const VIEWS_BY_KEY = new Map<TaskViewKey, TaskView>(
   TASK_VIEW_GROUPS.flatMap((group) => group.views.map((view) => [view.key, view] as const)),
 );
 
-export const DEFAULT_TASK_VIEW: TaskViewKey = "mine";
+export const DEFAULT_TASK_VIEW: TaskViewKey = "needs_you";
 export const TASK_VIEW_PARAM = "view";
 export const TASK_LAST_VIEW_KEY = "paperclip:tasks:last-view";
 
@@ -96,6 +98,7 @@ export function taskViewPath(key: TaskViewKey): string {
 
 /** Inbox tab → view key, for redirecting the retired `/inbox/*` URLs. */
 const VIEW_BY_INBOX_TAB: Record<InboxTab, TaskViewKey> = {
+  needs_you: "needs_you",
   mine: "mine",
   unread: "unread",
   blocked: "blocked",
@@ -104,7 +107,8 @@ const VIEW_BY_INBOX_TAB: Record<InboxTab, TaskViewKey> = {
 };
 
 export function taskViewForInboxTab(tab: string | null | undefined): TaskViewKey {
-  return (tab && tab in VIEW_BY_INBOX_TAB)
+  if (tab === "new") return "mine";
+  return (tab && Object.hasOwn(VIEW_BY_INBOX_TAB, tab))
     ? VIEW_BY_INBOX_TAB[tab as InboxTab]
     : DEFAULT_TASK_VIEW;
 }

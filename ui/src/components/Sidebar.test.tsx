@@ -78,7 +78,7 @@ vi.mock("../api/instanceSettings", () => ({
   instanceSettingsApi: mockInstanceSettingsApi,
 }));
 
-const mockInboxBadge = vi.hoisted(() => ({ inbox: 0, failedRuns: 0 }));
+const mockInboxBadge = vi.hoisted(() => ({ inbox: 0, failedRuns: 0, rescue: 0 }));
 
 vi.mock("../hooks/useInboxBadge", () => ({
   useInboxBadge: () => mockInboxBadge,
@@ -177,6 +177,7 @@ describe("Sidebar", () => {
     mockSidebar.peeking = false;
     mockInboxBadge.inbox = 0;
     mockInboxBadge.failedRuns = 0;
+    mockInboxBadge.rescue = 0;
   });
 
   afterEach(() => {
@@ -434,8 +435,9 @@ describe("Sidebar", () => {
       });
     });
 
-    it("drops the Inbox row and moves its unread badge onto Tasks", async () => {
+    it("moves the action count and recovery red dot onto Tasks", async () => {
       mockInboxBadge.inbox = 7;
+      mockInboxBadge.rescue = 1;
       mockInstanceSettingsApi.getExperimental.mockResolvedValue({ enableCombinedInboxTasks: true });
       const root = await renderSidebar();
 
@@ -444,6 +446,7 @@ describe("Sidebar", () => {
       const tasksLink = [...container.querySelectorAll("a")].find((anchor) => anchor.getAttribute("href") === "/issues");
       expect(tasksLink?.textContent).toContain("Tasks");
       expect(tasksLink?.textContent).toContain("7");
+      expect(tasksLink?.querySelector('[data-slot="sidebar-icon-alert-badge"]')).not.toBeNull();
 
       flushSync(() => {
         root.unmount();

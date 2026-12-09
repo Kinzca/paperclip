@@ -106,6 +106,9 @@ export type IssueListFilters = {
   descendantOf?: string;
   createdFromIssueId?: string;
   includeRoutineExecutions?: boolean;
+  excludeRoutineExecutions?: boolean;
+  includeInboxSummary?: boolean;
+  completedAfter?: string;
   includeBlockedBy?: boolean;
   includeBlockedInboxAttention?: boolean;
   includeLiveDescendantSummary?: boolean;
@@ -148,6 +151,9 @@ function issueListSearchParams(filters?: IssueListFilters) {
   if (filters?.createdFromIssueId) params.set("createdFromIssueId", filters.createdFromIssueId);
   if (filters?.includeRoutineExecutions)
     params.set("includeRoutineExecutions", "true");
+  if (filters?.excludeRoutineExecutions) params.set("excludeRoutineExecutions", "true");
+  if (filters?.includeInboxSummary) params.set("includeInboxSummary", "true");
+  if (filters?.completedAfter) params.set("completedAfter", filters.completedAfter);
   if (filters?.includeBlockedBy) params.set("includeBlockedBy", "true");
   if (filters?.includeBlockedInboxAttention)
     params.set("includeBlockedInboxAttention", "true");
@@ -255,10 +261,10 @@ export const issuesApi = {
     api.post<{ id: string; lastReadAt: Date }>(`/issues/${id}/read`, {}),
   markUnread: (id: string) =>
     api.delete<{ id: string; removed: boolean }>(`/issues/${id}/read`),
-  archiveFromInbox: (id: string, includeDescendants = false) =>
+  archiveFromInbox: (id: string, includeDescendants = false, markRead?: boolean) =>
     api.post<InboxArchiveResult>(
       `/issues/${id}/inbox-archive`,
-      includeDescendants ? { includeDescendants: true } : {},
+      { ...(includeDescendants && { includeDescendants }), ...(markRead !== undefined && { markRead }) },
     ),
   listBulkArchiveGroups: (companyId: string, filters: BulkArchiveFilters) => {
     const params = new URLSearchParams();
@@ -271,8 +277,8 @@ export const issuesApi = {
     api.post<BulkArchiveResult>(`/companies/${companyId}/issues/bulk-archive`, { filters, groups }),
   previewArchiveSelection: (companyId: string, issueIds: string[], includeDescendants = false) =>
     api.post<ArchiveSelectionTask[]>(`/companies/${companyId}/issues/archive-selection/preview`, { issueIds, includeDescendants }),
-  archiveSelectedIssues: (companyId: string, tasks: Array<Pick<ArchiveSelectionTask, "id" | "parentId">>, stopHoldIds?: string[]) =>
-    api.post<ArchiveSelectionResult>(`/companies/${companyId}/issues/archive-selection`, { tasks, stopHoldIds }),
+  archiveSelectedIssues: (companyId: string, tasks: Array<Pick<ArchiveSelectionTask, "id" | "parentId">>, stopHoldIds?: string[], markRead?: boolean) =>
+    api.post<ArchiveSelectionResult>(`/companies/${companyId}/issues/archive-selection`, { tasks, stopHoldIds, markRead }),
   listArchivedChats: (companyId: string, filters: { q?: string; projectId?: string; offset?: number; limit?: number }) => {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(filters)) {

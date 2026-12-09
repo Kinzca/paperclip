@@ -6,6 +6,9 @@ import {
   applyIssueFilters,
   countActiveIssueFilters,
   defaultIssueFilterState,
+  normalizeIssueFilterState,
+  resolveTaskScope,
+  taskScopeRequestFilters,
   resolveIssueFilterWorkspaceId,
   searchIssueFilterOptions,
   shouldIncludeIssueFilterWorkspaceOption,
@@ -114,6 +117,35 @@ describe("issue filters", () => {
     );
 
     expect(filtered.map((issue) => issue.id)).toEqual(["live-issue"]);
+  });
+
+  it("matches live ancestors via both loaded relationships and server summaries", () => {
+    const issues = [
+      makeIssue({ id: "root" }),
+      makeIssue({ id: "middle", parentId: "root" }),
+      makeIssue({ id: "live", parentId: "middle" }),
+      makeIssue({ id: "idle", parentId: "root" }),
+      makeIssue({ id: "unloaded", liveDescendantCount: 3 }),
+    ];
+    const result = applyIssueFilters(issues, { ...defaultIssueFilterState, liveOnly: true },
+      null, false, new Set(["live"]), { includeLiveDescendants: true });
+    expect(result.map(({ id }) => id)).toEqual(["root", "middle", "live", "unloaded"]);
+  });
+
+  it("uses one routine scope for local rows and pagination, including migrated preferences", () => {
+    const issues = [makeIssue({ id: "main" }), makeIssue({ id: "routine", originKind: "routine_execution" })];
+    const legacy = normalizeIssueFilterState({ hideRoutineExecutions: true });
+    expect(resolveTaskScope(legacy)).toBe("main");
+    expect(taskScopeRequestFilters(resolveTaskScope(legacy))).toEqual({
+      includeRoutineExecutions: true, excludeRoutineExecutions: true, originKind: undefined,
+    });
+    expect(applyIssueFilters(issues, legacy, null, true)).toEqual([issues[0]]);
+    const routines = normalizeIssueFilterState({ hideRoutineExecutions: true, taskScope: "routines" });
+    expect(taskScopeRequestFilters(resolveTaskScope(routines))).toEqual({
+      includeRoutineExecutions: true, excludeRoutineExecutions: false, originKind: "routine_execution",
+    });
+    expect(applyIssueFilters(issues, routines, null, true)).toEqual([issues[1]]);
+    expect(applyIssueFilters(issues, { ...legacy, taskScope: "all" }, null, true)).toEqual(issues);
   });
 
   it("counts the live-only filter as an active filter group", () => {

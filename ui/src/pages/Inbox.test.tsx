@@ -33,6 +33,10 @@ const apiMocks = vi.hoisted(() => ({
   issuesCount: vi.fn(),
   issueLabels: vi.fn(),
   archiveFromInbox: vi.fn(),
+  previewArchiveSelection: vi.fn(),
+  archiveSelectedIssues: vi.fn(),
+  listDismissals: vi.fn(),
+  pushToast: vi.fn(),
   unarchiveFromInbox: vi.fn(),
   agentsList: vi.fn(),
   heartbeatRunsList: vi.fn(),
@@ -77,6 +81,8 @@ vi.mock("../api/issues", () => ({
     markRead: vi.fn(),
     markUnread: vi.fn(),
     archiveFromInbox: apiMocks.archiveFromInbox,
+    previewArchiveSelection: apiMocks.previewArchiveSelection,
+    archiveSelectedIssues: apiMocks.archiveSelectedIssues,
     unarchiveFromInbox: apiMocks.unarchiveFromInbox,
   },
 }));
@@ -109,7 +115,7 @@ vi.mock("../context/BreadcrumbContext", () => ({
 }));
 
 vi.mock("../context/ToastContext", () => ({
-  useToastActions: () => ({ pushToast: vi.fn() }),
+  useToastActions: () => ({ pushToast: apiMocks.pushToast }),
 }));
 
 vi.mock("../context/DialogContext", () => ({
@@ -120,7 +126,18 @@ vi.mock("../context/SidebarContext", () => ({
   useSidebar: () => ({ isMobile: false }),
 }));
 
-vi.mock("../hooks/useInboxBadge", () => ({
+vi.mock("@/lib/task-archive", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/task-archive")>(),
+  prepareTaskArchive: vi.fn().mockResolvedValue({}),
+  stopTaskForArchive: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("../api/inboxDismissals", () => ({
+  inboxDismissalsApi: { list: apiMocks.listDismissals },
+}));
+
+vi.mock("../hooks/useInboxBadge", async (importOriginal) => ({
+  useInboxActionCenter: (await importOriginal<typeof import("../hooks/useInboxBadge")>()).useInboxActionCenter,
   useDismissedInboxAlerts: () => ({ dismissed: new Set(), dismiss: vi.fn() }),
   useInboxDismissals: () => ({ dismissedAtByKey: new Map(), dismiss: vi.fn() }),
   useReadInboxItems: () => ({
@@ -343,6 +360,7 @@ function resetInboxApiMocks() {
   routerMock.location.hash = "";
   routerMock.navigate.mockReset();
   apiMocks.approvalsList.mockResolvedValue([]);
+  apiMocks.listDismissals.mockResolvedValue([]);
   apiMocks.joinRequestsList.mockResolvedValue([]);
   apiMocks.userDirectoryList.mockResolvedValue({ users: [] });
   apiMocks.authSession.mockResolvedValue({
@@ -384,6 +402,94 @@ describe("Inbox toolbar", () => {
       clearLocalInboxArchive("company-1", issueId);
     }
     container.remove();
+  });
+
+  it("shows Inbox Zero with Combined history and task ledger links after the action queries load", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const root = createRoot(container);
+    try {
+      await act(() => root.render(
+        <QueryClientProvider client={client}><Inbox tab="needs_you" toolbarContext={<span>Views</span>} /></QueryClientProvider>,
+      ));
+      expect(container.textContent).toContain("Loading action center");
+      expect(container.textContent).not.toContain("Inbox Zero");
+      await vi.waitFor(() => expect(container.textContent).toContain("Inbox Zero"));
+      expect(container.querySelector('a[to="/issues?view=recent"]')).not.toBeNull();
+      expect(container.querySelector('a[to="/issues?view=all"]')).not.toBeNull();
+      expect(apiMocks.issuesList).toHaveBeenCalledWith("company-1",
+        expect.objectContaining({ includeInboxSummary: true, completedAfter: expect.any(String) }), expect.anything());
+    } finally {
+      await act(() => root.unmount());
+      client.clear();
+    }
+  });
+
+  it.each([false, true])("archives a delivery safely with undo (blocked tree: %s)", async (blockedTree) => {
+    routerMock.location.pathname = "/inbox/needs_you";
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const root = createRoot(container);
+    const delivery = createIssue({
+      title: "Delivered report", status: "done", completedAt: new Date(),
+      deliverableCounts: { documents: 1, attachments: 2, workProducts: 3, total: 6 },
+      latestExternalComment: {
+        authorType: "agent", authorId: "reporter", authorName: "Reporter",
+        bodyExcerpt: "The report is ready for your review.", createdAt: new Date(),
+      },
+    });
+    const tree = [{ id: delivery.id, parentId: null }, { id: "child", parentId: delivery.id }];
+    const ids = blockedTree ? [delivery.id] : tree.map(({ id }) => id);
+    const undo = { archivedAt: new Date().toISOString(), issueIds: ids };
+    let archived = false;
+    apiMocks.issuesList.mockImplementation(async (_company, filters) =>
+      filters?.completedAfter && !archived ? [delivery] : [],
+    );
+    apiMocks.previewArchiveSelection.mockResolvedValue(tree.map((task, index) => ({
+      ...task, reason: blockedTree ? (index === 0 ? "descendants" : "active") : null,
+    })));
+    apiMocks.archiveSelectedIssues.mockImplementation(async () => {
+      archived = true;
+      return { archivedIssueIds: ids, skippedIssueIds: [], undo };
+    });
+    apiMocks.archiveFromInbox.mockImplementation(async () => {
+      archived = true;
+      return { archivedIssueIds: ids, undo };
+    });
+    apiMocks.unarchiveFromInbox.mockImplementation(async () => {
+      archived = false;
+      return { ok: true, restoredIssueIds: ids };
+    });
+    const button = (label: string) => Array.from(container.querySelectorAll("button"))
+      .find((element) => element.textContent === label)!;
+
+    try {
+      await act(() => root.render(<QueryClientProvider client={client}><Inbox /></QueryClientProvider>));
+      await vi.waitFor(() => expect(container.textContent).toContain("Delivered report"));
+      expect(container.textContent).toContain("Reporter");
+      expect(container.textContent).toContain("The report is ready for your review.");
+      expect(container.textContent).toContain("1 documents · 2 attachments · 3 work products");
+      await act(() => button("Accept & Archive").click());
+      await vi.waitFor(() => expect(apiMocks.previewArchiveSelection).toHaveBeenCalledWith("company-1", [delivery.id], true));
+      if (blockedTree) {
+        await vi.waitFor(() => expect(button("Archive from Inbox only")).toBeDefined());
+        expect(apiMocks.archiveSelectedIssues).not.toHaveBeenCalled();
+        expect(apiMocks.archiveFromInbox).not.toHaveBeenCalled();
+        await act(() => button("Archive from Inbox only").click());
+        await vi.waitFor(() => expect(apiMocks.archiveFromInbox).toHaveBeenCalledWith(delivery.id, false, true));
+      } else {
+        await vi.waitFor(() => expect(apiMocks.archiveSelectedIssues).toHaveBeenCalledWith("company-1", tree, undefined, true));
+        expect(apiMocks.archiveFromInbox).not.toHaveBeenCalled();
+      }
+      await vi.waitFor(() => {
+        expect(apiMocks.pushToast).toHaveBeenCalledWith(expect.objectContaining({ action: expect.objectContaining({ label: "Undo" }) }));
+        expect(container.textContent).not.toContain("Delivered report");
+      });
+      await act(() => apiMocks.pushToast.mock.lastCall![0].action.onClick());
+      await vi.waitFor(() => expect(apiMocks.unarchiveFromInbox).toHaveBeenCalledWith(delivery.id, undo));
+      await vi.waitFor(() => expect(container.textContent).toContain("Delivered report"));
+    } finally {
+      await act(() => root.unmount());
+      client.clear();
+    }
   });
 
   it.each([
@@ -1253,27 +1359,33 @@ describe("Inbox toolbar", () => {
     expect(initialArchiveButtons.length).toBeGreaterThanOrEqual(2);
 
     await act(async () => {
-      initialArchiveButtons[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      initialArchiveButtons[0]!.click();
     });
 
+    await vi.waitFor(() => expect(container.querySelector('button[aria-label="Confirm archive"]')).not.toBeNull());
+    await act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Confirm archive"]')!.click());
+
     await vi.waitFor(() => {
-      expect(apiMocks.archiveFromInbox).toHaveBeenCalledWith("issue-a");
-      expect(container.textContent).not.toContain("First inbox row");
+      expect(apiMocks.archiveFromInbox).toHaveBeenCalledWith("issue-a", true);
+      expect(container.querySelector<HTMLButtonElement>('button[data-task-archive-id="issue-a"]')?.disabled).toBe(true);
       expect(container.textContent).toContain("Second inbox row");
     });
 
     const remainingArchiveButton = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Archive"]',
+      'button[data-task-archive-id="issue-b"][aria-label="Archive"]',
     );
     expect(remainingArchiveButton).not.toBeNull();
     expect(remainingArchiveButton?.disabled).toBe(false);
 
     await act(async () => {
-      remainingArchiveButton!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      remainingArchiveButton!.click();
     });
 
+    await vi.waitFor(() => expect(container.querySelector('button[data-task-archive-id="issue-b"][aria-label="Confirm archive"]')).not.toBeNull());
+    await act(() => container.querySelector<HTMLButtonElement>('button[data-task-archive-id="issue-b"][aria-label="Confirm archive"]')!.click());
+
     await vi.waitFor(() => {
-      expect(apiMocks.archiveFromInbox).toHaveBeenCalledWith("issue-b");
+      expect(apiMocks.archiveFromInbox).toHaveBeenCalledWith("issue-b", true);
     });
 
     await act(async () => {
@@ -1314,10 +1426,13 @@ describe("Inbox toolbar", () => {
     expect(archiveButton).not.toBeNull();
 
     await act(async () => {
-      archiveButton!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      archiveButton!.click();
     });
+    await vi.waitFor(() => expect(container.querySelector('button[aria-label="Confirm archive"]')).not.toBeNull());
+    await act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Confirm archive"]')!.click());
+
     await vi.waitFor(() => {
-      expect(apiMocks.archiveFromInbox).toHaveBeenCalledWith("issue-a");
+      expect(apiMocks.archiveFromInbox).toHaveBeenCalledWith("issue-a", true);
       expect(container.textContent).not.toContain("Archived inbox row");
     });
 
@@ -1364,8 +1479,10 @@ describe("Inbox toolbar", () => {
       const archiveButton = container.querySelector<HTMLButtonElement>('button[aria-label="Archive"]');
       expect(archiveButton).not.toBeNull();
       await act(async () => {
-        archiveButton!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        archiveButton!.click();
       });
+      await vi.waitFor(() => expect(container.querySelector('button[aria-label="Confirm archive"]')).not.toBeNull());
+      await act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Confirm archive"]')!.click());
       await vi.waitFor(() => {
         expect(container.textContent).not.toContain("Undoable inbox row");
         expect(queryClient.isMutating()).toBe(0);
@@ -1375,7 +1492,7 @@ describe("Inbox toolbar", () => {
         document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "u", bubbles: true }));
       });
       await vi.waitFor(() => {
-        expect(apiMocks.unarchiveFromInbox).toHaveBeenCalledWith("issue-a");
+        expect(apiMocks.unarchiveFromInbox).toHaveBeenCalledWith("issue-a", undefined);
         expect(container.textContent).toContain("Undoable inbox row");
       });
     } finally {

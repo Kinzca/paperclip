@@ -17,6 +17,7 @@ import {
   buildInboxIssueGroupCreateDefaults,
   buildInboxKeyboardNavEntries,
   buildInboxDismissedAtByKey,
+  buildInboxActionSections,
   computeInboxBadgeData,
   filterInboxIssues,
   getArchivedInboxSearchIssues,
@@ -363,10 +364,54 @@ describe("inbox helpers", () => {
       inbox: 5,
       approvals: 1,
       failedRuns: 2,
+      rescue: 2,
       joinRequests: 1,
       mineIssues: 1,
       alerts: 1,
     });
+  });
+
+  it("uses the same deduplicated rescue, decision, review and update rows for the badge", () => {
+    const now = Date.parse("2026-03-11T04:00:00Z");
+    const delivery = (id: string, completedAt: string, unread = false) => ({
+      ...makeIssue(id, unread), status: "done" as const, completedAt: new Date(completedAt),
+    });
+    const blocked = makeIssue("blocked", true);
+    const runIssue = makeIssue("run-task", true);
+    const recovery = {
+      ...makeIssue("recovery", true),
+      executionBlocker: { recoveryActionId: "recovery-1", runId: null, agentId: null, cause: "error", nextAction: "inspect" },
+    };
+    const sources = {
+      now,
+      approvals: [makeApproval("pending")],
+      joinRequests: [makeJoinRequest("join-1")],
+      heartbeatRuns: [{ ...makeRun("failure", "failed", "2026-03-11T03:00:00Z"), issueId: runIssue.id }],
+      mineIssues: [
+        blocked, runIssue, recovery, makeIssue("unread", true),
+        delivery("new", "2026-03-09T00:00:00Z"),
+        delivery("old", "2026-02-01T00:00:00Z"),
+        delivery("old-unread", "2026-02-01T00:00:00Z", true),
+        { ...delivery("workflow", "2026-03-10T00:00:00Z"), parentId: "parent", originKind: "workflow_node" } as unknown as Issue,
+        { ...delivery("workflow-unread", "2026-03-10T00:00:00Z", true), parentId: "parent", originKind: "workflow_node" } as unknown as Issue,
+        { ...delivery("archived", "2026-03-09T00:00:00Z", true), archivedAt: new Date(now) },
+        { ...makeIssue("cancelled", true), status: "cancelled" as const },
+      ],
+      blockedIssues: [blocked, recovery],
+      dismissedAtByKey: new Map<string, number>(),
+      currentUserId: "user-1",
+    };
+    const sections = buildInboxActionSections(sources);
+    expect(sections.rescue.map(getInboxWorkItemKey)).toEqual(["run:failure", "issue:recovery"]);
+    expect(sections.decision.map(getInboxWorkItemKey)).toEqual(expect.arrayContaining(["issue:blocked", "join:join-1"]));
+    expect(sections.decision).toHaveLength(3);
+    expect(sections.review.map(getInboxWorkItemKey)).toEqual(expect.arrayContaining(["issue:new", "issue:old-unread", "issue:workflow-unread"]));
+    expect(sections.review).toHaveLength(3);
+    expect(sections.updates.map(getInboxWorkItemKey)).toEqual(["issue:unread"]);
+    expect(computeInboxBadgeData({ ...sources, dashboard, dismissedAlerts: new Set() })).toMatchObject({ inbox: 9, rescue: 2 });
+    expect(computeInboxBadgeData({
+      ...sources, heartbeatRuns: [], blockedIssues: [recovery], dashboard, dismissedAlerts: new Set(),
+    })).toMatchObject({ failedRuns: 0, rescue: 1 });
   });
 
   it("drops dismissed runs and alerts from the computed badge", () => {
@@ -385,6 +430,7 @@ describe("inbox helpers", () => {
       inbox: 0,
       approvals: 0,
       failedRuns: 0,
+      rescue: 0,
       joinRequests: 0,
       mineIssues: 0,
       alerts: 0,
@@ -1101,9 +1147,9 @@ describe("inbox helpers", () => {
     ).toEqual([]);
   });
 
-  it("defaults the remembered inbox tab to mine and persists all", () => {
+  it("defaults the remembered inbox tab to Needs You and persists all", () => {
     localStorage.clear();
-    expect(loadLastInboxTab()).toBe("mine");
+    expect(loadLastInboxTab()).toBe("needs_you");
 
     saveLastInboxTab("all");
     expect(loadLastInboxTab()).toBe("all");

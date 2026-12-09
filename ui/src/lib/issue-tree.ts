@@ -70,3 +70,41 @@ export function filterIssueDescendants(rootId: string, items: Issue[]): Issue[] 
 
   return descendants;
 }
+
+type WorkflowStepOrigin = Pick<Issue, "parentId" | "originFingerprint">
+  & Partial<Pick<Issue, "originId" | "description" | "projectId" | "goalId" | "labelIds" | "blockedBy">>
+  & { originKind?: string | null };
+
+export function isWorkflowExecutionWrapper(
+  issue: WorkflowStepOrigin,
+  parentWithOnlyThisDescendant?: Pick<Issue, "id" | "originId" | "projectId" | "goalId"> | null,
+): boolean {
+  if (!issue.parentId || issue.originKind !== "workflow_node") return false;
+  if (issue.originFingerprint) return /^execute(?::|$)/.test(issue.originFingerprint);
+
+  // A legacy step without a fingerprint needs positive evidence of a shared
+  // origin and no independent task content before it can be treated as a wrapper.
+  const parent = parentWithOnlyThisDescendant;
+  return Boolean(parent && issue.parentId === parent.id && issue.originId && issue.originId === parent.originId
+    && issue.projectId === parent.projectId && issue.goalId === parent.goalId
+    && !issue.description?.trim() && !issue.labelIds?.length && !issue.blockedBy?.length);
+}
+
+export function collectIssueTreeProgress(issues: Issue[]): Map<string, { done: number; total: number }> {
+  const { roots, childMap } = buildIssueTree(issues);
+  const progress = new Map<string, { done: number; total: number }>();
+
+  function visit(issue: Issue) {
+    const summary = { done: 0, total: 0 };
+    for (const child of childMap.get(issue.id) ?? []) {
+      const below = visit(child);
+      summary.done += below.done + (child.status === "done" ? 1 : 0);
+      summary.total += below.total + 1;
+    }
+    if (summary.total > 0) progress.set(issue.id, summary);
+    return summary;
+  }
+
+  roots.forEach(visit);
+  return progress;
+}

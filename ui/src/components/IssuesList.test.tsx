@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 
+import type { TaskScope } from "../lib/issue-filters";
+import { useState } from "react";
+
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import type { AnchorHTMLAttributes, ReactNode } from "react";
@@ -11,6 +14,7 @@ import {
   issueAgeBucket,
   issueAgeBucketsCrossed,
   issueAgeSeparatorLabel,
+  loadProductionTaskScope,
 } from "./IssuesList";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { taskCollectionPreferencesStorageKey } from "../lib/task-collection-preferences";
@@ -121,62 +125,54 @@ async function act(callback: () => void | Promise<void>) {
   await result;
 }
 
-vi.mock("./IssueRow", () => ({
-  IssueRow: ({
-    issue,
-    desktopMetaLeading,
-    desktopTrailing,
-    titleClassName,
-    checklistStepNumber,
-    checklistCurrentStep,
-    checklistDependencyChips,
-    checklistRowId,
-    externalObjectSummary,
-    presentation,
-    leadingControl,
-    treeGuides,
-    showIdentifier,
-    trailingMeta,
-  }: {
-    issue: Issue;
-    desktopMetaLeading?: ReactNode;
-    desktopTrailing?: ReactNode;
-    titleClassName?: string;
-    checklistStepNumber?: number | string | null;
-    checklistCurrentStep?: boolean;
-    checklistDependencyChips?: ReactNode;
-    checklistRowId?: string;
-    externalObjectSummary?: { total: number } | null;
-    presentation?: "legacy" | "task";
-    leadingControl?: ReactNode;
-    treeGuides?: number;
-    showIdentifier?: boolean;
-    trailingMeta?: ReactNode;
-  }) => (
-    <div
-      data-testid="issue-row"
-      data-presentation={presentation}
-      data-tree-guides={treeGuides ?? 0}
-      data-show-identifier={showIdentifier ? "true" : "false"}
-      data-trailing-meta={typeof trailingMeta === "string" ? trailingMeta : undefined}
-      data-has-desktop-trailing={desktopTrailing ? "true" : "false"}
-      id={checklistRowId}
-      data-step={checklistStepNumber ?? undefined}
-      data-current-step={checklistCurrentStep ? "true" : undefined}
-      data-title-class={titleClassName ?? undefined}
-    >
-      <span>{issue.title}</span>
-      {leadingControl}
-      {externalObjectSummary ? (
-        <span data-testid="external-object-summary">{externalObjectSummary.total}</span>
-      ) : null}
-      {desktopMetaLeading}
-      {desktopTrailing}
-      {trailingMeta}
-      {checklistDependencyChips}
-    </div>
-  ),
-}));
+vi.mock("./IssueRow", async (importOriginal) => {
+  const { IssueRow: RealIssueRow } = await importOriginal<typeof import("./IssueRow")>();
+  return {
+    IssueRow: (props: import("./IssueRow").IssueRowProps) => {
+      if (props.workflowStep !== undefined) return <RealIssueRow {...props} />;
+      const {
+        issue,
+        desktopMetaLeading,
+        desktopTrailing,
+        titleClassName,
+        checklistStepNumber,
+        checklistCurrentStep,
+        checklistDependencyChips,
+        checklistRowId,
+        externalObjectSummary,
+        presentation,
+        leadingControl,
+        treeGuides,
+        showIdentifier,
+        trailingMeta,
+      } = props;
+      return (
+        <div
+          data-testid="issue-row"
+          data-presentation={presentation}
+          data-tree-guides={treeGuides ?? 0}
+          data-show-identifier={showIdentifier ? "true" : "false"}
+          data-trailing-meta={typeof trailingMeta === "string" ? trailingMeta : undefined}
+          data-has-desktop-trailing={desktopTrailing ? "true" : "false"}
+          id={checklistRowId}
+          data-step={checklistStepNumber ?? undefined}
+          data-current-step={checklistCurrentStep ? "true" : undefined}
+          data-title-class={titleClassName ?? undefined}
+        >
+          <span>{issue.title}</span>
+          {leadingControl}
+          {externalObjectSummary ? (
+            <span data-testid="external-object-summary">{externalObjectSummary.total}</span>
+          ) : null}
+          {desktopMetaLeading}
+          {desktopTrailing}
+          {trailingMeta}
+          {checklistDependencyChips}
+        </div>
+      );
+    },
+  };
+});
 
 vi.mock("./KanbanBoard", () => ({
   KANBAN_BOARD_HIGH_VOLUME_THRESHOLD: 100,
@@ -373,6 +369,109 @@ describe("IssuesList", () => {
   afterEach(() => {
     vi.useRealTimers();
     container.remove();
+  });
+
+  it("filters the production list by source and keeps active child paths in Live", async () => {
+    const issues = [
+      createIssue({ id: "parent", title: "Production parent" }),
+      createIssue({ id: "live", title: "Running child", parentId: "parent" }),
+      createIssue({ id: "idle", title: "Idle task" }),
+      createIssue({ id: "routine", title: "Scheduled check", originKind: "routine_execution" }),
+      createIssue({ id: "remote-parent", title: "Parent with unloaded work", liveDescendantCount: 2 }),
+    ];
+    const viewStateKey = "paperclip:production-tests";
+    function ProductionList() {
+      const [scope, setScope] = useState<TaskScope>("all");
+      return <IssuesList issues={issues} viewStateKey={viewStateKey} rowPresentation="task"
+        liveIssueIds={new Set(["live"])} productionBoard={{ scope, onScopeChange: setScope }}
+        onUpdateIssue={vi.fn()} />;
+    }
+    const { root } = renderWithQueryClient(<ProductionList />, container);
+    const click = (name: string) => act(() => {
+      const button = [...container.querySelectorAll("button")].find((element) =>
+        element.getAttribute("aria-label") === name || element.textContent === name,
+      );
+      expect(button).toBeDefined();
+      button!.click();
+    });
+
+    expect(container.textContent).toContain("Scheduled check");
+    click("Main tasks");
+    expect(loadProductionTaskScope("company-1", viewStateKey)).toBe("main");
+    expect(container.textContent).not.toContain("Scheduled check");
+    click("Scheduled routines");
+    expect(loadProductionTaskScope("company-1", viewStateKey)).toBe("routines");
+    expect(container.textContent).toContain("Scheduled check");
+    expect(container.textContent).not.toContain("Production parent");
+    click("All tasks");
+    expect(container.querySelector('button[aria-label="Live tasks"]')?.textContent).toContain("1");
+    click("Live tasks");
+    expect(container.textContent).toContain("Production parent");
+    expect(container.textContent).toContain("Running child");
+    expect(container.textContent).toContain("Parent with unloaded work");
+    expect(container.textContent).not.toContain("Idle task");
+    expect(container.textContent).not.toContain("Scheduled check");
+    expect(container.querySelector('[aria-label="Live sub-tasks (2)"]')?.textContent).toBe("2");
+    act(() => root.unmount());
+  });
+
+  it("requests the selected production scope for remote search and board columns", async () => {
+    const { root } = renderWithQueryClient(
+      <IssuesList issues={[]} viewStateKey="paperclip:production-tests" rowPresentation="task"
+        initialSearch="scheduled" productionBoard={{ scope: "routines", onScopeChange: vi.fn() }}
+        onUpdateIssue={vi.fn()} />,
+      container,
+    );
+    const routineFilters = {
+      q: "scheduled", originKind: "routine_execution", includeRoutineExecutions: true,
+      excludeRoutineExecutions: false, includeLiveDescendantSummary: true,
+    };
+    await waitForAssertion(() => {
+      expect(mockIssuesApi.list).toHaveBeenCalledWith("company-1", expect.objectContaining(routineFilters),
+        { signal: expect.any(AbortSignal) });
+    });
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Board view"]')!.click());
+    await waitForAssertion(() => {
+      expect(mockIssuesApi.list).toHaveBeenCalledWith("company-1",
+        expect.objectContaining({ ...routineFilters, status: "todo" }), { signal: expect.any(AbortSignal) });
+    });
+    act(() => root.unmount());
+  });
+
+  it("shows progress and execution metadata and lets completed trees reopen", () => {
+    const issues = [
+      createIssue({ id: "parent", title: "Production parent" }),
+      ...Array.from({ length: 5 }, (_, index) => createIssue({
+        id: `child-${index}`, title: `Production child ${index}`, parentId: "parent",
+        status: index < 3 ? "done" : "todo",
+      })),
+      createIssue({ id: "done", title: "Finished parent", status: "done" }),
+      createIssue({ id: "done-child", title: "Finished child", parentId: "done", status: "done" }),
+    ];
+    Object.assign(issues[1]!, { originKind: "workflow_node", originFingerprint: "execute:1" });
+    const { root } = renderWithQueryClient(
+      <IssuesList issues={issues} viewStateKey="paperclip:production-tests" rowPresentation="task"
+        liveIssueIds={new Set(["child-4"])}
+        productionBoard={{ scope: "all", onScopeChange: vi.fn() }} onUpdateIssue={vi.fn()} />,
+      container,
+    );
+    expect(container.querySelector('[aria-label="Completed sub-tasks (3/5)"]')?.textContent).toBe("3/5");
+    expect(container.querySelector('[aria-label="Completed sub-tasks (1/1)"]')?.querySelector("svg")).toBeTruthy();
+    expect(container.querySelector('[aria-label="Live sub-tasks (1)"] span')?.classList.contains("motion-safe:animate-pulse")).toBeTruthy();
+    const wrapperTitle = [...container.querySelectorAll('[data-slot="task-row-title"]')]
+      .find((element) => element.textContent === "Production child 0");
+    expect(wrapperTitle?.classList.contains("text-muted-foreground")).toBe(true);
+    expect(wrapperTitle?.parentElement?.textContent).toContain("Workflow step");
+    expect(container.textContent).toContain("Finished child");
+
+    const collapse = [...container.querySelectorAll("button")].find((button) => button.textContent === "Collapse completed trees");
+    act(() => collapse!.click());
+    expect(container.textContent).not.toContain("Finished child");
+    expect(container.textContent).toContain("Production child 4");
+    const expand = container.querySelector<HTMLButtonElement>('button[aria-label="Expand sub-tasks"]');
+    act(() => expand!.click());
+    expect(container.textContent).toContain("Finished child");
+    act(() => root.unmount());
   });
 
   it("uses the master list and legacy persistence when Streamlined UI is off", async () => {
@@ -642,6 +741,7 @@ describe("IssuesList", () => {
       expect(mockIssuesApi.list).toHaveBeenCalledWith("company-1", {
         q: "server",
         projectId: undefined,
+        inboxArchivedByUserId: "me",
         limit: 200,
       }, { signal: expect.any(AbortSignal) });
       expect(container.textContent).toContain("Server result");
@@ -676,6 +776,7 @@ describe("IssuesList", () => {
       expect(mockIssuesApi.list).toHaveBeenCalledWith("company-1", {
         q: "server",
         projectId: undefined,
+        inboxArchivedByUserId: "me",
         parentId: "parent-1",
         limit: 200,
       }, { signal: expect.any(AbortSignal) });

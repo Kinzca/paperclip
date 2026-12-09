@@ -14,12 +14,11 @@ import { usePublishSharedQueryData, useSharedPollingQuery } from "@/hooks/useSha
 import { queryKeys } from "../lib/queryKeys";
 import { createIssueDetailLocationState } from "../lib/issueDetailBreadcrumb";
 import { EmptyState } from "../components/EmptyState";
-import { IssuesList } from "../components/IssuesList";
+import { IssuesList, loadProductionTaskScope } from "../components/IssuesList";
 import { BulkTaskArchive } from "../components/BulkTaskArchive";
 import { TaskViewsMenu } from "../components/TaskViewsMenu";
 import { Button } from "@/components/ui/button";
 import { CircleDot, Plus } from "lucide-react";
-import type { Issue } from "@paperclipai/shared";
 import { useStreamlinedUiEnabled } from "../hooks/useStreamlinedUiEnabled";
 import { useCombinedInboxTasksEnabled } from "../hooks/useCombinedInboxTasksEnabled";
 import { useDialogActions } from "../context/DialogContext";
@@ -35,7 +34,9 @@ import {
   taskView,
   type TaskViewKey,
 } from "../lib/task-views";
+import { taskScopeRequestFilters, type TaskScope } from "../lib/issue-filters";
 
+const ORGANIZATION_TASK_VIEW_KEY = "paperclip:issues-view";
 const WORKSPACE_FILTER_ISSUE_LIMIT = 1000;
 const ISSUES_PAGE_SIZE = 100;
 export const ISSUES_ROW_PRESENTATION = "task" as const;
@@ -162,14 +163,24 @@ function StreamlinedTasks() {
   return <OrganizationIssues toolbarContext={viewsMenu} initialStatuses={definition.statuses} />;
 }
 
-function OrganizationIssues({
+type OrganizationIssuesProps = { toolbarContext?: ReactNode; initialStatuses?: string[] };
+
+function OrganizationIssues(props: OrganizationIssuesProps) {
+  const { selectedCompanyId } = useCompany();
+  return <OrganizationTaskCollection key={selectedCompanyId} {...props} selectedCompanyId={selectedCompanyId} />;
+}
+
+function OrganizationTaskCollection({
   toolbarContext,
   initialStatuses,
-}: { toolbarContext?: ReactNode; initialStatuses?: string[] } = {}) {
+  selectedCompanyId,
+}: OrganizationIssuesProps & { selectedCompanyId: string | null }) {
   useUiLocale();
   const { enabled: streamlinedUiEnabled } = useStreamlinedUiEnabled();
   const issuesPresentation = resolveIssuesPresentation(streamlinedUiEnabled);
-  const { selectedCompanyId } = useCompany();
+  const [scope, setScope] = useState<TaskScope>(() =>
+    selectedCompanyId ? loadProductionTaskScope(selectedCompanyId, ORGANIZATION_TASK_VIEW_KEY) : "all",
+  );
   const { setBreadcrumbs } = useBreadcrumbs();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -227,6 +238,22 @@ function OrganizationIssues({
   });
   usePublishSharedQueryData(sharedLiveRuns, liveRuns, liveRunsUpdatedAt);
 
+  // Loaded rows update directly from live runs. Refresh server rollups too when
+  // the set of running tasks changes, including descendants outside the page.
+  const liveMembershipKey = useMemo(() => [...collectLiveIssueIds(liveRuns)].sort().join("|"), [liveRuns]);
+  const previousLiveMembershipKey = useRef(liveMembershipKey);
+  useEffect(() => {
+    if (!selectedCompanyId || previousLiveMembershipKey.current === liveMembershipKey) return;
+    const refresh = window.setTimeout(() => {
+      previousLiveMembershipKey.current = liveMembershipKey;
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.issues.list(selectedCompanyId),
+        predicate: (query) => query.queryKey.includes("production-board"),
+      });
+    }, 350);
+    return () => window.clearTimeout(refresh);
+  }, [liveMembershipKey, queryClient, selectedCompanyId]);
+
   const issueLinkState = useMemo(
     () =>
       createIssueDetailLocationState(
@@ -257,17 +284,18 @@ function OrganizationIssues({
       participantAgentId ?? "__all__",
       "workspace",
       workspaceIdFilter ?? "__all__",
-      "compact",
-      "with-routine-executions",
+      "production-board",
+      scope,
       "inbox-visible",
       "infinite",
       issuePageSize,
     ],
-    queryFn: ({ pageParam, signal }) => issuesApi.listCompact(selectedCompanyId!, {
+    queryFn: ({ pageParam, signal }) => issuesApi.list(selectedCompanyId!, {
       participantAgentId,
       inboxArchivedByUserId: "me",
       workspaceId: workspaceIdFilter,
-      includeRoutineExecutions: true,
+      ...taskScopeRequestFilters(scope),
+      includeLiveDescendantSummary: true,
       limit: issuePageSize,
       offset: pageParam,
       sortField: "updated",
@@ -277,10 +305,9 @@ function OrganizationIssues({
     getNextPageParam: (lastPage, _allPages, lastPageParam) =>
       getNextIssuesPageOffset(lastPage.length, lastPageParam, issuePageSize),
     enabled: !!selectedCompanyId,
-    placeholderData: (previousData) => previousData,
   });
 
-  const issues = useMemo(() => mergeIssuePagesStable(issuePages?.pages ?? []) as Issue[], [issuePages]);
+  const issues = useMemo(() => mergeIssuePagesStable(issuePages?.pages ?? []), [issuePages]);
   const liveIssueIds = useMemo(() => collectLiveIssueIds(liveRuns, issues), [issues, liveRuns]);
   const hasMoreServerIssues = syncedSearch.trim().length === 0
     && hasNextPage === true;
@@ -321,7 +348,7 @@ function OrganizationIssues({
       agents={agents}
       projects={projects}
       liveIssueIds={liveIssueIds}
-      viewStateKey="paperclip:issues-view"
+      viewStateKey={ORGANIZATION_TASK_VIEW_KEY}
       rowPresentation={issuesPresentation.rowPresentation}
       toolbarPresentation={issuesPresentation.toolbarPresentation}
       issueLinkState={issueLinkState}
@@ -332,7 +359,7 @@ function OrganizationIssues({
       bulkArchiveAction={<BulkTaskArchive key={selectedCompanyId} companyId={selectedCompanyId} />}
       initialSearch={syncedSearch}
       onSearchChange={handleSearchChange}
-      enableRoutineVisibilityFilter
+      productionBoard={{ scope, onScopeChange: setScope }}
       hasMoreIssues={hasMoreServerIssues}
       onLoadMoreIssues={loadMoreServerIssues}
       onUpdateIssue={(id, data) => updateIssue.mutate({ id, data })}

@@ -830,7 +830,23 @@ export interface IssueChangeReceiptEntry {
 
 export type IssueChanges = Record<string, IssueChangeReceiptEntry>;
 
-export interface Issue {
+export interface IssueInboxSummary {
+  latestExternalComment?: {
+    bodyExcerpt: string;
+    authorType: IssueCommentAuthorType;
+    authorId: string | null;
+    authorName: string | null;
+    createdAt: string | Date;
+  } | null;
+  deliverableCounts?: {
+    documents: number;
+    attachments: number;
+    workProducts: number;
+    total: number;
+  } | null;
+}
+
+export interface Issue extends IssueInboxSummary {
   /** True only while the title is the provisional slice of the initial prompt. */
   titleNeedsGeneration?: boolean;
   conversationAgentId?: string | null;
@@ -977,7 +993,7 @@ export type CompactIssue = Pick<
   | "cancelledAt"
   | "createdAt"
   | "updatedAt"
-> & {
+> & IssueInboxSummary & {
   labelIds?: string[];
   labels?: IssueLabel[];
   blockedBy?: IssueRelationIssueSummary[];

@@ -97,6 +97,7 @@ import type {
   BulkArchiveGroup,
   AcceptedPlanDecomposition,
   IssueComment,
+  IssueInboxSummary,
   IssueCommentAuthorType,
   IssueCommentDerivedAuthorSource,
   IssueCommentMetadata,
@@ -162,6 +163,9 @@ import {
 } from "./issue-execution-policy.js";
 import { instanceSettingsService } from "./instance-settings.js";
 import { redactCurrentUserText } from "../log-redaction.js";
+import { redactRegisteredSecretValues } from "./run-secret-redaction.js";
+import { getSecretProvider } from "../secrets/provider-registry.js";
+import type { StoredSecretVersionMaterial } from "../secrets/types.js";
 import { redactSensitiveText } from "../redaction.js";
 import {
   resolveIssueGoalId,
@@ -1858,6 +1862,7 @@ export interface IssueFilters {
   sortDir?: "asc" | "desc";
   /** ISO 8601 timestamp — only return issues with updatedAt strictly after this value. */
   updatedSince?: string;
+  completedAfter?: Date;
 }
 
 type IssueRow = typeof issues.$inferSelect & { externalConversationState?: "active" | "waiting" | null };
@@ -6325,6 +6330,7 @@ async function blockedInboxIssueConditions(
       )
     `);
   }
+  if (filters?.completedAfter) conditions.push(gte(issues.completedAt, filters.completedAfter));
   const lowTrustCondition = lowTrustBoundaryIssueCondition(
     companyId,
     filters?.lowTrustBoundary,
@@ -8107,6 +8113,39 @@ export function issueService(db: Db) {
       }));
   }
 
+  async function markRead(
+    companyId: string,
+    issueId: string,
+    userId: string,
+    readAt: Date = new Date(),
+    tx?: Pick<Db, "insert">,
+  ) {
+    const now = new Date();
+    const [row] = await (tx ?? db)
+      .insert(issueReadStates)
+      .values({
+        companyId,
+        issueId,
+        userId,
+        lastReadAt: readAt,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [
+          issueReadStates.companyId,
+          issueReadStates.issueId,
+          issueReadStates.userId,
+        ],
+        ...(tx ? { setWhere: lte(issueReadStates.lastReadAt, readAt) } : {}),
+        set: {
+          lastReadAt: readAt,
+          updatedAt: now,
+        },
+      })
+      .returning();
+    return row;
+  }
+
   async function archiveInbox(
     companyId: string,
     issueId: string,
@@ -8118,6 +8157,7 @@ export function issueService(db: Db) {
       archivedByRunId?: string | null;
     },
     dbOrTx: any = db,
+    markArchivedRead = false,
   ) {
     const runArchive = async (tx: typeof dbOrTx) => {
       // Completion locks the issue before archiving. Take the FK's parent lock
@@ -8162,7 +8202,10 @@ export function issueService(db: Db) {
           setWhere: lte(issueInboxArchives.archivedAt, archivedAt),
         })
         .returning();
-      if (row) return row;
+      if (row) {
+        if (markArchivedRead) await markRead(companyId, issueId, userId, archivedAt, tx);
+        return row;
+      }
       // ON CONFLICT holds this row lock even when setWhere skips the update.
       // Return the newer state, including its matching actor attribution.
       const [existing] = await tx
@@ -8183,6 +8226,115 @@ export function issueService(db: Db) {
     clearExecutionRunIfTerminal,
     clearCheckoutRunIfTerminal,
     addStopRelayCommentIfNeeded,
+
+    listInboxSummaries: async (
+      companyId: string,
+      issueIds: string[],
+      viewer: { type: string; userId?: string | null; agentId?: string | null },
+    ): Promise<Map<string, Required<IssueInboxSummary>>> => {
+      // The route passes only the current page's access-checked issue IDs.
+      const ownComment = viewer.type === "board" && viewer.userId
+        ? eq(issueComments.authorUserId, viewer.userId)
+        : viewer.type === "agent" && viewer.agentId
+          ? eq(issueComments.authorAgentId, viewer.agentId)
+          : sql`false`;
+      const countForIssues = (table: typeof issueDocuments | typeof issueAttachments | typeof issueWorkProducts) =>
+        db.select({ issueId: table.issueId, count: sql<number>`count(*)`.mapWith(Number) })
+          .from(table)
+          .where(and(eq(table.companyId, companyId), inArray(table.issueId, issueIds)))
+          .groupBy(table.issueId);
+      const [comments, documentCounts, attachmentCounts, workProductCounts, settings] = await Promise.all([
+        db.selectDistinctOn([issueComments.issueId], {
+          issueId: issueComments.issueId,
+          body: issueComments.body,
+          createdByRunId: issueComments.createdByRunId,
+          authorType: issueComments.authorType,
+          authorAgentId: issueComments.authorAgentId,
+          authorUserId: issueComments.authorUserId,
+          agentName: agents.name,
+          userName: authUsers.name,
+          createdAt: issueComments.createdAt,
+        })
+          .from(issueComments)
+          .leftJoin(agents, and(eq(agents.id, issueComments.authorAgentId), eq(agents.companyId, companyId)))
+          .leftJoin(authUsers, eq(authUsers.id, issueComments.authorUserId))
+          .where(and(
+            eq(issueComments.companyId, companyId),
+            inArray(issueComments.issueId, issueIds),
+            isNull(issueComments.deletedAt),
+            viewer.type === "board" ? undefined : sql`(${ownComment}) is not true`,
+          ))
+          .orderBy(issueComments.issueId, sql`(${ownComment}) is true`, desc(issueComments.createdAt), desc(issueComments.id)),
+        countForIssues(issueDocuments),
+        countForIssues(issueAttachments),
+        countForIssues(issueWorkProducts),
+        instanceSettings.getGeneral(),
+      ]);
+      // Match comment reads by redacting registered run secrets before
+      // normalizing or truncating the body, which can split a secret.
+      const commentIssueIds = comments.map(({ issueId }) => issueId);
+      const runIssueId = sql<string>`${heartbeatRuns.contextSnapshot} ->> 'issueId'`;
+      const paperclipIssueId = sql<string>`${heartbeatRuns.contextSnapshot} -> 'paperclipIssue' ->> 'id'`;
+      const registry = sql<unknown>`${heartbeatRuns.contextSnapshot} -> 'paperclipSecretRedactions'`;
+      const [projectedComments, runRegistries] = await Promise.all([
+        projectHistoricalRunComments(comments),
+        commentIssueIds.length === 0 ? [] : db.select({
+          issueId: runIssueId, paperclipIssueId, registry,
+        }).from(heartbeatRuns).where(and(
+          eq(heartbeatRuns.companyId, companyId),
+          sql`${registry} IS NOT NULL`,
+          or(inArray(runIssueId, commentIssueIds), inArray(paperclipIssueId, commentIssueIds)),
+        )),
+      ]);
+      const secretsByIssue = new Map<string, Set<Promise<string>>>();
+      const secretsByFingerprint = new Map<string, Promise<string>>();
+      const provider = getSecretProvider("local_encrypted");
+      for (const run of runRegistries) {
+        if (!Array.isArray(run.registry)) continue;
+        for (const entry of run.registry) {
+          if (typeof entry?.fingerprintSha256 !== "string" || !entry.material) continue;
+          let value = secretsByFingerprint.get(entry.fingerprintSha256);
+          if (!value) {
+            value = provider.resolveVersion({
+              material: entry.material as StoredSecretVersionMaterial,
+              externalRef: null,
+            });
+            secretsByFingerprint.set(entry.fingerprintSha256, value);
+          }
+          for (const id of [run.issueId, run.paperclipIssueId]) {
+            if (!id) continue;
+            const values = secretsByIssue.get(id) ?? new Set<Promise<string>>();
+            values.add(value);
+            secretsByIssue.set(id, values);
+          }
+        }
+      }
+      const commentsByIssue = new Map(await Promise.all(projectedComments.map(async (row) => {
+        const comment = redactIssueComment(row, settings.censorUsernameInLogs);
+        const { authorType, createdAt } = comment;
+        const authorId = authorType === "agent" ? row.authorAgentId : authorType === "user" ? row.authorUserId : null;
+        const authorName = authorType === "agent" ? row.agentName : authorType === "user" ? row.userName : null;
+        const secrets = await Promise.all(secretsByIssue.get(row.issueId) ?? []);
+        const redacted = redactRegisteredSecretValues(
+          { authorType, authorId, authorName, bodyExcerpt: comment.body, createdAt },
+          secrets.sort((a, b) => b.length - a.length),
+        );
+        redacted.bodyExcerpt = Array.from(redacted.bodyExcerpt.replace(/\s+/g, " ").trim()).slice(0, 180).join("");
+        return [row.issueId, redacted] as const;
+      })));
+      const documentsByIssue = new Map(documentCounts.map(({ issueId, count }) => [issueId, count]));
+      const attachmentsByIssue = new Map(attachmentCounts.map(({ issueId, count }) => [issueId, count]));
+      const workProductsByIssue = new Map(workProductCounts.map(({ issueId, count }) => [issueId, count]));
+      return new Map(issueIds.map((id) => {
+        const documents = documentsByIssue.get(id) ?? 0;
+        const attachments = attachmentsByIssue.get(id) ?? 0;
+        const workProducts = workProductsByIssue.get(id) ?? 0;
+        return [id, {
+          latestExternalComment: commentsByIssue.get(id) ?? null,
+          deliverableCounts: { documents, attachments, workProducts, total: documents + attachments + workProducts },
+        }];
+      }));
+    },
 
     list: async (companyId: string, filters?: IssueFilters) => {
       if (filters?.sortField === "id" && filters.attention) {
@@ -8347,6 +8499,7 @@ export function issueService(db: Db) {
           ),
         );
       }
+      if (filters?.completedAfter) conditions.push(gte(issues.completedAt, filters.completedAfter));
       if (filters?.updatedSince) {
         const since = new Date(filters.updatedSince);
         if (Number.isFinite(since.getTime())) {
@@ -8541,6 +8694,7 @@ export function issueService(db: Db) {
       }
 
       const conditions = [eq(issues.companyId, companyId), visibleIssueCondition()];
+      if (filters?.completedAfter) conditions.push(gte(issues.completedAt, filters.completedAfter));
       if (filters?.readCondition) conditions.push(filters.readCondition);
       if (!filters?.q?.trim()) {
         conditions.push(isNull(issues.conversationAgentId));
@@ -8626,36 +8780,7 @@ export function issueService(db: Db) {
       return Number(row?.count ?? 0);
     },
 
-    markRead: async (
-      companyId: string,
-      issueId: string,
-      userId: string,
-      readAt: Date = new Date(),
-    ) => {
-      const now = new Date();
-      const [row] = await db
-        .insert(issueReadStates)
-        .values({
-          companyId,
-          issueId,
-          userId,
-          lastReadAt: readAt,
-          updatedAt: now,
-        })
-        .onConflictDoUpdate({
-          target: [
-            issueReadStates.companyId,
-            issueReadStates.issueId,
-            issueReadStates.userId,
-          ],
-          set: {
-            lastReadAt: readAt,
-            updatedAt: now,
-          },
-        })
-        .returning();
-      return row;
-    },
+    markRead,
 
     markUnread: async (companyId: string, issueId: string, userId: string) => {
       const deleted = await db
@@ -8681,6 +8806,7 @@ export function issueService(db: Db) {
     archiveSelectedIssues: (
       companyId: string, userId: string, readCondition: SQL, confirmed: Array<Pick<ArchiveSelectionTask, "id" | "parentId">>,
       stopHoldIds: string[],
+      markArchivedRead = false,
     ) => db.transaction(async (tx) => {
       const expectedParents = new Map(confirmed.map(({ id, parentId }) => [id, parentId]));
       const requestedIssueIds = [...expectedParents.keys()];
@@ -8710,7 +8836,7 @@ export function issueService(db: Db) {
       const archivedAt = new Date();
       const archivedIssueIds = eligible.map(({ id }) => id);
       for (const id of archivedIssueIds) {
-        await archiveInbox(companyId, id, userId, archivedAt, { archivedByActorType: "user" }, tx);
+        await archiveInbox(companyId, id, userId, archivedAt, { archivedByActorType: "user" }, tx, markArchivedRead);
       }
       const archived = new Set(archivedIssueIds);
       return {
@@ -8771,6 +8897,7 @@ export function issueService(db: Db) {
       userId: string,
       readCondition: SQL,
       attribution: Parameters<typeof archiveInbox>[4],
+      markArchivedRead = false,
     ) => db.transaction(async (tx) => {
       const rows = await tx.select({ id: issues.id, status: issues.status })
         .from(issues)
@@ -8798,7 +8925,7 @@ export function issueService(db: Db) {
           skippedActiveCount++;
           continue;
         }
-        const archive = await archiveInbox(companyId, row.id, userId, archivedAt, attribution, tx);
+        const archive = await archiveInbox(companyId, row.id, userId, archivedAt, attribution, tx, markArchivedRead);
         if (archive.archivedAt.getTime() === archivedAt.getTime()) archivedIssueIds.push(row.id);
       }
       return {

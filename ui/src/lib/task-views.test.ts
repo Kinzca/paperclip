@@ -21,7 +21,7 @@ describe("task views registry (PAP-670)", () => {
   it("routes My-work views to the inbox surface with a tab, and organization views to the task list with statuses", () => {
     const [myWork, organization] = TASK_VIEW_GROUPS;
 
-    expect(myWork.views.map((view) => view.inboxTab)).toEqual(["mine", "unread", "blocked", "recent", "all"]);
+    expect(myWork.views.map((view) => view.inboxTab)).toEqual(["needs_you", "mine", "unread", "blocked", "recent", "all"]);
     for (const view of myWork.views) {
       expect(view.surface).toBe("inbox");
       expect(view.statuses).toBeUndefined();
@@ -57,6 +57,7 @@ describe("task views registry (PAP-670)", () => {
 
   it("maps the retired /inbox/* tabs onto views — /inbox/all becomes Everything, not All tasks", () => {
     expect(taskViewForInboxTab("mine")).toBe("mine");
+    expect(taskViewForInboxTab("new")).toBe("mine");
     expect(taskViewForInboxTab("recent")).toBe("recent");
     expect(taskViewForInboxTab("unread")).toBe("unread");
     expect(taskViewForInboxTab("blocked")).toBe("blocked");
@@ -66,6 +67,7 @@ describe("task views registry (PAP-670)", () => {
   });
 
   it("addresses views on the Tasks route", () => {
+    expect(taskViewPath(taskViewForInboxTab("needs_you"))).toBe("/issues?view=needs_you");
     expect(taskViewPath("everything")).toBe("/issues?view=everything");
   });
 });
@@ -79,7 +81,7 @@ describe("resolveInitialTaskView", () => {
   it("falls back to the last-used view on a bare /issues", () => {
     expect(resolveInitialTaskView(null, false, "backlog")).toBe("backlog");
     expect(resolveInitialTaskView("nonsense", false, "backlog")).toBe("backlog");
-    expect(resolveInitialTaskView(null, false, DEFAULT_TASK_VIEW)).toBe("mine");
+    expect(resolveInitialTaskView(null, false, DEFAULT_TASK_VIEW)).toBe("needs_you");
   });
 
   it("opens All tasks when an explicit inbox view carries an organization filter", () => {

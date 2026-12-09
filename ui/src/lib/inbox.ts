@@ -6,6 +6,7 @@ import type {
   InboxDismissal,
   Issue,
   JoinRequest,
+  JoinRequestRecord,
 } from "@paperclipai/shared";
 import {
   applyIssueFilters,
@@ -28,7 +29,7 @@ export const INBOX_GROUP_BY_KEY = "paperclip:inbox:group-by";
 export const INBOX_FILTER_PREFERENCES_KEY_PREFIX = "paperclip:inbox:filters";
 export const INBOX_COLLAPSED_GROUPS_KEY_PREFIX = "paperclip:inbox:collapsed-groups";
 export const INBOX_COLLAPSED_PARENTS_KEY_PREFIX = "paperclip:inbox:collapsed-parents";
-export type InboxTab = "mine" | "recent" | "unread" | "blocked" | "all";
+export type InboxTab = "needs_you" | "mine" | "recent" | "unread" | "blocked" | "all";
 export type InboxCategoryFilter =
   | "everything"
   | "issues_i_touched"
@@ -75,13 +76,14 @@ export type InboxWorkItem =
   | {
       kind: "join_request";
       timestamp: number;
-      joinRequest: JoinRequest;
+      joinRequest: JoinRequest & Partial<Pick<JoinRequestRecord, "requesterUser">>;
     };
 
 export interface InboxBadgeData {
   inbox: number;
   approvals: number;
   failedRuns: number;
+  rescue: number;
   joinRequests: number;
   mineIssues: number;
   alerts: number;
@@ -343,11 +345,11 @@ export function buildInboxDismissedAtByKey(dismissals: InboxDismissal[]): Map<st
 export function isInboxEntityDismissed(
   dismissedAtByKey: ReadonlyMap<string, number>,
   itemKey: string,
-  activityAt: string | Date | null | undefined,
+  activityAt: string | Date | number | null | undefined,
 ): boolean {
   const dismissedAt = dismissedAtByKey.get(itemKey);
   if (dismissedAt == null) return false;
-  return dismissedAt >= normalizeTimestamp(activityAt);
+  return dismissedAt >= (typeof activityAt === "number" ? activityAt : normalizeTimestamp(activityAt));
 }
 
 export function loadReadInboxItems(): Set<string> {
@@ -685,16 +687,17 @@ export function loadLastInboxTab(): InboxTab {
   try {
     const raw = localStorage.getItem(INBOX_LAST_TAB_KEY);
     if (
-      raw === "all"
+      raw === "needs_you"
+      || raw === "all"
       || raw === "unread"
       || raw === "recent"
       || raw === "mine"
       || raw === "blocked"
     ) return raw;
     if (raw === "new") return "mine";
-    return "mine";
+    return "needs_you";
   } catch {
-    return "mine";
+    return "needs_you";
   }
 }
 
@@ -1268,59 +1271,134 @@ export function shouldShowInboxSection({
   return showOnAll;
 }
 
-export function computeInboxBadgeData({
+export const INBOX_REVIEW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+export const INBOX_ACTION_SECTIONS = ["rescue", "decision", "review", "updates"] as const;
+export type InboxActionSection = (typeof INBOX_ACTION_SECTIONS)[number];
+
+export function inboxRunIssueId(run: HeartbeatRun): string | null {
+  const contextId = run.contextSnapshot?.issueId ?? run.contextSnapshot?.taskId;
+  return run.issueId ?? (typeof contextId === "string" ? contextId : null);
+}
+
+export function buildInboxActionSections({
   approvals,
   joinRequests,
-  dashboard,
   heartbeatRuns,
   mineIssues,
-  dismissedAlerts,
+  blockedIssues = [],
   dismissedAtByKey,
   currentUserId,
+  now = Date.now(),
 }: {
   approvals: Approval[];
   joinRequests: JoinRequest[];
-  dashboard: DashboardSummary | undefined;
   heartbeatRuns: HeartbeatRun[];
   mineIssues: Issue[];
-  dismissedAlerts: Set<string>;
+  blockedIssues?: Issue[];
   dismissedAtByKey: ReadonlyMap<string, number>;
   currentUserId?: string | null;
-}): InboxBadgeData {
-  const actionableApprovals = approvals.filter(
-    (approval) =>
-      isApprovalVisibleInMine(approval, currentUserId) &&
-      ACTIONABLE_APPROVAL_STATUSES.has(approval.status) &&
-      !isInboxEntityDismissed(dismissedAtByKey, `approval:${approval.id}`, approval.updatedAt),
-  ).length;
-  const visibleFailedRuns = getLatestFailedRunsByAgent(heartbeatRuns).filter(
-    (run) => !isInboxEntityDismissed(dismissedAtByKey, `run:${run.id}`, run.createdAt),
-  );
-  const failedRuns = visibleFailedRuns.filter((run) => isHeartbeatRunVisibleInMine(run, currentUserId)).length;
-  const visibleJoinRequests = joinRequests.filter(
-    (jr) => !isInboxEntityDismissed(dismissedAtByKey, `join:${jr.id}`, jr.updatedAt ?? jr.createdAt),
-  ).length;
-  const visibleMineIssues = mineIssues.filter((issue) => issue.isUnreadForMe).length;
-  const agentErrorCount = dashboard?.agents.error ?? 0;
-  const monthBudgetCents = dashboard?.costs.monthBudgetCents ?? 0;
-  const monthUtilizationPercent = dashboard?.costs.monthUtilizationPercent ?? 0;
-  const showAggregateAgentError =
-    agentErrorCount > 0 &&
-    visibleFailedRuns.length === 0 &&
-    !dismissedAlerts.has("alert:agent-errors");
-  const showBudgetAlert =
-    monthBudgetCents > 0 &&
-    monthUtilizationPercent >= 80 &&
-    !dismissedAlerts.has("alert:budget");
-  const alerts = Number(showAggregateAgentError) + Number(showBudgetAlert);
+  now?: number;
+}) {
+  const sections: Record<InboxActionSection, InboxWorkItem[]> = {
+    rescue: [], decision: [], review: [], updates: [],
+  };
+  const issues = new Map(mineIssues.map((issue) => [issue.id, issue]));
+  const personalIssueIds = new Set(issues.keys());
+  const blockedIssueIds = new Set(blockedIssues.map((issue) => issue.id));
+  for (const issue of blockedIssues) issues.set(issue.id, { ...issues.get(issue.id), ...issue });
 
+  const seen = new Set<string>();
+  function add(section: InboxActionSection, item: InboxWorkItem, ...relatedIds: Array<string | null | undefined>) {
+    const key = getInboxWorkItemKey(item);
+    const keys = [key, ...relatedIds.flatMap((id) => id ? [`issue:${id}`] : [])];
+    // Dismissal suppresses the underlying action, including its lower-priority representations.
+    const alreadyRepresented = keys.some((candidate) => seen.has(candidate));
+    for (const candidate of keys) seen.add(candidate);
+    if (alreadyRepresented) return;
+    const dismissalKey = item.kind === "issue" ? `attention:${item.issue.id}` : key;
+    if (!isInboxEntityDismissed(dismissedAtByKey, dismissalKey, item.timestamp)) sections[section].push(item);
+  }
+
+  for (const run of getLatestFailedRunsByAgent(heartbeatRuns)) {
+    if (isHeartbeatRunVisibleInMine(run, currentUserId)) {
+      const issueId = inboxRunIssueId(run);
+      if (!issueId || !issues.get(issueId)?.archivedAt) {
+        add("rescue", { kind: "failed_run", run, timestamp: normalizeTimestamp(run.createdAt) }, issueId);
+      }
+    }
+  }
+  for (const issue of issues.values()) {
+    if (issue.archivedAt) continue;
+    const attention = issue.blockedInboxAttention;
+    if (issue.executionBlocker || issue.activeRecoveryAction || issue.activeRun?.execution?.phase === "recovery_needed"
+      || attention?.reason === "open_recovery_issue" || attention?.state === "recovery_open") {
+      add("rescue", { kind: "issue", issue, timestamp: issueLastActivityTimestamp(issue) },
+        attention?.sourceIssue?.id, attention?.recoveryIssue?.id, issue.activeRecoveryAction?.sourceIssueId,
+        issue.activeRecoveryAction?.recoveryIssueId,
+      );
+    }
+  }
+  for (const approval of approvals) {
+    if (ACTIONABLE_APPROVAL_STATUSES.has(approval.status)) {
+      add("decision", { kind: "approval", approval, timestamp: approvalActivityTimestamp(approval) });
+    }
+  }
+  for (const joinRequest of joinRequests) {
+    if (joinRequest.status === "pending_approval") {
+      add("decision", { kind: "join_request", joinRequest, timestamp: normalizeTimestamp(joinRequest.updatedAt ?? joinRequest.createdAt) });
+    }
+  }
+  const representedApprovals = new Set(sections.decision.flatMap((item) =>
+    item.kind === "approval" ? [item.approval.id] : [],
+  ));
+  for (const issue of issues.values()) {
+    if (issue.archivedAt) continue;
+    const item = { kind: "issue", issue, timestamp: issueLastActivityTimestamp(issue) } as const;
+    if (blockedIssueIds.has(issue.id) || issue.blockedInboxAttention) {
+      const approvalId = issue.blockedInboxAttention?.approvalId;
+      if (!approvalId || !representedApprovals.has(approvalId)) add("decision", item);
+    } else if (personalIssueIds.has(issue.id) && issue.status === "done") {
+      const completedAt = normalizeTimestamp(issue.completedAt);
+      const recentDelivery = completedAt <= now && completedAt >= now - INBOX_REVIEW_WINDOW_MS
+        && !(issue.parentId && String(issue.originKind) === "workflow_node");
+      if (issue.isUnreadForMe || recentDelivery) add("review", item);
+    } else if (personalIssueIds.has(issue.id) && issue.status !== "cancelled" && issue.isUnreadForMe) {
+      add("updates", item);
+    }
+  }
+  for (const section of INBOX_ACTION_SECTIONS) {
+    sections[section].sort((a, b) => b.timestamp - a.timestamp);
+  }
+  return sections;
+}
+
+export function computeInboxBadgeData({
+  dashboard,
+  dismissedAlerts,
+  ...sources
+}: Parameters<typeof buildInboxActionSections>[0] & {
+  dashboard: DashboardSummary | undefined;
+  dismissedAlerts: Set<string>;
+}): InboxBadgeData {
+  const sections = buildInboxActionSections(sources);
+  const visibleFailedRuns = getLatestFailedRunsByAgent(sources.heartbeatRuns).filter(
+    (run) => !isInboxEntityDismissed(sources.dismissedAtByKey, `run:${run.id}`, run.createdAt),
+  );
+  const items = INBOX_ACTION_SECTIONS.flatMap((section) => sections[section]);
+  const showAggregateAgentError = (dashboard?.agents.error ?? 0) > 0
+    && visibleFailedRuns.length === 0
+    && !dismissedAlerts.has("alert:agent-errors");
+  const showBudgetAlert = (dashboard?.costs.monthBudgetCents ?? 0) > 0
+    && (dashboard?.costs.monthUtilizationPercent ?? 0) >= 80
+    && !dismissedAlerts.has("alert:budget");
   return {
-    // The inbox badge reflects personal/actionable work, not company-wide health alerts.
-    inbox: actionableApprovals + visibleJoinRequests + failedRuns + visibleMineIssues,
-    approvals: actionableApprovals,
-    failedRuns,
-    joinRequests: visibleJoinRequests,
-    mineIssues: visibleMineIssues,
-    alerts,
+    inbox: items.length,
+    rescue: sections.rescue.length,
+    approvals: items.filter((item) => item.kind === "approval").length,
+    failedRuns: items.filter((item) => item.kind === "failed_run").length,
+    joinRequests: items.filter((item) => item.kind === "join_request").length,
+    mineIssues: items.filter((item) => item.kind === "issue").length,
+    alerts: Number(showAggregateAgentError) + Number(showBudgetAlert),
   };
 }

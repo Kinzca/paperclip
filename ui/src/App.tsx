@@ -482,6 +482,7 @@ function boardRoutes(streamlinedUiEnabled: boolean, combinedInboxTasksEnabled: b
       {mergedTasks ? (
         <>
           <Route path="inbox" element={<InboxRootRedirect />} />
+          <Route path="inbox/needs_you" element={<TaskViewRedirect view="needs_you" />} />
           <Route path="inbox/mine" element={<TaskViewRedirect view="mine" />} />
           <Route path="inbox/recent" element={<TaskViewRedirect view="recent" />} />
           <Route path="inbox/unread" element={<TaskViewRedirect view="unread" />} />
@@ -492,6 +493,7 @@ function boardRoutes(streamlinedUiEnabled: boolean, combinedInboxTasksEnabled: b
       ) : (
         <>
           <Route path="inbox" element={<InboxRootRedirect />} />
+          <Route path="inbox/needs_you" element={<Inbox />} />
           <Route path="inbox/mine" element={<Inbox />} />
           <Route path="inbox/recent" element={<Inbox />} />
           <Route path="inbox/unread" element={<Inbox />} />

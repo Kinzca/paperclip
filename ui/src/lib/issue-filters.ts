@@ -1,4 +1,19 @@
 import type { ExternalObjectSummary, Issue } from "@paperclipai/shared";
+import { collectSubtreeLiveCounts } from "./liveIssueIds";
+
+export type TaskScope = "all" | "main" | "routines";
+
+export function resolveTaskScope(state: Pick<IssueFilterState, "taskScope" | "hideRoutineExecutions">): TaskScope {
+  return state.taskScope ?? (state.hideRoutineExecutions ? "main" : "all");
+}
+
+export function taskScopeRequestFilters(scope: TaskScope) {
+  return {
+    includeRoutineExecutions: true,
+    excludeRoutineExecutions: scope === "main",
+    originKind: scope === "routines" ? "routine_execution" : undefined,
+  };
+}
 
 export type IssueFilterWorkspaceLookup = {
   mode?: string | null;
@@ -10,6 +25,7 @@ export type IssueFilterWorkspaceContext = {
   defaultProjectWorkspaceIdByProjectId?: ReadonlyMap<string, string>;
   externalObjectSummaryByIssueId?: ReadonlyMap<string, ExternalObjectSummary>;
   externalObjectSummariesReady?: boolean;
+  includeLiveDescendants?: boolean;
 };
 
 export type IssueFilterState = {
@@ -21,6 +37,7 @@ export type IssueFilterState = {
   projects: string[];
   workspaces: string[];
   liveOnly?: boolean;
+  taskScope?: TaskScope;
   /**
    * External object status filter. Values are special tokens that map to
    * properties of the issue's external-object summary (rather than to a
@@ -114,6 +131,9 @@ export function normalizeIssueFilterState(value: unknown): IssueFilterState {
     projects: normalizeIssueFilterValueArray(candidate.projects),
     workspaces: normalizeIssueFilterValueArray(candidate.workspaces),
     liveOnly: candidate.liveOnly === true,
+    ...(candidate.taskScope === "all" || candidate.taskScope === "main" || candidate.taskScope === "routines"
+      ? { taskScope: candidate.taskScope }
+      : {}),
     externalObjectStatuses: normalizeIssueFilterValueArray(candidate.externalObjectStatuses),
     hideRoutineExecutions: candidate.hideRoutineExecutions === true,
   };
@@ -216,10 +236,19 @@ export function applyIssueFilters(
 ): Issue[] {
   let result = issues;
   if (state.liveOnly) {
-    result = result.filter((issue) => liveIssueIds?.has(issue.id) === true);
+    const counts = workspaceContext.includeLiveDescendants && liveIssueIds
+      ? collectSubtreeLiveCounts(issues, liveIssueIds)
+      : undefined;
+    result = result.filter((issue) =>
+      liveIssueIds?.has(issue.id)
+      || (workspaceContext.includeLiveDescendants && ((issue.liveDescendantCount ?? 0) > 0 || counts?.has(issue.id))),
+    );
   }
-  if (enableRoutineVisibilityFilter && state.hideRoutineExecutions) {
-    result = result.filter((issue) => issue.originKind !== "routine_execution");
+  if (enableRoutineVisibilityFilter) {
+    const scope = resolveTaskScope(state);
+    if (scope !== "all") {
+      result = result.filter((issue) => (issue.originKind === "routine_execution") === (scope === "routines"));
+    }
   }
   if (state.statuses.length > 0) result = result.filter((issue) => state.statuses.includes(issue.status));
   if (state.priorities.length > 0) result = result.filter((issue) => state.priorities.includes(issue.priority));

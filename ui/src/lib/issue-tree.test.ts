@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Issue } from "@paperclipai/shared";
-import { buildIssueTree, countDescendants, filterIssueDescendants } from "./issue-tree";
+import { buildIssueTree, collectIssueTreeProgress, countDescendants, filterIssueDescendants, isWorkflowExecutionWrapper } from "./issue-tree";
 
 function makeIssue(id: string, parentId: string | null = null): Issue {
   return {
@@ -159,5 +159,39 @@ describe("filterIssueDescendants", () => {
       child,
       grandchild,
     ]).map((issue) => issue.id)).toEqual(["child", "grandchild"]);
+  });
+});
+
+describe("production tree metadata", () => {
+  it("counts done descendants at every level and excludes cancelled work from done progress", () => {
+    const progress = collectIssueTreeProgress([
+      makeIssue("root"), { ...makeIssue("child", "root"), status: "done" },
+      { ...makeIssue("grandchild", "child"), status: "cancelled" }, makeIssue("other"),
+    ]);
+    expect(progress.get("root")).toEqual({ done: 1, total: 2 });
+    expect(progress.get("child")).toEqual({ done: 0, total: 1 });
+    expect(progress.has("other")).toBe(false);
+  });
+
+  it("weakens only execution wrappers identified by structured origin metadata", () => {
+    const wrapper = { parentId: "parent", originKind: "workflow_node", originFingerprint: "execute:2" };
+    expect(isWorkflowExecutionWrapper(wrapper)).toBe(true);
+    expect(isWorkflowExecutionWrapper({ ...wrapper, originFingerprint: "execute" })).toBe(true);
+    expect(isWorkflowExecutionWrapper({ ...wrapper, originFingerprint: "execute_review:1" })).toBe(false);
+    expect(isWorkflowExecutionWrapper({ ...wrapper, originFingerprint: "review:1" })).toBe(false);
+    expect(isWorkflowExecutionWrapper({ ...wrapper, parentId: null })).toBe(false);
+    expect(isWorkflowExecutionWrapper({ ...wrapper, originKind: "routine_execution" })).toBe(false);
+  });
+
+  it("recognizes an unmarked legacy wrapper only with a sole shared-origin descendant and no independent content", () => {
+    const parent = { id: "parent", originId: "run", projectId: null, goalId: null };
+    const step = {
+      parentId: parent.id, originKind: "workflow_node", originFingerprint: null,
+      originId: parent.originId, projectId: parent.projectId, goalId: parent.goalId,
+    };
+    expect(isWorkflowExecutionWrapper(step, parent)).toBe(true);
+    expect(isWorkflowExecutionWrapper(step)).toBe(false);
+    expect(isWorkflowExecutionWrapper({ ...step, description: "Review the release evidence" }, parent)).toBe(false);
+    expect(isWorkflowExecutionWrapper({ ...step, originId: "another-run" }, parent)).toBe(false);
   });
 });

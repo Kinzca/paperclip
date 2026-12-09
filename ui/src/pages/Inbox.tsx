@@ -96,9 +96,13 @@ import { Inbox as LegacyInbox } from "./LegacyInbox";
 import { StatusIcon } from "../components/StatusIcon";
 import { cn } from "../lib/utils";
 import { StatusBadge } from "../components/StatusBadge";
-import { approvalLabel, defaultTypeIcon, typeIcon } from "../components/ApprovalPayload";
+import { approvalLabel, approvalSubject, defaultTypeIcon, typeIcon, typeLabel } from "../components/ApprovalPayload";
 import { timeAgo } from "../lib/timeAgo";
 import { Button } from "@/components/ui/button";
+import { SelectField } from "@/components/ui/select-field";
+import { InboxActionCard } from "../components/InboxActionCard";
+import { blockedReasonLabel } from "../lib/blockedInbox";
+import { taskViewPath } from "../lib/task-views";
 import {
   Dialog,
   DialogContent,
@@ -143,6 +147,9 @@ import {
   getInboxSearchSupplementIssues,
   getLatestFailedRunsByAgent,
   matchesInboxIssueSearch,
+  INBOX_ACTION_SECTIONS,
+  inboxRunIssueId,
+  type InboxActionSection,
   getRecentTouchedIssues,
   isInboxEntityDismissed,
   isMineInboxTab,
@@ -175,7 +182,7 @@ import {
   INBOX_FILTER_PREFERENCES_KEY_PREFIX,
   INBOX_ISSUE_COLUMNS_KEY,
 } from "../lib/inbox";
-import { useDismissedInboxAlerts, useInboxDismissals, useReadInboxItems } from "../hooks/useInboxBadge";
+import { useDismissedInboxAlerts, useInboxActionCenter, useInboxDismissals, useReadInboxItems } from "../hooks/useInboxBadge";
 import { useInboxSortAttention } from "../hooks/useInboxSortAttention";
 import {
   captureInboxOrderPin,
@@ -810,7 +817,334 @@ export interface InboxSurfaceProps {
 export function Inbox(props: InboxSurfaceProps = {}) {
   useUiLocale();
   const { enabled: streamlinedUiEnabled } = useStreamlinedUiEnabled();
+  const { pathname } = useLocation();
+  const { selectedCompanyId } = useCompany();
+  if ((props.tab ?? pathname.split("/").at(-1)) === "needs_you") {
+    return <InboxActionCenter key={selectedCompanyId} {...props} companyId={selectedCompanyId} />;
+  }
   return streamlinedUiEnabled ? <StreamlinedInbox {...props} /> : <LegacyInbox />;
+}
+
+const INBOX_TABS = [
+  { value: "needs_you", label: "Needs You" },
+  { value: "mine", label: "Mine" },
+  { value: "recent", label: "Recent" },
+  { value: "unread", label: "Unread" },
+  { value: "blocked", label: "Blocked" },
+  { value: "all", label: "All" },
+];
+
+const ACTION_SECTION_LABELS = {
+  rescue: "Needs Rescue",
+  decision: "Needs Decision",
+  review: "Ready for Review",
+  updates: "Unread Updates",
+} as const;
+
+const COMMENT_AUTHOR_LABELS = { agent: "Agent", user: "User", system: "System" } as const;
+
+function InboxActionCenter({
+  companyId,
+  toolbarContext,
+  surfaceLabel = "Inbox",
+}: InboxSurfaceProps & { companyId: string | null | undefined }) {
+  const { setBreadcrumbs } = useBreadcrumbs();
+  const { pushToast } = useToastActions();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const client = useQueryClient();
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [inboxOnlyId, setInboxOnlyId] = useState<string | null>(null);
+  const { sections, sources, isLoading, error, dismiss, dismissing, dismissalActionError } = useInboxActionCenter(companyId);
+  const { data: agents = [] } = useQuery({
+    queryKey: queryKeys.agents.list(companyId!),
+    queryFn: () => agentsApi.list(companyId!),
+    enabled: !!companyId,
+  });
+
+  useEffect(() => {
+    setBreadcrumbs([{ label: uiText(surfaceLabel) }]);
+  }, [surfaceLabel, setBreadcrumbs]);
+  useEffect(() => {
+    if (!toolbarContext) saveLastInboxTab("needs_you");
+  }, [toolbarContext]);
+
+  const issueLinkState = createIssueDetailLocationState(
+    surfaceLabel, `${location.pathname}${location.search}${location.hash}`, "inbox",
+  );
+
+  const refreshIssues = (ids: string[]) => Promise.all([
+    invalidateInboxIssueQueries(client, companyId!),
+    client.invalidateQueries({ queryKey: ["archived-chats", companyId] }),
+    client.invalidateQueries({ queryKey: ["bulk-archive", companyId] }),
+    ...ids.map((id) => client.invalidateQueries({ queryKey: queryKeys.issues.detail(id) })),
+  ]);
+
+  const archive = useMutation({
+    mutationFn: async ({ id, inboxOnly }: { id: string; inboxOnly: boolean }) => {
+      if (inboxOnly) {
+        const result = await issuesApi.archiveFromInbox(id, false, true);
+        return { archivedIssueIds: result.archivedIssueIds ?? [id], undo: result.undo, skipped: false };
+      }
+      const preview = await issuesApi.previewArchiveSelection(companyId!, [id], true);
+      const eligible = preview.filter((task) => task.reason !== "archived");
+      if (!eligible.some((task) => task.id === id) || eligible.some((task) => task.reason)) {
+        return { archivedIssueIds: [] as string[], undo: null, skipped: true };
+      }
+
+      // Both archive entry points share the same personal archive records and undo token.
+      beginLocalInboxArchive(companyId!, id);
+      try {
+        const result = await issuesApi.archiveSelectedIssues(
+          companyId!, eligible.map(({ id, parentId }) => ({ id, parentId })), undefined, true,
+        );
+        return { ...result, skipped: result.skippedIssueIds.length > 0 };
+      } finally {
+        boundLocalInboxArchive(companyId!, id);
+      }
+    },
+    onSuccess: async (result, { id, inboxOnly }) => {
+      if (!result.archivedIssueIds.includes(id)) clearLocalInboxArchive(companyId!, id);
+      for (const archivedId of result.archivedIssueIds) {
+        beginLocalInboxArchive(companyId!, archivedId);
+        boundLocalInboxArchive(companyId!, archivedId);
+        removeIssueFromInboxCaches(client, companyId!, archivedId);
+      }
+      setInboxOnlyId(result.skipped && !result.archivedIssueIds.includes(id) ? id : null);
+      const undo = result.undo;
+      if (result.archivedIssueIds.length > 0) {
+        pushToast({
+          title: inboxOnly ? uiText("Archived from Inbox") : uiText("Accepted and archived"),
+          body: result.skipped ? uiText("Some tasks changed and stayed visible.") : undefined,
+          action: undo ? {
+            label: uiText("Undo"),
+            onClick: () => undoArchive.mutate(undo),
+          } : undefined,
+        });
+      }
+      await refreshIssues([id, ...result.archivedIssueIds.filter((archivedId) => archivedId !== id)]);
+    },
+    onError: async (_error, { id }) => {
+      clearLocalInboxArchive(companyId!, id);
+      await refreshIssues([id]);
+    },
+  });
+
+  const undoArchive = useMutation({
+    mutationFn: (undo: InboxArchiveUndo) => issuesApi.unarchiveFromInbox(undo.issueIds[0]!, undo),
+    onSuccess: async (result) => {
+      const restoredIds = "restoredIssueIds" in result ? result.restoredIssueIds ?? [] : [];
+      for (const id of restoredIds) clearLocalInboxArchive(companyId!, id);
+      await refreshIssues(restoredIds);
+      pushToast({
+        title: restoredIds.length > 0 ? uiText("Archive undone") : uiText("More recent archives were kept."),
+      });
+    },
+    onError: (error) => pushToast({ title: uiText("Unable to undo archive"), body: error.message, tone: "error" }),
+  });
+
+  const act = useMutation({
+    mutationFn: async (operation: () => Promise<unknown>) => operation(),
+  });
+  const busy = act.isPending || archive.isPending || dismissing;
+  const retry = (agentId: string, runId: string) => act.mutate(async () => {
+    const result = await agentsApi.retryFailedRun(agentId, runId, companyId!);
+    await Promise.all([
+      client.invalidateQueries({ queryKey: queryKeys.heartbeats(companyId!) }),
+      refreshIssues([]),
+    ]);
+    if (result.runId) navigate(`/agents/${agentId}/runs/${result.runId}`);
+    else if (result.issueId) navigate(`/issues/${result.issueId}`);
+  });
+
+  function resolveDecision(item: Extract<InboxWorkItem, { kind: "approval" | "join_request" }>, approve: boolean) {
+    act.mutate(async () => {
+      if (item.kind === "approval") {
+        await (approve ? approvalsApi.approve : approvalsApi.reject)(item.approval.id);
+        await client.invalidateQueries({ queryKey: queryKeys.approvals.list(companyId!) });
+      } else {
+        await (approve ? accessApi.approveJoinRequest : accessApi.rejectJoinRequest)(companyId!, item.joinRequest.id);
+        await Promise.all([
+          client.invalidateQueries({ queryKey: queryKeys.access.joinRequests(companyId!) }),
+          client.invalidateQueries({ queryKey: queryKeys.agents.list(companyId!) }),
+          client.invalidateQueries({ queryKey: queryKeys.companies.all }),
+        ]);
+      }
+      await refreshIssues([]);
+    });
+  }
+
+  const agentName = (id: string | null | undefined) => id ? agents.find((agent) => agent.id === id)?.name ?? id : null;
+  const q = search.trim().toLowerCase();
+  const matches = (...values: Array<string | null | undefined>) => !q || values.some((value) => value?.toLowerCase().includes(q));
+
+  function renderCard(section: InboxActionSection, item: InboxWorkItem) {
+    const key = getInboxWorkItemKey(item);
+    if (item.kind === "failed_run") {
+      const run = item.run;
+      const issue = sources.mineIssues.find(({ id }) => id === inboxRunIssueId(run))
+        ?? sources.blockedIssues.find(({ id }) => id === inboxRunIssueId(run));
+      const actor = agentName(run.agentId);
+      const title = issue?.title ?? (run.status === "timed_out" ? uiText("Run timed out") : uiText("Failed run"));
+      const summary = uiText(runFailureMessage(run));
+      if (!matches(title, issue?.identifier, actor, summary)) return null;
+      return <InboxActionCard key={key} urgent reason={uiText("Recovery needed")}
+        actor={actor} identifier={issue?.identifier} title={title} summary={summary}
+        href={`/agents/${run.agentId}/runs/${run.id}`}
+        actions={<>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => dismiss(key)}>{uiText("Dismiss")}</Button>
+          <Button size="sm" disabled={busy} onClick={() => retry(run.agentId, run.id)}>{uiText("Retry")}</Button>
+        </>}
+      />;
+    }
+    if (item.kind === "approval" || item.kind === "join_request") {
+      const approval = item.kind === "approval" ? item.approval : null;
+      const request = item.kind === "join_request" ? item.joinRequest : null;
+      const actor = approval
+        ? agentName(approval.requestedByAgentId) ?? uiText("User")
+        : request?.requestType === "agent"
+          ? request.agentName ?? uiText("Agent")
+          : request?.requesterUser?.name ?? request?.requesterUser?.email ?? request?.requestEmailSnapshot ?? uiText("User");
+      const title = approval ? uiText(typeLabel[approval.type] ?? approval.type) : uiText("Join request");
+      const summary = approval ? approvalSubject(approval.payload) : null;
+      const href = approval ? `/approvals/${approval.id}` : "/inbox/requests";
+      if (!matches(title, actor, summary)) return null;
+      return <InboxActionCard key={key} reason={uiText("Approval needed")} actor={actor}
+        title={title} summary={firstNonEmptyLine(summary)} href={href}
+        actions={approval?.type === "budget_override_required" ? (
+          <Button size="sm" variant="outline" asChild><Link to={href}>{uiText("Inspect")}</Link></Button>
+        ) : <>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => resolveDecision(item, false)}>{uiText("Reject")}</Button>
+          <Button size="sm" disabled={busy} onClick={() => resolveDecision(item, true)}>{uiText("Approve")}</Button>
+        </>}
+      />;
+    }
+
+    const { issue } = item;
+    const attention = issue.blockedInboxAttention;
+    const blocker = issue.executionBlocker;
+    const comment = issue.latestExternalComment;
+    const commentActor = comment && (comment.authorName
+      ?? (comment.authorType === "agent" ? agentName(comment.authorId) : null)
+      ?? uiText(COMMENT_AUTHOR_LABELS[comment.authorType]));
+    const ownerLabel = attention?.owner.type === "board" ? uiText("Board")
+      : attention?.owner.type === "external" ? uiText("External owner")
+        : attention?.owner.type === "user" ? uiText("User") : null;
+    const owner = agentName(attention?.owner.agentId) ?? ownerLabel ?? attention?.owner.label;
+    const actor = section === "rescue" || section === "decision"
+      ? owner ?? agentName(blocker?.agentId ?? issue.assigneeAgentId)
+      : commentActor ?? agentName(issue.assigneeAgentId);
+    const summary = firstNonEmptyLine(blocker?.runError ?? issue.activeRun?.execution?.cause)
+      ?? (attention ? uiText(blockedReasonLabel(attention.reason))
+        : section === "rescue" ? uiText("Execution needs attention.")
+          : firstNonEmptyLine(comment?.bodyExcerpt));
+    const counts = issue.deliverableCounts;
+    const detail = attention ? uiText(attention.action.label)
+      : section === "review" && counts
+        ? uiText("{{documents}} documents · {{attachments}} attachments · {{workProducts}} work products", { ...counts })
+        : null;
+    const href = `/issues/${attention?.recoveryIssue?.identifier ?? attention?.recoveryIssue?.id ?? issue.identifier ?? issue.id}`;
+    const inspect = (label: string) => (
+      <Button size="sm" variant="outline" asChild><Link to={href} state={issueLinkState}>{uiText(label)}</Link></Button>
+    );
+    if (!matches(issue.title, issue.identifier, actor, summary, detail)) return null;
+    let actions: ReactNode;
+    let reason: string;
+    switch (section) {
+      case "rescue": {
+        reason = "Recovery needed";
+        const { runId, agentId, canRetry } = blocker ?? {};
+        actions = <>
+          {canRetry && runId && agentId
+            ? <Button size="sm" disabled={busy} onClick={() => retry(agentId, runId)}>{uiText("Retry")}</Button>
+            : inspect("Inspect recovery")}
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => dismiss(`attention:${issue.id}`)}>{uiText("Dismiss")}</Button>
+        </>;
+        break;
+      }
+      case "decision":
+        reason = "Blocked";
+        actions = inspect("Inspect and reply");
+        break;
+      case "review":
+        reason = "Ready for Review";
+        actions = <>
+          {inspect("Inspect / Request changes")}
+          <Button size="sm" disabled={busy} onClick={() => archive.mutate({ id: issue.id, inboxOnly: inboxOnlyId === issue.id })}>
+            {uiText(inboxOnlyId === issue.id ? "Archive from Inbox only" : "Accept & Archive")}
+          </Button>
+        </>;
+        break;
+      case "updates":
+        reason = "New update";
+        actions = <>
+          {inspect("Inspect")}
+          <Button size="sm" disabled={busy} onClick={() => act.mutate(async () => {
+            await issuesApi.markRead(issue.id);
+            await refreshIssues([issue.id]);
+          })}>{uiText("Mark as read")}</Button>
+        </>;
+    }
+    return <InboxActionCard key={key} reason={uiText(reason)} urgent={section === "rescue"} actor={actor}
+      identifier={issue.identifier} title={issue.title} summary={summary} detail={detail}
+      href={href} linkState={issueLinkState} actions={actions}
+    />;
+  }
+
+  const groups = INBOX_ACTION_SECTIONS.filter((section) => filter === "all" || filter === section)
+    .map((section) => ({ section, cards: sections[section].map((item) => renderCard(section, item)).filter(Boolean) }))
+    .filter(({ cards }) => cards.length > 0);
+  const total = INBOX_ACTION_SECTIONS.reduce((count, section) => count + sections[section].length, 0);
+  const failure = act.error ?? archive.error ?? dismissalActionError;
+  if (!companyId) return <EmptyState icon={InboxIcon} message={uiText("Select an organization to view Inbox.")} />;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <InboxCollectionToolbar streamlined ariaLabel={uiText("Action center controls")}
+        context={toolbarContext ?? (
+          <Tabs value="needs_you" onValueChange={(value) => navigate(`/inbox/${value}`)}>
+            <PageTabBar items={INBOX_TABS.map((tab) => ({ ...tab, label: uiText(tab.label) }))}
+              value="needs_you" onValueChange={(value) => navigate(`/inbox/${value}`)} />
+          </Tabs>
+        )}
+        search={<Input type="search" aria-label={uiText("Search action center")}
+          placeholder={uiText("Search action center")} value={search} onChange={(event) => setSearch(event.target.value)} />}
+        controls={<SelectField value={filter} onValueChange={setFilter} aria-label={uiText("Filter by action")}>
+          <option value="all">{uiText("All actions")}</option>
+          {INBOX_ACTION_SECTIONS.map((section) => <option key={section} value={section}>{uiText(ACTION_SECTION_LABELS[section])}</option>)}
+        </SelectField>}
+      />
+      {failure && <p role="alert" className="text-sm text-destructive">{uiText("Could not complete the action.")} {failure.message}</p>}
+      {inboxOnlyId && <p role="status" className="text-sm text-muted-foreground">
+        {uiText("Some related tasks are still active or need attention. You can inspect the task or archive this conversation from your inbox only.")}
+      </p>}
+      {error && <p role="alert" className="text-sm text-destructive">{uiText("Could not load the action center.")}</p>}
+      {isLoading && !error && <p role="status" className="text-sm text-muted-foreground">{uiText("Loading action center…")}</p>}
+      {groups.map(({ section, cards }) => (
+        <section key={section} aria-labelledby={`inbox-action-${section}`} className="flex flex-col gap-3">
+          <h2 id={`inbox-action-${section}`} className={cn("text-sm font-semibold", section === "rescue" && "text-destructive")}>
+            {uiText(ACTION_SECTION_LABELS[section])}
+          </h2>
+          <ul className="flex flex-col gap-2">{cards}</ul>
+        </section>
+      ))}
+      {archive.isPending && groups.length === 0 && (
+        <p role="status" className="text-sm text-muted-foreground">{uiText("Archiving...")}</p>
+      )}
+      {!error && !isLoading && !archive.isPending && groups.length === 0 && (
+        total === 0 && !q && filter === "all" ? (
+          <div className="text-center">
+            <EmptyState icon={InboxIcon} title={uiText("Inbox Zero")} message={uiText("You’re all caught up.")} />
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button variant="outline" asChild><Link to={toolbarContext ? taskViewPath("recent") : "/inbox/recent"}>{uiText("Recent activity")}</Link></Button>
+              <Button variant="outline" asChild><Link to={toolbarContext ? taskViewPath("all") : "/issues"}>{uiText("Task ledger")}</Link></Button>
+            </div>
+          </div>
+        ) : <EmptyState icon={Search} message={uiText(q ? "No actions match your search." : "No actions match this filter.")} />
+      )}
+    </div>
+  );
 }
 
 function StreamlinedInbox({
@@ -2457,13 +2791,7 @@ function StreamlinedInbox({
         context={toolbarContext ?? (
           <Tabs value={tab} onValueChange={(value) => navigate(`/inbox/${value}`)}>
             <PageTabBar
-              items={[
-                { value: "mine", label: "Mine" },
-                { value: "recent", label: "Recent" },
-                { value: "unread", label: "Unread" },
-                { value: "blocked", label: "Blocked" },
-                { value: "all", label: "All" },
-              ]}
+              items={INBOX_TABS.map((item) => ({ ...item, label: uiText(item.label) }))}
             />
           </Tabs>
         )}

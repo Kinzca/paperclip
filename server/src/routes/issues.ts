@@ -421,6 +421,9 @@ const inboxArchiveBodySchema = z
       issueIds: z.array(z.string().uuid()).min(1).max(10000),
     }).strict().optional(),
 }).strict().default({});
+const inboxArchivePostBodySchema = inboxArchiveBodySchema.removeDefault().extend({
+  markRead: z.boolean().optional(),
+}).default({});
 const bulkArchiveFiltersSchema = z.object({
   projectId: z.union([z.string().uuid(), z.literal("none")]).optional(),
   status: z.enum(["done", "cancelled"]).optional(),
@@ -438,6 +441,7 @@ const confirmArchiveSelectionSchema = z.object({
     parentId: z.string().uuid().nullable(),
   }).strict()).min(1).max(10000),
   stopHoldIds: z.array(z.string().uuid()).max(10000).optional(),
+  markRead: z.boolean().optional(),
 }).strict();
 const bulkArchiveBodySchema = z.object({
   filters: bulkArchiveFiltersSchema,
@@ -3004,6 +3008,12 @@ function toCompactIssue(issue: any): CompactIssue {
       : {}),
     ...(issue.isUnreadForMe !== undefined
       ? { isUnreadForMe: issue.isUnreadForMe }
+      : {}),
+    ...(issue.latestExternalComment !== undefined
+      ? { latestExternalComment: issue.latestExternalComment }
+      : {}),
+    ...(issue.deliverableCounts !== undefined
+      ? { deliverableCounts: issue.deliverableCounts }
       : {}),
     activeRecoveryAction: issue.activeRecoveryAction ?? null,
     successfulRunHandoff: issue.successfulRunHandoff ?? null,
@@ -8459,7 +8469,7 @@ export function issueRoutes(
     assertCompanyAccess(req, companyId);
     if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Board user required");
     const result = await svc.archiveSelectedIssues(companyId, req.actor.userId,
-      await issueReadSqlCondition(db, req.actor), req.body.tasks, req.body.stopHoldIds ?? []);
+      await issueReadSqlCondition(db, req.actor), req.body.tasks, req.body.stopHoldIds ?? [], req.body.markRead);
     if (result.undo) {
       const actor = getActorInfo(req);
       await logActivity(db, {
@@ -8676,6 +8686,13 @@ export function issueRoutes(
       });
       return;
     }
+    const completedAfter = z.union([z.string().date(), z.string().datetime({ offset: true })])
+      .optional().safeParse(req.query.completedAfter);
+    if (!completedAfter.success) {
+      res.status(400).json({ error: "completedAfter must be a valid ISO 8601 date or timestamp" });
+      return;
+    }
+    const includeInboxSummary = req.query.includeInboxSummary === "true";
     const offset = parsedOffset ?? 0;
 
     const listFilters: IssueFilters = {
@@ -8724,6 +8741,7 @@ export function issueRoutes(
       afterId: req.query.afterId as string | undefined,
       sortDir: sortDir === "asc" || sortDir === "desc" ? sortDir : undefined,
       updatedSince: rawUpdatedSince,
+      completedAfter: completedAfter.data ? new Date(completedAfter.data) : undefined,
     };
     // readCondition is a Drizzle SQL object with cyclic internal references;
     // actor identity already scopes the coordinator key, so only serializable
@@ -8734,7 +8752,9 @@ export function issueRoutes(
       companyId,
       normalizedQuery: {
         ...requestKeyFilters,
+        completedAfter: listFilters.completedAfter?.toISOString(),
         view: compactView ? "compact" : undefined,
+        includeInboxSummary: includeInboxSummary || undefined,
       },
     });
     const coordinated = await coordinateIssueListGet({
@@ -8748,8 +8768,14 @@ export function issueRoutes(
         const visibleRows = await actorCanReadCompanyScope(req, companyId)
           ? rawResult
           : await filterIssuesForActor(req, rawResult);
-        const result = await redactIssueRelationEdgesOnRows(req, companyId, visibleRows);
-        const issueIds = result.map((issue) => issue.id);
+        const redactedRows = await redactIssueRelationEdgesOnRows(req, companyId, visibleRows);
+        const issueIds = redactedRows.map((issue) => issue.id);
+        const summaries = includeInboxSummary && issueIds.length > 0
+          ? await svc.listInboxSummaries(companyId, issueIds, req.actor)
+          : null;
+        const result = summaries
+          ? redactedRows.map((issue) => ({ ...issue, ...summaries.get(issue.id) }))
+          : redactedRows;
         if (compactView) {
           const [handoffStates, recoveryActionByIssue] = await Promise.all([
             listSuccessfulRunHandoffStates(db, companyId, issueIds),
@@ -12163,7 +12189,7 @@ export function issueRoutes(
 
   router.post(
     "/issues/:id/inbox-archive",
-    validate(inboxArchiveBodySchema),
+    validate(inboxArchivePostBodySchema),
     async (req, res) => {
       const id = req.params.id as string;
       const issue = await getAccessibleResource(
@@ -12183,13 +12209,15 @@ export function issueRoutes(
       };
       const archiveState = req.body.includeDescendants
         ? await svc.archiveInboxTree(issue.companyId, issue.id, target.userId,
-          await issueReadSqlCondition(db, req.actor), attribution)
+          await issueReadSqlCondition(db, req.actor), attribution, req.body.markRead)
         : await svc.archiveInbox(
         issue.companyId,
         issue.id,
         target.userId,
         new Date(),
         attribution,
+        undefined,
+        req.body.markRead,
       );
       await logActivity(db, {
         companyId: issue.companyId,

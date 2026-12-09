@@ -62,6 +62,9 @@ export interface IssueRowProps {
   trailingMeta?: ReactNode;
   titleSuffix?: ReactNode;
   titleClassName?: string;
+  workflowStep?: boolean;
+  childProgress?: { done: number; total: number };
+  liveDescendantCount?: number;
   checklistStepNumber?: number | string | null;
   checklistCurrentStep?: boolean;
   checklistDependencyChips?: ReactNode;
@@ -183,6 +186,9 @@ export function IssueRow({
   trailingMeta,
   titleSuffix,
   titleClassName,
+  workflowStep = false,
+  childProgress,
+  liveDescendantCount = 0,
   checklistStepNumber = null,
   checklistCurrentStep = false,
   checklistDependencyChips,
@@ -250,6 +256,30 @@ export function IssueRow({
   const recoveryIndicator = recoveryAction && !requiresExecutionReconciliation(recoveryAction.cause)
     ? renderRecoveryChip(recoveryAction, selected, { scheduledRetry: issue.scheduledRetry ?? null })
     : null;
+  const treeMeta = (
+    <>
+      {workflowStep && (
+        <span className="shrink-0 text-xs text-muted-foreground">{uiText("Workflow step")}</span>
+      )}
+      {childProgress && (
+        <Badge variant={childProgress.done === childProgress.total ? "secondary" : "outline"}
+          className="shrink-0 font-mono"
+          title={uiText("Completed sub-tasks ({{done}}/{{total}})", childProgress)}
+          aria-label={uiText("Completed sub-tasks ({{done}}/{{total}})", childProgress)}>
+          {childProgress.done === childProgress.total && <Check aria-hidden="true" />}
+          {childProgress.done}/{childProgress.total}
+        </Badge>
+      )}
+      {liveDescendantCount > 0 && (
+        <Badge variant="outline" className="shrink-0 font-mono"
+          title={uiText("Live sub-tasks ({{count}})", { count: liveDescendantCount })}
+          aria-label={uiText("Live sub-tasks ({{count}})", { count: liveDescendantCount })}>
+          <span aria-hidden="true" className="size-2 rounded-full bg-(--status-task-in_progress) motion-safe:animate-pulse" />
+          {liveDescendantCount}
+        </Badge>
+      )}
+    </>
+  );
   const parkedBlockerIndicator = hasAssignedBacklogBlocker(issue.blockedBy) ? (
     <Badge variant="outline"
       data-testid="issue-row-parked-blocker"
@@ -347,11 +377,13 @@ export function IssueRow({
               className={cn(
                 "min-w-0 line-clamp-2 text-sm sm:truncate sm:line-clamp-none",
                 isUnread && "font-semibold",
+                workflowStep && "text-muted-foreground",
                 titleClassName,
               )}
             >
               {issue.title}{titleSuffix}
             </span>
+            {treeMeta}
             {recoveryIndicator}
             {mobileTitleMeta ? (
               <span className="ml-auto shrink-0 whitespace-nowrap text-right text-xs text-muted-foreground sm:hidden">
@@ -440,10 +472,11 @@ export function IssueRow({
         <span data-slot="task-row-title-cluster" className="flex min-w-0 items-start gap-1.5 sm:order-2 sm:flex-1 sm:items-center">
           <span
             data-slot="task-row-title"
-            className={cn("min-w-0 line-clamp-2 text-sm sm:truncate sm:line-clamp-none", titleClassName)}
+            className={cn("min-w-0 line-clamp-2 text-sm sm:truncate sm:line-clamp-none", workflowStep && "text-muted-foreground", titleClassName)}
           >
             {issue.title}{titleSuffix}
           </span>
+          {treeMeta}
           {recoveryIndicator}
         </span>
         {checklistDependencyChips ? (

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Issue } from "@paperclipai/shared";
 import { accessApi } from "../api/access";
 import { ApiError } from "../api/client";
 import { inboxDismissalsApi } from "../api/inboxDismissals";
@@ -9,15 +10,13 @@ import { dashboardApi } from "../api/dashboard";
 import { heartbeatsApi } from "../api/heartbeats";
 import { issuesApi } from "../api/issues";
 import { queryKeys } from "../lib/queryKeys";
-import {
-  filterLocalInboxArchivedIssues,
-  useLocalInboxArchiveIssueIds,
-} from "../lib/inboxArchiveCache";
+import { useLocalInboxArchiveIssueIds } from "../lib/inboxArchiveCache";
 import { usePublishSharedQueryData, useSharedPollingQuery } from "./useSharedPolling";
 import {
+  buildInboxActionSections,
   buildInboxDismissedAtByKey,
+  INBOX_REVIEW_WINDOW_MS,
   computeInboxBadgeData,
-  getRecentTouchedIssues,
   loadDismissedInboxAlerts,
   saveDismissedInboxAlerts,
   loadReadInboxItems,
@@ -25,8 +24,8 @@ import {
   READ_ITEMS_KEY,
 } from "../lib/inbox";
 
-const INBOX_ISSUE_STATUSES = "backlog,todo,in_progress,in_review,blocked,done";
-const INBOX_BADGE_ISSUE_LIMIT = 500;
+const OPEN_ISSUE_STATUSES = "backlog,todo,in_progress,in_review,blocked";
+const INBOX_ISSUE_PAGE_SIZE = 500;
 const INBOX_BADGE_HEARTBEAT_RUN_LIMIT = 200;
 const INBOX_BADGE_HOT_PATH_STALE_MS = 30_000;
 
@@ -60,7 +59,7 @@ export function useInboxDismissals(companyId: string | null | undefined) {
     ? queryKeys.inboxDismissals(companyId)
     : ["inbox-dismissals", "__disabled__"] as const;
 
-  const { data: dismissals = [] } = useQuery({
+  const { data: dismissals = [], isPending: isLoading, error } = useQuery({
     queryKey,
     queryFn: () => inboxDismissalsApi.list(companyId!),
     enabled: !!companyId,
@@ -136,6 +135,9 @@ export function useInboxDismissals(companyId: string | null | undefined) {
 
   return {
     dismissals,
+    isLoading: !!companyId && isLoading,
+    error,
+    actionError: dismissMutation.error,
     dismissedAtByKey,
     dismiss,
     snooze,
@@ -177,30 +179,25 @@ export function useReadInboxItems() {
   return { readItems, markRead, markUnread };
 }
 
-export function useInboxBadge(companyId: string | null | undefined) {
+function useInboxActionSources(companyId: string | null | undefined) {
   const locallyArchivedIssueIds = useLocalInboxArchiveIssueIds(companyId);
-  const { dismissed: dismissedAlerts } = useDismissedInboxAlerts();
-  const { dismissedAtByKey } = useInboxDismissals(companyId);
-  const { data: session } = useQuery({
+  const { dismissedAtByKey, dismiss, isPending: dismissing, actionError: dismissalActionError, isLoading: dismissalsLoading, error: dismissalsError } = useInboxDismissals(companyId);
+  const session = useQuery({
     queryKey: queryKeys.auth.session,
     queryFn: () => authApi.getSession(),
   });
-
-  const { data: approvals = [] } = useQuery({
+  const approvals = useQuery({
     queryKey: queryKeys.approvals.list(companyId!),
     queryFn: () => approvalsApi.list(companyId!),
     enabled: !!companyId,
   });
-
-  const { data: joinRequests = [] } = useQuery({
+  const joinRequests = useQuery({
     queryKey: queryKeys.access.joinRequests(companyId!),
     queryFn: async () => {
       try {
         return await accessApi.listJoinRequests(companyId!, "pending_approval");
       } catch (err) {
-        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-          return [];
-        }
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return [];
         throw err;
       }
     },
@@ -208,6 +205,77 @@ export function useInboxBadge(companyId: string | null | undefined) {
     retry: false,
   });
 
+  const issuesQueryKey = [...queryKeys.issues.list(companyId!), "needs-you"] as const;
+  const sharedIssues = useSharedPollingQuery({
+    companyId,
+    resourceKey: "inbox:needs-you",
+    queryKey: issuesQueryKey,
+    enabled: !!companyId,
+  });
+  const issues = useQuery({
+    queryKey: issuesQueryKey,
+    queryFn: async ({ signal }) => {
+      const completedAfter = new Date(Date.now() - INBOX_REVIEW_WINDOW_MS).toISOString();
+      const common = { inboxArchivedByUserId: "me", includeInboxSummary: true, limit: INBOX_ISSUE_PAGE_SIZE } as const;
+      const personal = { touchedByUserId: "me" } as const;
+      async function listPages(filters: NonNullable<Parameters<typeof issuesApi.list>[1]>) {
+        const rows: Issue[] = [];
+        for (let offset = 0; ; offset += INBOX_ISSUE_PAGE_SIZE) {
+          const page = await issuesApi.list(companyId!, { ...common, ...filters, offset }, { signal });
+          rows.push(...page);
+          if (page.length < INBOX_ISSUE_PAGE_SIZE) return rows;
+        }
+      }
+      // Older unread deliveries need their own query because the cutoff applies to the whole request.
+      const [open, recent, unreadDone, blocked] = await Promise.all([
+        listPages({ ...personal, status: OPEN_ISSUE_STATUSES }),
+        listPages({ ...personal, status: "done", completedAfter }),
+        listPages({ ...personal, status: "done", unreadForUserId: "me" }),
+        listPages({ attention: "blocked" }),
+      ]);
+      return { mine: [...open, ...recent, ...unreadDone], blocked };
+    },
+    enabled: !!companyId,
+    staleTime: INBOX_BADGE_HOT_PATH_STALE_MS,
+  });
+  usePublishSharedQueryData(sharedIssues, issues.data, issues.dataUpdatedAt);
+
+  const heartbeatRuns = useQuery({
+    queryKey: [...queryKeys.heartbeats(companyId!), "limit", INBOX_BADGE_HEARTBEAT_RUN_LIMIT],
+    queryFn: () => heartbeatsApi.list(companyId!, undefined, INBOX_BADGE_HEARTBEAT_RUN_LIMIT, { summary: true }),
+    enabled: !!companyId,
+    staleTime: INBOX_BADGE_HOT_PATH_STALE_MS,
+  });
+  const sources = useMemo(() => {
+    const withoutLocalArchives = (rows: Issue[]) => rows.filter((issue) => !locallyArchivedIssueIds.has(issue.id));
+    return {
+      approvals: approvals.data ?? [],
+      joinRequests: joinRequests.data ?? [],
+      mineIssues: withoutLocalArchives(issues.data?.mine ?? []),
+      blockedIssues: withoutLocalArchives(issues.data?.blocked ?? []),
+      heartbeatRuns: heartbeatRuns.data ?? [],
+      dismissedAtByKey,
+      currentUserId: session.data?.user.id ?? session.data?.session.userId ?? null,
+    };
+  }, [approvals.data, joinRequests.data, issues.data, heartbeatRuns.data, dismissedAtByKey, locallyArchivedIssueIds, session.data]);
+  return {
+    sources,
+    dismiss,
+    dismissing,
+    dismissalActionError,
+    isLoading: !!companyId && (dismissalsLoading || [session, approvals, joinRequests, issues, heartbeatRuns].some((query) => query.isPending)),
+    error: dismissalsError ?? session.error ?? approvals.error ?? joinRequests.error ?? issues.error ?? heartbeatRuns.error,
+  };
+}
+
+export function useInboxActionCenter(companyId: string | null | undefined) {
+  const actionCenter = useInboxActionSources(companyId);
+  return { ...actionCenter, sections: buildInboxActionSections(actionCenter.sources) };
+}
+
+export function useInboxBadge(companyId: string | null | undefined) {
+  const { sources } = useInboxActionSources(companyId);
+  const { dismissed: dismissedAlerts } = useDismissedInboxAlerts();
   const dashboardQueryKey = queryKeys.dashboard(companyId!);
   const sharedDashboard = useSharedPollingQuery({
     companyId,
@@ -215,61 +283,14 @@ export function useInboxBadge(companyId: string | null | undefined) {
     queryKey: dashboardQueryKey,
     enabled: !!companyId,
   });
-  const { data: dashboard, dataUpdatedAt: dashboardUpdatedAt } = useQuery({
+  const { data: dashboard, dataUpdatedAt } = useQuery({
     queryKey: dashboardQueryKey,
     queryFn: () => dashboardApi.summary(companyId!),
     enabled: !!companyId,
   });
-  usePublishSharedQueryData(sharedDashboard, dashboard, dashboardUpdatedAt);
+  usePublishSharedQueryData(sharedDashboard, dashboard, dataUpdatedAt);
 
-  const mineIssuesQueryKey = queryKeys.issues.listMineByMe(companyId!);
-  const sharedMineIssues = useSharedPollingQuery({
-    companyId,
-    resourceKey: "inbox-badge:mine-issues",
-    queryKey: mineIssuesQueryKey,
-    enabled: !!companyId,
-  });
-  const { data: mineIssuesRaw = [], dataUpdatedAt: mineIssuesUpdatedAt } = useQuery({
-    queryKey: mineIssuesQueryKey,
-    queryFn: () =>
-      issuesApi.list(companyId!, {
-        touchedByUserId: "me",
-        inboxArchivedByUserId: "me",
-        status: INBOX_ISSUE_STATUSES,
-        limit: INBOX_BADGE_ISSUE_LIMIT,
-      }),
-    enabled: !!companyId,
-    refetchOnWindowFocus: false,
-    staleTime: INBOX_BADGE_HOT_PATH_STALE_MS,
-  });
-  usePublishSharedQueryData(sharedMineIssues, mineIssuesRaw, mineIssuesUpdatedAt);
-
-  const mineIssues = useMemo(
-    () => getRecentTouchedIssues(filterLocalInboxArchivedIssues(companyId, mineIssuesRaw)),
-    [companyId, locallyArchivedIssueIds, mineIssuesRaw],
-  );
-  const currentUserId = session?.user.id ?? session?.session.userId ?? null;
-
-  const { data: heartbeatRuns = [] } = useQuery({
-    queryKey: [...queryKeys.heartbeats(companyId!), "limit", INBOX_BADGE_HEARTBEAT_RUN_LIMIT],
-    queryFn: () => heartbeatsApi.list(companyId!, undefined, INBOX_BADGE_HEARTBEAT_RUN_LIMIT, { summary: true }),
-    enabled: !!companyId,
-    refetchOnWindowFocus: false,
-    staleTime: INBOX_BADGE_HOT_PATH_STALE_MS,
-  });
-
-  return useMemo(
-    () =>
-      computeInboxBadgeData({
-        approvals,
-        joinRequests,
-        dashboard,
-        heartbeatRuns,
-        mineIssues,
-        dismissedAlerts,
-        dismissedAtByKey,
-        currentUserId,
-      }),
-    [approvals, joinRequests, dashboard, heartbeatRuns, mineIssues, dismissedAlerts, dismissedAtByKey, currentUserId],
-  );
+  const badge = computeInboxBadgeData({ ...sources, dashboard, dismissedAlerts });
+  // The legacy sidebar still uses failedRuns as its danger indicator.
+  return { ...badge, failedRuns: badge.rescue };
 }

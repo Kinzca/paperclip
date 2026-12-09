@@ -38,6 +38,9 @@ import {
   issueFilterLabel,
   issuePriorityOrder,
   normalizeIssueFilterState,
+  resolveTaskScope,
+  taskScopeRequestFilters,
+  type TaskScope,
   resolveIssueFilterWorkspaceId,
   shouldIncludeIssueFilterWorkspaceOption,
   issueStatusOrder,
@@ -52,6 +55,7 @@ import {
 } from "../lib/inbox";
 import { cn, formatDurationMs, formatTokens } from "../lib/utils";
 import { SHOW_TASK_PRIORITY_UI } from "../lib/ui-flags";
+import { resolveIssueLiveDescendantCount } from "../lib/inbox-live-descendants";
 import { collectSubtreeLiveCounts } from "../lib/liveIssueIds";
 import {
   InboxIssueMetaLeading,
@@ -86,7 +90,7 @@ import {
   KANBAN_COLUMN_PAGE_SIZE_OPTIONS,
   type KanbanColumnPageSize,
 } from "./KanbanBoard";
-import { buildIssueTree, countDescendants } from "../lib/issue-tree";
+import { buildIssueTree, collectIssueTreeProgress, countDescendants, isWorkflowExecutionWrapper } from "../lib/issue-tree";
 import { getInboxKeyboardSelectionIndex } from "../lib/inbox";
 import { hasBlockingShortcutDialog, isKeyboardShortcutTextInputTarget } from "../lib/keyboardShortcuts";
 import { buildSubIssueDefaultsForViewer } from "../lib/subIssueDefaults";
@@ -271,6 +275,16 @@ function getInitialWorkspaceViewState(
 
 function getIssueColumnsStorageKey(key: string): string {
   return `${key}:issue-columns`;
+}
+
+export function loadProductionTaskScope(companyId: string, viewStateKey: string): TaskScope {
+  const scopedKey = `${viewStateKey}:${companyId}`;
+  return resolveTaskScope(loadIssueCollectionPreferences({
+    companyId,
+    collectionKey: viewStateKey,
+    legacyViewStorageKey: scopedKey,
+    legacyColumnsStorageKey: getIssueColumnsStorageKey(scopedKey),
+  }).viewState);
 }
 
 function loadIssueCollectionPreferences(
@@ -500,6 +514,7 @@ interface IssuesListProps {
    */
   parentIssueIdForCostSummary?: string;
   enableRoutineVisibilityFilter?: boolean;
+  productionBoard?: { scope: TaskScope; onScopeChange: (scope: TaskScope) => void };
   hasMoreIssues?: boolean;
   isLoadingMoreIssues?: boolean;
   mutedIssueIds?: Set<string>;
@@ -709,7 +724,7 @@ const MOBILE_TREE_INDENT = ["", "pl-4 sm:pl-0", "pl-8 sm:pl-0", "pl-12 sm:pl-0",
 
 export function IssuesList(props: IssuesListProps) {
   const { enabled: streamlinedUiEnabled } = useStreamlinedUiEnabled();
-  return streamlinedUiEnabled ? <StreamlinedIssuesList {...props} /> : <LegacyIssuesList {...props} />;
+  return streamlinedUiEnabled || props.productionBoard ? <StreamlinedIssuesList {...props} /> : <LegacyIssuesList {...props} />;
 }
 
 function StreamlinedIssuesList({
@@ -734,6 +749,7 @@ function StreamlinedIssuesList({
   showProgressSummary = false,
   parentIssueIdForCostSummary,
   enableRoutineVisibilityFilter = false,
+  productionBoard,
   hasMoreIssues = false,
   isLoadingMoreIssues = false,
   mutedIssueIds,
@@ -894,8 +910,10 @@ function StreamlinedIssuesList({
 
   // Prune stale IDs from collapsedParents whenever the issue list changes.
   // Deleted or reassigned issues leave orphan IDs in localStorage; this keeps
-  // the stored array bounded to only current parent IDs.
+  // the stored array bounded to only current parent IDs. Production pages are
+  // partial, so absence from a page cannot establish that a parent is stale.
   useEffect(() => {
+    if (productionBoard) return;
     const parentIds = new Set(issues.map((i) => i.parentId).filter(Boolean) as string[]);
     const pruned = viewState.collapsedParents.filter((id) => parentIds.has(id));
     if (pruned.length !== viewState.collapsedParents.length) {
@@ -904,26 +922,33 @@ function StreamlinedIssuesList({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [issues]);
 
-  const { data: searchedIssues = [] } = useQuery({
+  const productionScope = productionBoard?.scope;
+  const productionRequestFilters = productionScope
+    ? { ...taskScopeRequestFilters(productionScope), includeLiveDescendantSummary: true }
+    : undefined;
+  const listIssues = productionBoard ? issuesApi.list : issuesApi.listCompact;
+
+  const { data: searchedIssues = [], isLoading: searchIsLoading } = useQuery({
     queryKey: [
       ...queryKeys.issues.search(selectedCompanyId!, normalizedIssueSearch, projectId),
       searchFilters ?? {},
       "inbox-visible",
-      "compact",
+      ...(productionScope ? ["production-board", productionScope] : ["compact"]),
       ISSUE_SEARCH_RESULT_LIMIT,
       enableRoutineVisibilityFilter ? "with-routine-executions" : "without-routine-executions",
     ],
     queryFn: ({ signal }) =>
-      issuesApi.listCompact(selectedCompanyId!, {
+      listIssues(selectedCompanyId!, {
         q: normalizedIssueSearch,
         projectId,
         limit: ISSUE_SEARCH_RESULT_LIMIT,
         ...searchFilters,
         inboxArchivedByUserId: "me",
         ...(enableRoutineVisibilityFilter ? { includeRoutineExecutions: true } : {}),
+        ...productionRequestFilters,
       }, { signal }).then((rows) => rows as Issue[]),
     enabled: !!selectedCompanyId && normalizedIssueSearch.length > 0 && !searchWithinLoadedIssues,
-    placeholderData: (previousData) => previousData,
+    placeholderData: productionBoard ? undefined : (previousData) => previousData,
   });
   const boardIssueQueries = useQueries({
     queries: boardIssueStatuses.map((status) => ({
@@ -935,12 +960,12 @@ function StreamlinedIssuesList({
         projectId ?? "__all-projects__",
         searchFilters ?? {},
         "inbox-visible",
-        "compact",
+        ...(productionScope ? ["production-board", productionScope] : ["compact"]),
         ISSUE_BOARD_COLUMN_RESULT_LIMIT,
         enableRoutineVisibilityFilter ? "with-routine-executions" : "without-routine-executions",
       ],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        issuesApi.listCompact(selectedCompanyId!, {
+        listIssues(selectedCompanyId!, {
           ...searchFilters,
           inboxArchivedByUserId: "me",
           ...(normalizedIssueSearch.length > 0 ? { q: normalizedIssueSearch } : {}),
@@ -948,9 +973,10 @@ function StreamlinedIssuesList({
           status,
           limit: ISSUE_BOARD_COLUMN_RESULT_LIMIT,
           ...(enableRoutineVisibilityFilter ? { includeRoutineExecutions: true } : {}),
+          ...productionRequestFilters,
         }, { signal }).then((rows) => rows as Issue[]),
       enabled: !!selectedCompanyId && viewState.viewMode === "board" && !searchWithinLoadedIssues,
-      placeholderData: (previousData: Issue[] | undefined) => previousData,
+      placeholderData: productionBoard ? undefined : (previousData: Issue[] | undefined) => previousData,
     })),
   });
   const { data: executionWorkspaces = [] } = useQuery({
@@ -1117,10 +1143,6 @@ function StreamlinedIssuesList({
     [isolatedWorkspacesEnabled],
   );
   const availableIssueColumnSet = useMemo(() => new Set(availableIssueColumns), [availableIssueColumns]);
-  const subtreeLiveCounts = useMemo(
-    () => collectSubtreeLiveCounts(issues, liveIssueIds ?? new Set<string>()),
-    [issues, liveIssueIds],
-  );
   const visibleTrailingIssueColumns = useMemo(
     () => issueTrailingColumns.filter((column) =>
       visibleIssueColumnSet.has(column)
@@ -1159,6 +1181,10 @@ function StreamlinedIssuesList({
     if (merged.size > 0) return [...merged.values()];
     return isPending ? issues : [];
   }, [boardIssueQueries, issues, searchWithinLoadedIssues, viewState.viewMode]);
+  const collectionLoading = isLoading || Boolean(productionScope && (
+    (viewState.viewMode === "list" && searchIsLoading)
+      || (viewState.viewMode === "board" && !searchWithinLoadedIssues && boardIssueQueries.some((query) => query.isLoading))
+  ));
   const boardColumnLimitReached = useMemo(
     () =>
       viewState.viewMode === "board" &&
@@ -1172,6 +1198,17 @@ function StreamlinedIssuesList({
     return boardIssues ?? (useRemoteSearch ? searchedIssues : issues);
   }, [boardIssues, issues, normalizedIssueSearch, searchedIssues, searchWithinLoadedIssues]);
 
+  const subtreeLiveCounts = useMemo(
+    () => collectSubtreeLiveCounts(productionScope ? sourceIssues : issues, liveIssueIds ?? new Set<string>()),
+    [issues, liveIssueIds, productionScope, sourceIssues],
+  );
+  const treeProgress = useMemo(
+    () => productionScope && viewState.viewMode === "list" ? collectIssueTreeProgress(sourceIssues) : undefined,
+    [productionScope, sourceIssues, viewState.viewMode],
+  );
+  const liveTaskCount = productionScope
+    ? sourceIssues.reduce((count, issue) => count + Number(liveIssueIds?.has(issue.id) === true), 0)
+    : 0;
   const searchScopedIssues = useMemo(
     () => normalizedIssueSearch.length > 0 && searchWithinLoadedIssues
       ? sourceIssues.filter((issue) => issueMatchesLocalSearch(issue, normalizedIssueSearch))
@@ -1195,9 +1232,10 @@ function StreamlinedIssuesList({
   );
   const issueFilterContext = useMemo(() => ({
     ...issueFilterWorkspaceContext,
+    includeLiveDescendants: Boolean(productionScope),
     externalObjectSummaryByIssueId,
     externalObjectSummariesReady: externalObjectSummariesReady && !externalObjectSummariesLoading,
-  }), [externalObjectSummariesLoading, externalObjectSummariesReady, externalObjectSummaryByIssueId, issueFilterWorkspaceContext]);
+  }), [externalObjectSummariesLoading, externalObjectSummariesReady, externalObjectSummaryByIssueId, issueFilterWorkspaceContext, productionScope]);
   const externalObjectFilterLoading = hasExternalObjectStatusFilters
     && externalObjectSummariesLoading
     && !externalObjectSummariesReady;
@@ -1205,9 +1243,9 @@ function StreamlinedIssuesList({
   const filtered = useMemo(() => {
     const filteredByControls = applyIssueFilters(
       searchScopedIssues,
-      viewState,
+      productionScope ? { ...viewState, taskScope: productionScope } : viewState,
       currentUserId,
-      enableRoutineVisibilityFilter,
+      enableRoutineVisibilityFilter || Boolean(productionScope),
       liveIssueIds,
       issueFilterContext,
     );
@@ -1217,6 +1255,7 @@ function StreamlinedIssuesList({
     viewState,
     currentUserId,
     enableRoutineVisibilityFilter,
+    productionScope,
     liveIssueIds,
     issueFilterContext,
   ]);
@@ -1385,6 +1424,19 @@ function StreamlinedIssuesList({
     companyUserLabelMap,
     projectById,
   ]);
+
+  const completedParents = useMemo(() => {
+    if (!productionScope || !viewState.nestingEnabled || !treeProgress) return [];
+    return groupedContent.flatMap((group) => {
+      const { childMap } = buildIssueTree(group.items);
+      return group.items.filter((issue) => {
+        const progress = treeProgress.get(issue.id);
+        return childMap.has(issue.id) && issue.status === "done" && progress && progress.done === progress.total
+          && !liveIssueIds?.has(issue.id)
+          && resolveIssueLiveDescendantCount(issue, subtreeLiveCounts.get(issue.id)) === 0;
+      }).map((issue) => issue.id);
+    });
+  }, [groupedContent, liveIssueIds, productionScope, subtreeLiveCounts, treeProgress, viewState.nestingEnabled]);
 
   // Flattened visible order (group headers, then tree DFS per group —
   // collapsed groups keep their header entry but skip their rows) — must
@@ -1586,6 +1638,8 @@ function StreamlinedIssuesList({
 
   const hasMoreRenderedRows = viewState.viewMode === "list" && renderedIssueRowLimit < filtered.length;
   const remainingIssueRowCount = Math.max(filtered.length - renderedIssueRowLimit, 0);
+  const showLoadMoreButton = Boolean(productionBoard) && (viewState.liveOnly || filtered.length === 0)
+    && hasMoreIssues && !hasMoreRenderedRows && !isLoadingMoreIssues;
   const loadMoreIssueRows = useCallback(() => {
     if (viewState.viewMode !== "list") return;
     if (hasMoreRenderedRows) {
@@ -1758,6 +1812,42 @@ function StreamlinedIssuesList({
         />
       ) : null}
 
+      {productionBoard && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div role="group" aria-label={uiText("Task scope")} className="inline-flex rounded-md border border-border">
+            {([
+              ["all", uiText("All tasks")],
+              ["main", uiText("Main tasks")],
+              ["routines", uiText("Scheduled routines")],
+            ] as const).map(([scope, label]) => (
+              <Button key={scope} size="sm" variant="ghost" aria-pressed={productionScope === scope}
+                className={productionScope === scope ? "bg-accent text-accent-foreground" : "text-muted-foreground"}
+                onClick={() => {
+                  productionBoard.onScopeChange(scope);
+                  updateView({ taskScope: scope, hideRoutineExecutions: scope === "main" });
+                }}>
+                {label}
+              </Button>
+            ))}
+          </div>
+          <Button size="sm" variant={viewState.liveOnly ? "secondary" : "outline"}
+            aria-label={uiText("Live tasks")} aria-pressed={Boolean(viewState.liveOnly)}
+            aria-description={uiText("Live tasks in loaded results ({{count}})", { count: liveTaskCount })}
+            onClick={() => updateView({ liveOnly: !viewState.liveOnly })}>
+            {uiText("Live tasks")}
+            <Badge variant="secondary" aria-hidden="true">{liveTaskCount}</Badge>
+          </Button>
+          {completedParents.length > 0 && (
+            <Button size="sm" variant="ghost"
+              disabled={completedParents.every((id) => viewState.collapsedParents.includes(id))}
+              onClick={() => updateView({ collapsedParents: [...new Set([...viewState.collapsedParents, ...completedParents])] })}>
+              <ChevronsDownUp aria-hidden="true" />
+              {uiText("Collapse completed trees")}
+            </Button>
+          )}
+        </div>
+      )}
+
       {/* Toolbar */}
       <IssuesToolbar
         className="paperclip-task-list-toolbar"
@@ -1919,7 +2009,7 @@ function StreamlinedIssuesList({
             labels={labels?.map((label) => ({ id: label.id, name: label.name, color: label.color }))}
             currentUserId={currentUserId}
             enableExternalObjectFilters={externalObjectsEnabled}
-            enableRoutineVisibilityFilter={enableRoutineVisibilityFilter}
+            enableRoutineVisibilityFilter={enableRoutineVisibilityFilter && !productionBoard}
             iconOnly
             presentation={rowPresentation === "task" ? "streamlined" : "legacy"}
           />
@@ -2016,7 +2106,7 @@ function StreamlinedIssuesList({
         )}
       />
 
-      {(isLoading || externalObjectFilterLoading) && <PageSkeleton variant="issues-list" />}
+      {(collectionLoading || externalObjectFilterLoading) && <PageSkeleton variant="issues-list" />}
       {error && <p className="text-sm text-destructive">{error.message}</p>}
       {!searchWithinLoadedIssues && normalizedIssueSearch.length > 0 && searchedIssues.length === ISSUE_SEARCH_RESULT_LIMIT && (
         <p className="text-xs text-muted-foreground">{uiText("Showing up to ")}{ISSUE_SEARCH_RESULT_LIMIT}{uiText(" matches. Refine the search to narrow further.")}</p>
@@ -2024,7 +2114,7 @@ function StreamlinedIssuesList({
       {boardColumnLimitReached && (
         <p className="text-xs text-muted-foreground">{uiText("Some board columns are showing up to ")}{ISSUE_BOARD_COLUMN_RESULT_LIMIT}{uiText(" tasks. Refine filters or search to reveal the rest.")}</p>
       )}
-      {!isLoading && !externalObjectFilterLoading && filtered.length === 0 && viewState.viewMode === "list" && (
+      {!collectionLoading && !externalObjectFilterLoading && filtered.length === 0 && viewState.viewMode === "list" && (
         <EmptyState
           icon={CircleDot}
           message={uiText("No tasks match the current filters or search.")}
@@ -2110,11 +2200,15 @@ function StreamlinedIssuesList({
 
                   const children = childMap.get(issue.id) ?? [];
                   const hasChildren = children.length > 0;
-                  const totalDescendants = hasChildren ? countDescendants(issue.id, childMap) : 0;
+                  const totalDescendants = hasChildren && !productionBoard ? countDescendants(issue.id, childMap) : 0;
                   const isExpanded = !viewState.collapsedParents.includes(issue.id);
                   const useDeferredRowRendering = !(hasChildren && isExpanded);
                   const issueProject = issue.projectId ? projectById.get(issue.projectId) ?? null : null;
                   const parentIssue = issue.parentId ? issueById.get(issue.parentId) ?? null : null;
+                  const wrapperParent = parentIssue && productionScope === "all" && !hasMoreIssues
+                    && !normalizedIssueSearch && treeProgress?.get(parentIssue.id)?.total === 1
+                    ? parentIssue
+                    : null;
                   const issueBadge = issueBadgeById?.get(issue.id);
                   const isMutedIssue = mutedIssueIds?.has(issue.id) === true;
                   const assigneeUserProfile = issue.assigneeUserId
@@ -2214,6 +2308,11 @@ function StreamlinedIssuesList({
                         selected={selectedNavKey === `issue:${issue.id}`}
                         onMouseEnter={() => setNavSelectionFromPointer(`issue:${issue.id}`)}
                         treeGuides={depth}
+                        workflowStep={productionBoard ? isWorkflowExecutionWrapper(issue, wrapperParent) : undefined}
+                        childProgress={treeProgress?.get(issue.id)}
+                        liveDescendantCount={productionBoard
+                          ? resolveIssueLiveDescendantCount(issue, subtreeLiveCounts.get(issue.id))
+                          : 0}
                         chevronInGuide={depth > 0 && hasChildren}
                         checklistStepNumber={checklistStepNumber}
                         checklistCurrentStep={checklistMeta?.currentStepIssueId === issue.id}
@@ -2223,7 +2322,7 @@ function StreamlinedIssuesList({
                         externalObjectSummary={externalObjectSummaryByIssueId.get(issue.id) ?? null}
                         titleSuffix={(
                           <>
-                            {hasChildren && !isExpanded ? (
+                            {hasChildren && !isExpanded && !productionBoard ? (
                               <span className="ml-1.5 text-xs text-muted-foreground">
                                 ({totalDescendants}{uiText(" sub-task")}{totalDescendants !== 1 ? uiText("s") : ""})
                               </span>
@@ -2260,6 +2359,7 @@ function StreamlinedIssuesList({
                               data-slot="icon-button"
                               className="inline-flex h-4 w-4 shrink-0 items-center justify-center"
                               aria-label={isExpanded ? uiText("Collapse sub-tasks") : uiText("Expand sub-tasks")}
+                              aria-expanded={isExpanded}
                               onClick={toggleCollapse}
                             >
                               <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", isExpanded && "rotate-90")} />
@@ -2280,7 +2380,7 @@ function StreamlinedIssuesList({
                           <InboxIssueMetaLeading
                             issue={issue}
                             isLive={liveIssueIds?.has(issue.id) === true}
-                            subtreeLiveCount={subtreeLiveCounts.get(issue.id) ?? 0}
+                            subtreeLiveCount={productionBoard ? 0 : subtreeLiveCounts.get(issue.id) ?? 0}
                             showStatus={false}
                             showIdentifier={false}
                             checklistStepNumber={checklistStepNumber}
@@ -2289,7 +2389,7 @@ function StreamlinedIssuesList({
                         showIdentifier={visibleIssueColumnSet.has("id") && availableIssueColumnSet.has("id")}
                         mobileLeading={
                           hasChildren ? (
-                            <button type="button" data-slot="icon-button" onClick={toggleCollapse}>
+                            <button type="button" data-slot="icon-button" aria-label={uiText(isExpanded ? "Collapse sub-tasks" : "Expand sub-tasks")} aria-expanded={isExpanded} onClick={toggleCollapse}>
                               <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", isExpanded && "rotate-90")} />
                             </button>
                           ) : (
@@ -2305,6 +2405,8 @@ function StreamlinedIssuesList({
                                 type="button"
                                 data-slot="icon-button"
                                 className="relative z-10 hidden w-4 shrink-0 items-center justify-center sm:inline-flex"
+                                aria-label={uiText(isExpanded ? "Collapse sub-tasks" : "Expand sub-tasks")}
+                                aria-expanded={isExpanded}
                                 onClick={toggleCollapse}
                               >
                                 <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", isExpanded && "rotate-90")} />
@@ -2315,7 +2417,7 @@ function StreamlinedIssuesList({
                             <InboxIssueMetaLeading
                               issue={issue}
                               isLive={liveIssueIds?.has(issue.id) === true}
-                              subtreeLiveCount={subtreeLiveCounts.get(issue.id) ?? 0}
+                              subtreeLiveCount={productionBoard ? 0 : subtreeLiveCounts.get(issue.id) ?? 0}
                               showStatus={visibleIssueColumnSet.has("status") && availableIssueColumnSet.has("status")}
                               showIdentifier={visibleIssueColumnSet.has("id") && availableIssueColumnSet.has("id")}
                               checklistStepNumber={checklistStepNumber}
@@ -2520,13 +2622,17 @@ function StreamlinedIssuesList({
           })}
           {(remainingIssueRowCount > 0 || hasMoreIssues || isLoadingMoreIssues) && (
             <div className="py-2" data-testid="issues-load-more-sentinel">
-              <p className="text-xs text-muted-foreground">
-                {isLoadingMoreIssues
-                  ? uiText("Loading more tasks...")
-                  : remainingIssueRowCount > 0
-                    ? uiText("Rendering {{value0}} of {{value1}} tasks", { value0: String(Math.min(renderedIssueRowLimit, filtered.length)), value1: String(filtered.length) })
-                    : uiText("Scroll to load more tasks")}
-              </p>
+              {showLoadMoreButton ? (
+                <Button size="sm" variant="outline" onClick={loadMoreIssueRows}>{uiText("Load more tasks")}</Button>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  {isLoadingMoreIssues
+                    ? uiText("Loading more tasks...")
+                    : remainingIssueRowCount > 0
+                      ? uiText("Rendering {{value0}} of {{value1}} tasks", { value0: String(Math.min(renderedIssueRowLimit, filtered.length)), value1: String(filtered.length) })
+                      : uiText("Scroll to load more tasks")}
+                </p>
+              )}
             </div>
           )}
         </div>
