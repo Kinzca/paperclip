@@ -298,31 +298,42 @@ function isPageForegrounded(): boolean {
 function resolveVisibleIssueRouteContext(
   queryClient: QueryClient,
   pathname: string,
-  options?: VisibleRouteOptions,
+  options: VisibleRouteOptions & { requireForeground: boolean },
 ): VisibleIssueRouteContext | null {
-  const isForegrounded = options?.isForegrounded ?? isPageForegrounded();
-  if (!isForegrounded) return null;
+  if (options.requireForeground && !(options.isForegrounded ?? isPageForegrounded())) return null;
 
   const relativePath = toCompanyRelativePath(pathname);
   const segments = relativePath.split("/").filter(Boolean);
   if (!["issues", "chats"].includes(segments[0]) || !segments[1]) return null;
 
-  let issueRef = decodeURIComponent(segments[1]);
+  const explicitChatRef = segments[0] === "chats" ? segments[2] : undefined;
+  let issueRef = decodeURIComponent(explicitChatRef ?? segments[1]);
+  let conversation: Issue | null | undefined;
   if (segments[0] === "chats") {
     const session = queryClient.getQueryData<Awaited<ReturnType<typeof authApi.getSession>>>(queryKeys.auth.session);
     const userId = session?.user?.id ?? session?.session?.userId ?? null;
     const companyPrefix = extractCompanyPrefixFromPath(pathname);
     const company = queryClient.getQueryData<CompanyListResult>(queryKeys.companies.list(userId))
       ?.companies.find(item => item.issuePrefix.toUpperCase() === companyPrefix?.toUpperCase());
-    if (!company) return null;
-    const agent = queryClient.getQueryData<Agent[]>(queryKeys.agents.list(company.id))
-      ?.find(item => item.id === issueRef || agentRouteRef(item) === issueRef);
-    if (!agent) return null;
-    const conversation = queryClient.getQueryData<Issue | null>(queryKeys.agentChats.detail(company.id, userId, agent.id));
-    if (!conversation) return null;
-    issueRef = conversation.id;
+    if (explicitChatRef) {
+      if (company) {
+        conversation = queryClient.getQueryData<Issue | null>(["agent-chat-thread", company.id, userId, issueRef]);
+      }
+    } else {
+      if (!company) return null;
+      const agent = queryClient.getQueryData<Agent[]>(queryKeys.agents.list(company.id))
+        ?.find(item => item.id === issueRef || agentRouteRef(item) === issueRef);
+      if (!agent) return null;
+      // The conversation list is already ordered by most recent activity.
+      conversation = queryClient.getQueryData<Issue | null>(queryKeys.agentChats.detail(company.id, userId, agent.id))
+        ?? queryClient.getQueryData<Issue[]>(queryKeys.agentChats.list(company.id, userId))
+          ?.find(item => (item.conversationAgentId ?? item.assigneeAgentId) === agent.id &&
+            item.status !== "cancelled" && !item.archivedAt);
+      if (!conversation) return null;
+      issueRef = conversation.id;
+    }
   }
-  const issue = queryClient.getQueryData<Issue>(queryKeys.issues.detail(issueRef)) ?? null;
+  const issue = queryClient.getQueryData<Issue>(queryKeys.issues.detail(issueRef)) ?? conversation;
   const issueRefs = new Set<string>([issueRef]);
   if (issue?.id) issueRefs.add(issue.id);
   if (issue?.identifier) issueRefs.add(issue.identifier);
@@ -430,7 +441,7 @@ function shouldSuppressActivityToastForVisibleIssue(
   const context = resolveVisibleIssueRouteContext(
     queryClient,
     pathname,
-    options,
+    { ...options, requireForeground: true },
   );
   if (!context) return false;
 
@@ -458,7 +469,7 @@ function shouldSuppressRunStatusToastForVisibleIssue(
   const context = resolveVisibleIssueRouteContext(
     queryClient,
     pathname,
-    options,
+    { ...options, requireForeground: true },
   );
   if (!context) return false;
 
@@ -484,22 +495,31 @@ function invalidateVisibleIssueRunQueries(
   const context = resolveVisibleIssueRouteContext(
     queryClient,
     pathname,
-    options,
+    { ...options, requireForeground: false },
   );
-  if (!context) return false;
-
+  const issueId = readString(payload.issueId);
   const runId = readString(payload.runId);
   const agentId = readString(payload.agentId);
-  const matchesVisibleIssue =
-    (runId !== null && context.runIds.has(runId)) ||
-    (!!agentId &&
-      !!context.assigneeAgentId &&
-      agentId === context.assigneeAgentId);
-  if (!matchesVisibleIssue) return false;
-
   const status = readString(payload.status);
-  if (runId && status && TERMINAL_RUN_STATUSES.has(status)) {
-    for (const issueRef of context.issueRefs) {
+  const isTerminal = status !== null && TERMINAL_RUN_STATUSES.has(status);
+  const isChatRoute = toCompanyRelativePath(pathname).startsWith("/chats/");
+  const matchesVisibleIssue = context && (
+    issueId && isChatRoute
+      ? context.issueRefs.has(issueId)
+      : (!!issueId && context.issueRefs.has(issueId)) ||
+        (!!runId && context.runIds.has(runId)) ||
+        (!!agentId && agentId === context.assigneeAgentId)
+  );
+  const issueRefs = matchesVisibleIssue ? context.issueRefs : new Set<string>();
+  if (!matchesVisibleIssue && isChatRoute && issueId && isTerminal &&
+    (queryClient.getQueryState(queryKeys.issues.comments(issueId)) ||
+      queryClient.getQueryState(queryKeys.issues.detail(issueId)))) {
+    issueRefs.add(issueId);
+  }
+  if (!issueRefs.size) return false;
+
+  if (runId && isTerminal) {
+    for (const issueRef of issueRefs) {
       // Finalization may commit the selected reply without comment_added.
       // Fetch the canonical comment before handing off the live transcript;
       // progress/queued events must not refetch the whole conversation.
@@ -523,13 +543,13 @@ function invalidateVisibleIssueRunQueries(
     }
   }
 
-  for (const issueRef of context.issueRefs) {
+  for (const issueRef of issueRefs) {
     queryClient.invalidateQueries({ queryKey: queryKeys.issues.detail(issueRef) });
     queryClient.invalidateQueries({ queryKey: queryKeys.issues.activity(issueRef) });
     queryClient.invalidateQueries({ queryKey: queryKeys.issues.runs(issueRef) });
     queryClient.invalidateQueries({ queryKey: queryKeys.issues.liveRuns(issueRef) });
     queryClient.invalidateQueries({ queryKey: queryKeys.issues.activeRun(issueRef) });
-    if (status && TERMINAL_RUN_STATUSES.has(status)) {
+    if (isTerminal) {
       // A final comment can race the last in-flight history fetch. Reconcile
       // persisted messages after the turn settles.
       queryClient.invalidateQueries({ queryKey: queryKeys.issues.comments(issueRef) });
@@ -674,7 +694,7 @@ function applyRunLiveStatusPatchToCaches(
   const context = resolveVisibleIssueRouteContext(
     queryClient,
     pathname,
-    options,
+    { ...options, requireForeground: false },
   );
   if (
     context &&
@@ -718,7 +738,7 @@ function shouldSuppressAgentStatusToastForVisibleIssue(
   const context = resolveVisibleIssueRouteContext(
     queryClient,
     pathname,
-    options,
+    { ...options, requireForeground: true },
   );
   if (!context) return false;
 
@@ -750,7 +770,7 @@ function shouldDeferIssueRefetchForVisibleAgentActivity(
   const context = resolveVisibleIssueRouteContext(
     queryClient,
     pathname,
-    options,
+    { ...options, requireForeground: false },
   );
   if (!context) return false;
 
@@ -772,12 +792,13 @@ function shouldDeferVisibleIssueCommentActivity(
   const details = readRecord(payload.details);
 
   if (entityType !== "issue" || !entityId) return false;
-  if (action !== "issue.comment_added") return false;
+  if (action !== "issue.comment_added" || !readString(details?.commentId)) return false;
+  if (toCompanyRelativePath(pathname).startsWith("/chats/")) return false;
 
   const context = resolveVisibleIssueRouteContext(
     queryClient,
     pathname,
-    options,
+    { ...options, requireForeground: false },
   );
   if (!context) return false;
 
@@ -804,7 +825,7 @@ async function hydrateVisibleIssueComment(
   const context = resolveVisibleIssueRouteContext(
     queryClient,
     pathname,
-    options,
+    { ...options, requireForeground: false },
   );
   if (!context) return false;
 
@@ -1335,6 +1356,8 @@ function invalidateActivityQueries(
       queryKey: queryKeys.issues.listUnreadTouchedByMe(companyId),
     });
     if (entityId) {
+      const chatCommentActivity = action === "issue.comment_added" &&
+        !!options?.pathname && toCompanyRelativePath(options.pathname).startsWith("/chats/");
       const selfCommentActivity =
         (action === "issue.comment_added" ||
           (action === "issue.updated" &&
@@ -1369,15 +1392,17 @@ function invalidateActivityQueries(
       );
       for (const ref of issueRefs) {
         const invalidationOptions =
-          selfCommentActivity ||
-          visibleIssueAgentActivity ||
-          visibleIssueCommentActivity
+          !chatCommentActivity &&
+          (selfCommentActivity || visibleIssueAgentActivity || visibleIssueCommentActivity)
             ? { refetchType: "inactive" as const }
             : undefined;
         queryClient.invalidateQueries({ queryKey: queryKeys.issues.detail(ref), ...invalidationOptions });
         queryClient.invalidateQueries({ queryKey: queryKeys.issues.activity(ref), ...invalidationOptions });
         if (action === "issue.comment_added" || action === "issue.conversation_session_started") {
           queryClient.invalidateQueries({ queryKey: queryKeys.issues.comments(ref), ...invalidationOptions });
+        }
+        if (action === "issue.comment_added") {
+          queryClient.invalidateQueries({ queryKey: queryKeys.issues.runs(ref), ...invalidationOptions });
         }
         if (action?.startsWith("issue.attachment_") || action?.startsWith("issue.work_product_")) {
           // These cards are durable API objects, not streamed text. Refresh the

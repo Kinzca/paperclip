@@ -97,6 +97,65 @@ describe("LiveUpdatesProvider issue invalidation", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.issues.comments("chat-1") });
     client.clear();
   });
+  it.each([
+    { route: "/AIG/chats/producer", source: "detail" },
+    { route: "/AIG/chats/producer", source: "list" },
+    { route: "/AIG/chats/producer/chat%2D1", source: "explicit" },
+  ])("refreshes an unfocused chat from $source on terminal run status", ({ route, source }) => {
+    const client = new QueryClient();
+    const chat = { id: "chat-1", companyId: "company-1", conversationAgentId: "agent-1", assigneeAgentId: "agent-1" };
+    client.setQueryData(queryKeys.auth.session, { user: { id: "user-1" } });
+    client.setQueryData(queryKeys.companies.list("user-1"), { companies: [{ id: "company-1", issuePrefix: "AIG" }] });
+    client.setQueryData(queryKeys.agents.list("company-1"), [{ id: "agent-1", urlKey: "producer" }]);
+    const detailKey = queryKeys.agentChats.detail("company-1", "user-1", "agent-1");
+    if (source === "detail") client.setQueryData(detailKey, chat);
+    if (source === "list") {
+      client.setQueryData(detailKey, null);
+      client.setQueryData(queryKeys.agentChats.list("company-1", "user-1"), [
+        { ...chat, id: "another-agent-chat", conversationAgentId: "agent-2" },
+        chat,
+        { ...chat, id: "old-chat" },
+      ]);
+    }
+    if (source === "explicit") client.setQueryData(detailKey, { ...chat, id: "old-chat" });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const status = { issueId: chat.id, runId: "run-1", agentId: "agent-1", status: "succeeded" };
+    const activity = { entityType: "issue", entityId: chat.id, action: "issue.comment_added",
+      actorType: "agent", actorId: "agent-1", details: { commentId: "reply-1" } };
+
+    expect(__liveUpdatesTestUtils.shouldSuppressRunStatusToastForVisibleIssue(client, route, status, { isForegrounded: true })).toBe(true);
+    expect(__liveUpdatesTestUtils.shouldSuppressRunStatusToastForVisibleIssue(client, route, status, { isForegrounded: false })).toBe(false);
+    expect(__liveUpdatesTestUtils.shouldSuppressActivityToastForVisibleIssue(client, route, activity, { isForegrounded: true })).toBe(true);
+    expect(__liveUpdatesTestUtils.shouldSuppressActivityToastForVisibleIssue(client, route, activity, { isForegrounded: false })).toBe(false);
+    expect(__liveUpdatesTestUtils.invalidateVisibleIssueRunQueries(client, route, status, { isForegrounded: false })).toBe(true);
+    for (const key of [queryKeys.issues.comments, queryKeys.issues.detail, queryKeys.issues.runs,
+      queryKeys.issues.attachments, queryKeys.issues.liveRuns]) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: key(chat.id) });
+    }
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: queryKeys.issues.comments("old-chat") });
+
+    invalidate.mockClear();
+    __liveUpdatesTestUtils.invalidateActivityQueries(client, "company-1", activity,
+      { userId: "user-1", agentId: null }, { pathname: route, isForegrounded: false });
+    for (const key of [queryKeys.issues.comments, queryKeys.issues.detail, queryKeys.issues.runs]) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: key(chat.id) });
+    }
+    client.clear();
+  });
+
+  it("refreshes the terminal event's cached conversation even when the agent route cannot resolve it", () => {
+    const client = new QueryClient();
+    const commentsKey = queryKeys.issues.comments("chat-1");
+    client.setQueryData(commentsKey, { pages: [], pageParams: [] });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+
+    expect(__liveUpdatesTestUtils.invalidateVisibleIssueRunQueries(client, "/AIG/chats/producer", {
+      issueId: "chat-1", runId: "run-1", status: "succeeded",
+    }, { isForegrounded: false })).toBe(true);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: commentsKey });
+    client.clear();
+  });
+
   it.each(["ai_connection.default_changed", "ai_connection.reconnected", "connection_grant.revoked"])(
     "refreshes company AI account previews after %s", (action) => {
       const invalidateQueries = vi.fn();
