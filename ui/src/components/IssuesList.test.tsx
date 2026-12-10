@@ -614,7 +614,7 @@ describe("IssuesList", () => {
     act(() => root.unmount());
   });
 
-  it("keeps the shared collection toolbar opt in per surface", async () => {
+  it("keeps bulk archive as the only archive mode in the collection toolbar", async () => {
     const { root } = renderWithQueryClient(
       <IssuesList
         issues={[createIssue()]}
@@ -622,13 +622,17 @@ describe("IssuesList", () => {
         projects={[]}
         viewStateKey="paperclip:test-issues"
         toolbarPresentation="collection"
+        bulkArchiveAction={<button>Bulk archive</button>}
         onUpdateIssue={() => undefined}
       />,
       container,
     );
 
     await waitForAssertion(() => {
-      expect(container.querySelector("[role='toolbar'][aria-label='Task controls']")).not.toBeNull();
+      const toolbar = container.querySelector("[role='toolbar'][aria-label='Task controls']");
+      expect(toolbar?.textContent).toContain("Bulk archive");
+      expect(toolbar?.textContent).toContain("New Task");
+      expect(toolbar?.textContent).not.toContain("Select tasks");
     });
 
     act(() => root.unmount());

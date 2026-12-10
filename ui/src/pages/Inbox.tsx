@@ -3200,9 +3200,8 @@ function StreamlinedInbox({
                       key={`issue:${issue.id}`}
                       issue={issue}
                       isLive={isLive || liveDescendantCount > 0}
-                      closeAndArchiveLabel="Close & archive"
                       onCloseAndArchive={allowArchive && liveRuns && !isLive && liveDescendantCount === 0
-                        && !issue.conversationAgentId && ["blocked", "in_progress", "in_review"].includes(issue.status)
+                        && !issue.conversationAgentId && ["blocked", "in_progress", "in_review", "todo"].includes(issue.status)
                         ? () => {
                           setActionError(null);
                           closeAndArchive.mutate({ id: issue.id, companyId: issue.companyId, closeUnfinished: "cancelled" }, {

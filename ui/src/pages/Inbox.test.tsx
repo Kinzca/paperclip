@@ -1360,8 +1360,8 @@ describe("Inbox toolbar", () => {
 
   it("keeps other issue archive controls enabled while one archive is pending", async () => {
     routerMock.location.pathname = "/inbox/mine";
-    const issueA = createIssue({ id: "issue-a", identifier: "PAP-1001", title: "First inbox row" });
-    const issueB = createIssue({ id: "issue-b", identifier: "PAP-1002", title: "Second inbox row" });
+    const issueA = createIssue({ id: "issue-a", identifier: "PAP-1001", title: "First inbox row", status: "done" });
+    const issueB = createIssue({ id: "issue-b", identifier: "PAP-1002", title: "Second inbox row", status: "cancelled" });
     apiMocks.issuesList.mockResolvedValue([issueA, issueB]);
     const archiveA = createDeferred<{ id: string; archivedAt: Date }>();
     apiMocks.archiveFromInbox.mockImplementation((id: string) =>
@@ -1394,8 +1394,6 @@ describe("Inbox toolbar", () => {
       initialArchiveButtons[0]!.click();
     });
 
-    await vi.waitFor(() => expect(container.querySelector('button[aria-label="Confirm archive"]')).not.toBeNull());
-    await act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Confirm archive"]')!.click());
 
     await vi.waitFor(() => {
       expect(apiMocks.archiveFromInbox).toHaveBeenCalledWith("issue-a", true);
@@ -1413,8 +1411,6 @@ describe("Inbox toolbar", () => {
       remainingArchiveButton!.click();
     });
 
-    await vi.waitFor(() => expect(container.querySelector('button[data-task-archive-id="issue-b"][aria-label="Confirm archive"]')).not.toBeNull());
-    await act(() => container.querySelector<HTMLButtonElement>('button[data-task-archive-id="issue-b"][aria-label="Confirm archive"]')!.click());
 
     await vi.waitFor(() => {
       expect(apiMocks.archiveFromInbox).toHaveBeenCalledWith("issue-b", true);
@@ -1435,6 +1431,7 @@ describe("Inbox toolbar", () => {
       id: "issue-a",
       identifier: "PAP-1001",
       title: "Archived inbox row",
+      status: "done",
     });
     apiMocks.issuesList.mockResolvedValue([archivedIssue]);
 
@@ -1460,8 +1457,6 @@ describe("Inbox toolbar", () => {
     await act(async () => {
       archiveButton!.click();
     });
-    await vi.waitFor(() => expect(container.querySelector('button[aria-label="Confirm archive"]')).not.toBeNull());
-    await act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Confirm archive"]')!.click());
 
     await vi.waitFor(() => {
       expect(apiMocks.archiveFromInbox).toHaveBeenCalledWith("issue-a", true);
@@ -1488,6 +1483,7 @@ describe("Inbox toolbar", () => {
       id: "issue-a",
       identifier: "PAP-1001",
       title: "Undoable inbox row",
+      status: "done",
     });
     apiMocks.issuesList.mockResolvedValue([archivedIssue]);
 
@@ -1513,8 +1509,6 @@ describe("Inbox toolbar", () => {
       await act(async () => {
         archiveButton!.click();
       });
-      await vi.waitFor(() => expect(container.querySelector('button[aria-label="Confirm archive"]')).not.toBeNull());
-      await act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Confirm archive"]')!.click());
       await vi.waitFor(() => {
         expect(container.textContent).not.toContain("Undoable inbox row");
         expect(queryClient.isMutating()).toBe(0);

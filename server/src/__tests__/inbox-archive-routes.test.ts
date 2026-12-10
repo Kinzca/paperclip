@@ -301,6 +301,69 @@ describeEmbeddedPostgres("inbox archive routes", () => {
     }
   });
 
+  it.each(["running", "queued"] as const)("bulk archives mixed groups and protects a %s descendant", async (status) => {
+    const { companyId, issueId, responsibleUserId, runId } = await seed();
+    const doneId = randomUUID();
+    const blockedId = randomUUID();
+    const recoveryId = randomUUID();
+    const liveChildId = randomUUID();
+    await db.insert(issues).values([
+      { id: doneId, companyId, title: "Finished task", status: "done" },
+      { id: blockedId, companyId, title: "Blocked routine", status: "blocked", originKind: "routine_execution" },
+      { id: recoveryId, companyId, parentId: blockedId, title: "Recovery needed", status: "in_review" },
+      { id: liveChildId, companyId, parentId: issueId, title: "Active child", status: "in_progress" },
+    ]);
+    await db.update(heartbeatRuns).set({ status, contextSnapshot: { issueId: liveChildId } }).where(eq(heartbeatRuns.id, runId));
+    const [recovery] = await db.insert(issueRecoveryActions).values({
+      companyId, sourceIssueId: recoveryId, kind: "source_scoped", status: "escalated", cause: "run_failed",
+      ownerType: "board", fingerprint: "bulk-archive-test", nextAction: "Inspect task",
+    }).returning();
+
+    const app = appFor({
+      type: "board", source: "session", userId: responsibleUserId, companyIds: [companyId], isInstanceAdmin: true,
+    });
+    const endpoint = `/api/companies/${companyId}/issues/bulk-archive`;
+    const filters = { closeUnfinished: "cancelled" };
+    const list = await request(app).get(endpoint).query(filters).expect(200);
+    expect(list.body).toHaveLength(3);
+    expect(list.body).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: doneId, hasUnfinished: false, reason: null }),
+      expect.objectContaining({ id: blockedId, hasUnfinished: true, reason: null, taskCount: 2 }),
+      expect.objectContaining({ id: issueId, reason: "active", tasks: [] }),
+    ]));
+    for (const [query, ids] of [
+      [{ scope: "closed" }, [doneId]],
+      [{ ...filters, scope: "unfinished" }, [blockedId, issueId]],
+      [{ ...filters, originKind: "routine_execution" }, [blockedId]],
+    ] as const) {
+      const response = await request(app).get(endpoint).query(query).expect(200);
+      expect(response.body.map((group: { id: string }) => group.id).sort()).toEqual([...ids].sort());
+    }
+    const response = await request(app).post(endpoint).send({
+      filters,
+      groups: [
+        { id: doneId, taskIds: [doneId] },
+        { id: blockedId, taskIds: [blockedId, recoveryId] },
+        { id: issueId, taskIds: [issueId, liveChildId] },
+      ],
+    }).expect(200);
+    expect(response.body.archivedGroupIds).toEqual([doneId, blockedId]);
+    expect(response.body.skippedGroupIds).toEqual([issueId]);
+    expect(response.body.undo.issueIds.sort()).toEqual([doneId, blockedId, recoveryId].sort());
+
+    const rows = await db.select().from(issues).where(eq(issues.companyId, companyId));
+    const statuses = new Map(rows.map(({ id, status }) => [id, status]));
+    expect(statuses.get(doneId)).toBe("done");
+    expect(statuses.get(blockedId)).toBe("cancelled");
+    expect(statuses.get(recoveryId)).toBe("cancelled");
+    expect(statuses.get(liveChildId)).toBe("in_progress");
+    const [action] = await db.select().from(issueRecoveryActions).where(eq(issueRecoveryActions.id, recovery.id));
+    expect(action.status).toBe("resolved");
+
+    const undo = await request(app).delete(`/api/issues/${doneId}/inbox-archive`).send({ undo: response.body.undo }).expect(200);
+    expect(undo.body.restoredIssueIds.sort()).toEqual([doneId, blockedId, recoveryId].sort());
+  });
+
   it("skips live tasks in a close and archive selection", async () => {
     const { companyId, issueId, responsibleUserId } = await seed();
     const stalledId = randomUUID();

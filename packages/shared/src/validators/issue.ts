@@ -2251,3 +2251,12 @@ export const inboxArchivePostBodySchema = inboxArchiveBodySchema.removeDefault()
   markRead: z.boolean().optional(),
   closeUnfinished: z.enum(["cancelled", "done"]).optional(),
 }).default({});
+
+export const bulkArchiveFiltersSchema = z.object({
+  projectId: z.union([z.string().uuid(), z.literal("none")]).optional(),
+  status: z.enum(["done", "cancelled"]).optional(),
+  includeArchived: z.boolean().optional(),
+  closeUnfinished: z.enum(["cancelled", "done"]).optional(),
+  originKind: z.enum(["routine_execution", "manual"]).optional(),
+  scope: z.enum(["closed", "unfinished"]).optional(),
+}).strict();

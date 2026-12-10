@@ -98,21 +98,52 @@ describe("IssueRow", () => {
     container.remove();
   });
 
-  it.each(["legacy", "task"] as const)("shows stalled work and its close action in the %s row", (presentation) => {
+  it.each(["legacy", "task"] as const)("offers one confirmed close action for stalled work in the %s row", async (presentation) => {
     const root = createRoot(container);
     const issue = createIssue({ status: "in_progress" });
     const close = vi.fn();
-    act(() => root.render(<IssueRow issue={issue} presentation={presentation} onCloseAndArchive={close} />));
+    const archive = vi.fn();
+    const render = (overrides = {}) => root.render(
+      <IssueRow issue={issue} presentation={presentation} onCloseAndArchive={close} onArchive={archive} {...overrides} />,
+    );
+    const action = () => container.querySelector<HTMLButtonElement>("button[data-task-archive-id]");
+    act(() => render());
     expect(container.textContent).toContain("Idle / Stalled");
-    expect(container.innerHTML).not.toContain("animate-spin");
-    act(() => Array.from(container.querySelectorAll("button"))
-      .find((button) => button.textContent === "Close & archive tasks")?.click());
-    expect(close).toHaveBeenCalledOnce();
+    expect(container.querySelectorAll("button[data-task-archive-id]")).toHaveLength(1);
+    expect(action()?.getAttribute("aria-label")).toBe("Close & archive");
+    expect(action()?.className).toContain("group-hover:opacity-100");
+    act(() => action()?.click());
+    expect(action()?.textContent).toBe("Confirm close & archive");
+    expect(close).not.toHaveBeenCalled();
 
-    act(() => root.render(<IssueRow issue={issue} presentation={presentation} liveDescendantCount={1} onCloseAndArchive={close} />));
+    act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    expect(action()?.textContent).toBe("Close & archive");
+    act(() => action()?.click());
+    act(() => document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    expect(action()?.textContent).toBe("Close & archive");
+
+    await reactAct(async () => {
+      action()?.click();
+    });
+    await reactAct(async () => {
+      action()?.click();
+    });
+    expect(close).toHaveBeenCalledOnce();
+    expect(archive).not.toHaveBeenCalled();
+
+    act(() => render({ isLive: true }));
+    expect(action()).toBeNull();
     expect(container.textContent).not.toContain("Idle / Stalled");
-    expect(container.textContent).not.toContain("Close & archive tasks");
-    expect(container.innerHTML).toContain("animate-spin");
+    act(() => render({ liveDescendantCount: 1 }));
+    expect(action()).toBeNull();
+
+    act(() => render({ issue: createIssue({ status: "done" }) }));
+    expect(container.querySelectorAll("button[data-task-archive-id]")).toHaveLength(1);
+    expect(action()?.getAttribute("aria-label")).toBe("Archive");
+    await reactAct(async () => {
+      action()?.click();
+    });
+    expect(archive).toHaveBeenCalledOnce();
     act(() => root.unmount());
   });
 
@@ -203,7 +234,7 @@ describe("IssueRow", () => {
     act(() => {
       root.render(
         <IssueRow
-          issue={createIssue()}
+          issue={createIssue({ status: "done" })}
           presentation="task"
           onArchive={() => undefined}
         />,
@@ -222,7 +253,7 @@ describe("IssueRow", () => {
     const root = createRoot(container);
 
     act(() => {
-      root.render(<IssueRow issue={createIssue()} onArchive={() => undefined} />);
+      root.render(<IssueRow issue={createIssue({ status: "cancelled" })} onArchive={() => undefined} />);
     });
 
     const archiveButton = container.querySelector<HTMLButtonElement>('button[aria-label="Archive"]');

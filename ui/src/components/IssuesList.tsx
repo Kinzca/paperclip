@@ -1,5 +1,4 @@
 import { TaskTreeToggle } from "./TaskTreeToggle";
-import { useTaskArchiveSelection } from "./TaskArchiveSelection";
 import { useTaskArchive } from "@/hooks/useTaskArchive";
 import { uiText, useUiLocale } from "@/i18n/ui";
 import { AgentIdentity } from "@/components/AgentIdentity";
@@ -1259,7 +1258,6 @@ function StreamlinedIssuesList({
     liveIssueIds,
     issueFilterContext,
   ]);
-  const archiveSelection = useTaskArchiveSelection(selectedCompanyId, issues, filtered);
 
   const progressSummary = useMemo(
     () => shouldRenderSubIssueProgressSummary(showProgressSummary, issues.length)
@@ -1756,7 +1754,7 @@ function StreamlinedIssuesList({
   ]);
 
   const createActionLabel = createIssueLabel ? `Create ${createIssueLabel}` : "Create Task";
-  const createButtonLabel = createIssueLabel ? `New ${createIssueLabel}` : "New Task";
+  const createButtonLabel = createIssueLabel ? `New ${createIssueLabel}` : uiText("New Task");
   const openCreateIssueDialog = useCallback((group?: { key: string; items: Issue[] }) => {
     openNewIssue(newIssueDefaults(group));
   }, [newIssueDefaults, openNewIssue]);
@@ -1801,7 +1799,9 @@ function StreamlinedIssuesList({
     <div ref={rootRef} className="space-y-4">
       {archiveTask.isError && <p role="alert" className="text-sm text-destructive">{uiText(archiveTask.error.message)}</p>}
       {archiveTask.isSuccess && <p role="status" className="text-sm text-muted-foreground">
-        {uiText("Stopped and archived. Hidden from task lists and boards.")}{" "}
+        {uiText(archiveTask.data.closedIssueIds?.length
+          ? "Closed and archived. Hidden from task list and board."
+          : "Archived. Hidden from task list and board.")}{" "}
         <Link className="text-foreground underline" to="/company/settings/instance/storage/archived-chats">{uiText("View archived chats")}</Link>
       </p>}
       {progressSummary ? (
@@ -1860,7 +1860,6 @@ function StreamlinedIssuesList({
               <span className="hidden sm:inline">{createButtonLabel}</span>
             </Button>
             {bulkArchiveAction}
-            {bulkArchiveAction && viewState.viewMode === "list" && archiveSelection.button}
           </div>
         )}
         search={(
@@ -2213,7 +2212,7 @@ function StreamlinedIssuesList({
                   const rowIsLive = liveIssueIds?.has(issue.id) === true
                     || resolveIssueLiveDescendantCount(issue, subtreeLiveCounts.get(issue.id)) > 0;
                   const canCloseAndArchive = !rowIsLive && !issue.conversationAgentId
-                    && ["blocked", "in_progress", "in_review"].includes(issue.status);
+                    && ["blocked", "in_progress", "in_review", "todo"].includes(issue.status);
                   const isMutedIssue = mutedIssueIds?.has(issue.id) === true;
                   const assigneeUserProfile = issue.assigneeUserId
                     ? companyUserProfileMap.get(issue.assigneeUserId) ?? null
@@ -2304,11 +2303,10 @@ function StreamlinedIssuesList({
                     >
                       <IssueRow
                         isLive={rowIsLive}
-                        onCloseAndArchive={bulkArchiveAction && !archiveSelection.enabled && canCloseAndArchive
+                        onCloseAndArchive={bulkArchiveAction && canCloseAndArchive
                           ? () => archiveTask.mutate({ id: issue.id, companyId: issue.companyId, closeUnfinished: "cancelled" })
                           : undefined}
-                        onArchive={archiveSelection.enabled ? undefined : () => archiveTask.mutateAsync({ id: issue.id, companyId: issue.companyId })}
-                        selectionControl={archiveSelection.checkbox(issue)}
+                        onArchive={() => archiveTask.mutateAsync({ id: issue.id, companyId: issue.companyId })}
                         archiveDisabled={archiveTask.isPending}
                         issue={issue}
                         presentation={rowPresentation}
@@ -2645,7 +2643,6 @@ function StreamlinedIssuesList({
           )}
         </div>
       )}
-      {bulkArchiveAction && viewState.viewMode === "list" && archiveSelection.controls}
     </div>
   );
 }

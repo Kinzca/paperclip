@@ -273,6 +273,8 @@ export const issuesApi = {
     if (filters.status) params.set("status", filters.status);
     if (filters.includeArchived) params.set("includeArchived", "true");
     if (filters.closeUnfinished) params.set("closeUnfinished", filters.closeUnfinished);
+    if (filters.originKind) params.set("originKind", filters.originKind);
+    if (filters.scope) params.set("scope", filters.scope);
     return api.get<BulkArchiveGroup[]>(`/companies/${companyId}/issues/bulk-archive?${params}`);
   },
   archiveBulkGroups: (companyId: string, filters: BulkArchiveFilters, groups: Array<{ id: string; taskIds: string[] }>) =>

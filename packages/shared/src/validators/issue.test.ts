@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_ISSUE_REQUEST_DEPTH } from "../index.js";
 import {
   addIssueCommentSchema,
+  bulkArchiveFiltersSchema,
   paperclipQuestionSetPayloadSchema,
   issueCommentMetadataSchema,
   createIssueSchema,
@@ -16,6 +17,15 @@ import {
 import { createAgentSchema } from "./agent.js";
 
 describe("issue validators", () => {
+  it("accepts legacy bulk archive filters and validates optional cleanup scope", () => {
+    expect(bulkArchiveFiltersSchema.parse({})).toEqual({});
+    const filters = { projectId: "none", status: "done", includeArchived: true, closeUnfinished: "cancelled" };
+    expect(bulkArchiveFiltersSchema.parse(filters)).toEqual(filters);
+    const routines = { originKind: "routine_execution", scope: "unfinished", closeUnfinished: "done" };
+    expect(bulkArchiveFiltersSchema.parse(routines)).toEqual(routines);
+    expect(bulkArchiveFiltersSchema.safeParse({ scope: "invalid" }).success).toBe(false);
+  });
+
   it("preserves the exact expected execution policy snapshot without defaults", () => {
     const snapshot = { mode: "normal", stages: [], monitor: { nextCheckAt: "2026-10-10T12:00:00Z" } };
     expect(updateIssueSchema.parse({ expectedExecutionPolicy: snapshot }).expectedExecutionPolicy).toEqual(snapshot);

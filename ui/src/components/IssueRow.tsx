@@ -25,7 +25,6 @@ import {
 import { StatusIcon } from "./StatusIcon";
 import { hasAssignedBacklogBlocker } from "../lib/issue-blockers";
 import { ExternalObjectStatusSummary } from "./ExternalObjectStatusSummary";
-import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 
 export type IssueRowUnreadState = "hidden" | "visible" | "fading";
@@ -35,7 +34,6 @@ export interface IssueRowProps {
   issue: Issue;
   issueLinkState?: unknown;
   selected?: boolean;
-  selectionControl?: ReactNode;
   /** Opt-in canonical collection layout. Legacy remains the default until each surface migrates. */
   presentation?: IssueRowPresentation;
   /** Interactive disclosure or selection control before the canonical status glyph. */
@@ -68,7 +66,6 @@ export interface IssueRowProps {
   liveDescendantCount?: number;
   isLive?: boolean;
   onCloseAndArchive?: () => void;
-  closeAndArchiveLabel?: "Close & archive" | "Close & archive tasks";
   checklistStepNumber?: number | string | null;
   checklistCurrentStep?: boolean;
   checklistDependencyChips?: ReactNode;
@@ -92,14 +89,16 @@ export interface IssueRowProps {
 }
 
 export function InboxArchiveButton({
-  onArchive, disabled, compact = false, issueId,
+  onArchive, disabled, compact = false, issueId, mode,
 }: {
   onArchive: () => unknown;
+  mode?: "direct" | "close";
   disabled?: boolean;
   compact?: boolean;
   issueId?: string;
 }) {
   useUiLocale();
+  const confirmClose = mode === "close";
   const buttonRef = useRef<HTMLButtonElement>(null);
   const generation = useRef(0);
   const submitting = useRef(false);
@@ -120,9 +119,41 @@ export function InboxArchiveButton({
     scope.addEventListener("focusout", blur);
     return () => { scope.removeEventListener("pointerleave", leave); scope.removeEventListener("focusout", blur); generation.current++; };
   }, [issueId]);
+  useEffect(() => {
+    if (!confirmClose || phase !== "confirm") return;
+    const cancelOutside = (event: PointerEvent) => {
+      if (!buttonRef.current?.contains(event.target as Node)) setPhase("idle");
+    };
+    const cancelOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPhase("idle");
+    };
+    document.addEventListener("pointerdown", cancelOutside);
+    document.addEventListener("keydown", cancelOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", cancelOutside);
+      document.removeEventListener("keydown", cancelOnEscape);
+    };
+  }, [confirmClose, phase]);
   const activate = async () => {
     if (disabled || submitting.current || phase === "checking") return;
-    if (!issueId) { onArchive(); return; }
+    if (mode || !issueId) {
+      if (confirmClose && phase !== "confirm") {
+        setPhase("confirm");
+        return;
+      }
+      submitting.current = true;
+      setError(null);
+      setPhase("archiving");
+      try {
+        await onArchive();
+      } catch (error) {
+        setError(uiText((error as Error).message));
+      } finally {
+        submitting.current = false;
+        setPhase("idle");
+      }
+      return;
+    }
     setError(null);
     if (!preparation) {
       const request = ++generation.current;
@@ -150,20 +181,24 @@ export function InboxArchiveButton({
     } finally { submitting.current = false; }
   };
   const busy = phase === "checking" || phase === "stopping" || phase === "archiving";
-  const Icon = busy ? Loader2 : preparation ? Check : Archive;
+  const confirming = phase === "confirm";
+  const label = confirmClose
+    ? confirming ? "Confirm close & archive" : "Close & archive"
+    : confirming ? "Confirm archive" : "Archive";
+  const Icon = busy ? Loader2 : confirming ? Check : Archive;
   return <span className="inline-flex min-w-0 flex-col items-end gap-1">
     <button ref={buttonRef} type="button" data-slot="icon-button" data-task-archive-id={issueId}
       onClick={event => { event.preventDefault(); event.stopPropagation(); void activate(); }}
       onKeyDown={event => { if (event.key === "Enter" || event.key === " ") event.stopPropagation(); }}
       disabled={disabled || phase === "stopping" || phase === "archiving"} aria-busy={busy}
       className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-opacity focus-visible:opacity-100 disabled:pointer-events-none",
-        preparation ? "bg-destructive text-destructive-foreground opacity-100 hover:bg-destructive/90"
+        confirming ? "bg-destructive text-destructive-foreground opacity-100 hover:bg-destructive/90"
           : phase !== "idle" || error ? "opacity-100 text-primary hover:bg-accent"
-          : "text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-accent hover:text-foreground",
+          : "text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-accent hover:text-foreground",
         compact ? "h-5 py-0" : "py-1")}
-      aria-label={uiText(preparation ? "Confirm archive" : "Archive")}>
+      aria-label={uiText(label)}>
       <Icon className={cn("h-3.5 w-3.5", busy && "animate-spin")} />
-      {uiText(phase === "checking" ? "Checking..." : phase === "stopping" ? "Stopping..." : phase === "archiving" ? "Archiving..." : preparation ? "Confirm archive" : "Archive")}
+      {uiText(phase === "checking" ? "Checking..." : phase === "stopping" ? "Stopping..." : phase === "archiving" ? "Archiving..." : label)}
     </button>
     {error && <span role="alert" className="max-w-xs text-xs text-destructive">{error}</span>}
   </span>;
@@ -173,7 +208,6 @@ export function IssueRow({
   issue,
   issueLinkState,
   selected = false,
-  selectionControl,
   presentation = "legacy",
   leadingControl,
   statusSlot,
@@ -195,7 +229,6 @@ export function IssueRow({
   liveDescendantCount = 0,
   isLive = false,
   onCloseAndArchive,
-  closeAndArchiveLabel = "Close & archive tasks",
   checklistStepNumber = null,
   checklistCurrentStep = false,
   checklistDependencyChips,
@@ -265,14 +298,12 @@ export function IssueRow({
     : null;
   const live = isLive || liveDescendantCount > 0 || (issue.liveDescendantCount ?? 0) > 0
     || issue.activeRun?.status === "queued" || issue.activeRun?.status === "running";
-  const closeAndArchive = onCloseAndArchive && !live ? (
-    <Button type="button" size="sm" variant="ghost" className="relative shrink-0" disabled={archiveDisabled}
-      onClick={(event) => {
-        event.stopPropagation();
-        onCloseAndArchive();
-      }}>
-      {uiText(closeAndArchiveLabel)}
-    </Button>
+  const terminal = issue.status === "done" || issue.status === "cancelled";
+  const closeAndArchive = !terminal && !live ? onCloseAndArchive : undefined;
+  const archiveAction = terminal ? onArchive : closeAndArchive;
+  const archiveButton = archiveAction ? (
+    <InboxArchiveButton key={`${issue.id}:${closeAndArchive ? "close" : "archive"}`} issueId={issue.id} onArchive={archiveAction} disabled={archiveDisabled}
+      mode={closeAndArchive ? "close" : "direct"} compact={presentation === "task"} />
   ) : null;
   const treeMeta = (
     <>
@@ -349,7 +380,6 @@ export function IssueRow({
           </span>
         ) : null}
 
-        {selectionControl}
         <span data-slot="task-row-leading" className="flex shrink-0 items-start self-stretch gap-1 pt-px sm:items-center sm:pt-0">
           {treeGuides > 0
             ? Array.from({ length: treeGuides }, (_, level) => {
@@ -430,8 +460,7 @@ export function IssueRow({
           {metadata ? <span data-slot="task-row-metadata" className="min-w-0">{metadata}</span> : null}
           {desktopTrailing}
           {actions ? <span data-slot="task-row-actions" className="flex shrink-0 items-center gap-1">{actions}</span> : null}
-          {closeAndArchive}
-          {onArchive ? <InboxArchiveButton issueId={issue.id} onArchive={onArchive} disabled={archiveDisabled} compact /> : null}
+          {archiveButton}
           {showIdentifier ? (
             <span data-slot="task-row-identifier" className="w-20 shrink-0 text-right font-mono text-xs text-muted-foreground">
               {identifier}
@@ -485,7 +514,6 @@ export function IssueRow({
       >
         <span className="sr-only">{uiText("Open ")}{identifier}: {issue.title}</span>
       </Link>
-      {selectionControl}
       <span className="flex shrink-0 items-center gap-1 pt-px sm:hidden">
         {mobileLeading ?? <StatusIcon status={issue.status} isLive={live} externalConversationState={issue.externalConversationState} blockerAttention={issue.blockerAttention} size="md" className={selectedStatusClass} />}
         {parkedBlockerIndicator}
@@ -580,12 +608,9 @@ export function IssueRow({
           ) : null}
         </span>
       </span>
-      {closeAndArchive}
-      {(onArchive || desktopTrailing || trailingMeta || externalObjectSummary) ? (
+      {(archiveButton || desktopTrailing || trailingMeta || externalObjectSummary) ? (
         <span className="ml-auto hidden shrink-0 items-center gap-2 sm:order-3 sm:flex sm:gap-3">
-          {onArchive ? (
-            <InboxArchiveButton issueId={issue.id} onArchive={onArchive} disabled={archiveDisabled} />
-          ) : null}
+          {archiveButton}
           {externalObjectSummary ? (
             <ExternalObjectStatusSummary summary={externalObjectSummary} compact />
           ) : null}

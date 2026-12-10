@@ -9,6 +9,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
 } from "@/components/ui/dialog";
+import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SelectField } from "@/components/ui/select-field";
 import { uiText, useUiLocale } from "@/i18n/ui";
 import { invalidateInboxIssueQueries } from "@/lib/inboxArchiveCache";
@@ -16,20 +18,30 @@ import { queryKeys } from "@/lib/queryKeys";
 
 const skipLabels = {
   unfinished: "Some tasks are unfinished",
-  active: "Execution is active",
+  active: "Running · protected",
   approval: "Waiting for approval or input",
   recovery: "Waiting for recovery",
   restricted: "Some tasks are unavailable",
 } as const;
+
+const scopes = {
+  all: { label: "All cleanable", filters: { closeUnfinished: "cancelled" } },
+  closed: { label: "Completed & cancelled", filters: { scope: "closed" } },
+  unfinished: { label: "Blocked & stalled", filters: { scope: "unfinished", closeUnfinished: "cancelled" } },
+  routines: { label: "Routine tasks", filters: { originKind: "routine_execution", closeUnfinished: "cancelled" } },
+} as const satisfies Record<string, { label: string; filters: BulkArchiveFilters }>;
+
+type Scope = keyof typeof scopes;
 
 export function BulkTaskArchive({ companyId }: { companyId: string }) {
   useUiLocale();
   const client = useQueryClient();
   const archivedOptionId = useId();
   const [open, setOpen] = useState(false);
-  const [filters, setFilters] = useState<BulkArchiveFilters>({});
+  const [scope, setScope] = useState<Scope>("all");
+  const [projectFilters, setProjectFilters] = useState<Pick<BulkArchiveFilters, "projectId" | "includeArchived">>({});
+  const filters = { ...projectFilters, ...scopes[scope].filters };
   const [selected, setSelected] = useState<string[]>([]);
-  const [preview, setPreview] = useState<BulkArchiveGroup[] | null>(null);
   const [restoredCount, setRestoredCount] = useState<number | null>(null);
   const { data: projects = [] } = useQuery({
     queryKey: queryKeys.projects.list(companyId, { includeArchived: true }),
@@ -70,14 +82,14 @@ export function BulkTaskArchive({ companyId }: { companyId: string }) {
   const eligible = groups.filter((group) => !group.reason);
   const selection = eligible.filter((group) => selected.includes(group.id));
   const allSelected = eligible.length > 0 && selection.length === eligible.length;
-  const previewCount = preview?.reduce((count, group) => count + group.tasks.length, 0) ?? 0;
-  const skipped = groups.length - eligible.length;
+  const taskCount = selection.reduce((count, group) => count + group.tasks.length, 0);
+  const closeCount = selection.filter((group) => group.hasUnfinished).length;
   const result = archive.data;
-  const error = undo.error ?? archive.error ?? (preview ? null : groupsQuery.error);
+  const error = undo.error ?? archive.error ?? (result ? null : groupsQuery.error);
 
-  function changeFilters(next: BulkArchiveFilters) {
+  function changeFilters(next: typeof projectFilters) {
     setSelected([]);
-    setFilters(next);
+    setProjectFilters(next);
   }
 
   function changeOpen(next: boolean) {
@@ -85,7 +97,8 @@ export function BulkTaskArchive({ companyId }: { companyId: string }) {
     setOpen(next);
     if (next) return;
     setSelected([]);
-    setPreview(null);
+    setScope("all");
+    setProjectFilters({});
     setRestoredCount(null);
     archive.reset();
     undo.reset();
@@ -99,19 +112,16 @@ export function BulkTaskArchive({ companyId }: { companyId: string }) {
           <span className="hidden sm:inline">{uiText("Bulk archive")}</span>
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[85dvh] w-[calc(100%-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-2xl"
+      <DialogContent className="flex max-h-(--sz-85dvh) flex-col sm:max-w-2xl"
         showCloseButton={!pending}>
         <DialogHeader>
           <DialogTitle>{uiText("Bulk archive tasks")}</DialogTitle>
           <DialogDescription>
-            {result ? uiText("Archive complete")
-              : preview ? uiText("Review the exact tasks that will be archived.")
-              : filters.closeUnfinished ? uiText("Select task groups to close and archive.")
-                : uiText("Select completed or cancelled task groups. Every task in a group must be closed.")}
+            {result ? uiText("Archive complete") : uiText("Select task groups to archive.")}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 space-y-4 overflow-y-auto p-1">
+        <div className="min-h-0 space-y-3 overflow-y-auto p-1" aria-busy={pending}>
           {error && <p className="text-sm text-destructive" role="alert">{uiText(error.message)}</p>}
           {result ? (
             <div className="space-y-2 rounded-md border bg-muted/20 p-4 text-sm" role="status">
@@ -119,134 +129,100 @@ export function BulkTaskArchive({ companyId }: { companyId: string }) {
                 groups: result.archivedGroupIds.length, tasks: result.undo?.issueIds.length ?? 0,
               })}</p>
               {result.skippedGroupIds.length > 0 && <p className="text-muted-foreground">
-                {uiText("Skipped {{count}} groups that changed after the preview.", { count: result.skippedGroupIds.length })}
+                {uiText("Skipped {{count}} groups that changed before archiving.", { count: result.skippedGroupIds.length })}
               </p>}
               {restoredCount !== null && <p>{uiText("Restored {{count}} tasks", { count: restoredCount })}</p>}
             </div>
-          ) : preview ? (
-            <>
-              {previewCount > 10000 && <p role="alert" className="text-sm text-destructive">
-                {uiText("Select fewer groups to archive up to 10000 tasks at once.")}
-              </p>}
-              <ul className="divide-y rounded-md border">
-                {preview.map((group) => (
-                  <li key={group.id} className="space-y-2 p-3">
-                    <p className="text-sm font-medium">
-                      {group.identifier} {group.title}
-                      {!group.tasks.some((task) => task.id === group.id) && (
-                        <span className="ml-2 text-xs font-normal text-muted-foreground">{uiText("Already archived")}</span>
-                      )}
-                    </p>
-                    <ul className="space-y-1 pl-4 text-sm text-muted-foreground">
-                      {group.tasks.filter((task) => task.id !== group.id)
-                        .map((task) => <li key={task.id}>{task.identifier} {task.title}</li>)}
-                    </ul>
-                  </li>
-                ))}
-              </ul>
-            </>
           ) : (
-            <>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5 text-sm">
-                  <span className="block font-medium">{uiText("Project")}</span>
-                  <SelectField aria-label={uiText("Project")} value={filters.projectId ?? ""}
-                    onValueChange={(value) => changeFilters({ ...filters, projectId: value || undefined })}
+            <Tabs value={scope} onValueChange={(value) => {
+              setScope(value as Scope);
+              setSelected([]);
+            }}>
+              <TabsList aria-label={uiText("Archive scope")} className="h-auto w-full flex-wrap">
+                {Object.entries(scopes).map(([value, { label }]) => (
+                  <TabsTrigger key={value} value={value} disabled={pending}>{uiText(label)}</TabsTrigger>
+                ))}
+              </TabsList>
+              <TabsContent value={scope} className="space-y-3">
+                <div className="flex flex-wrap items-center gap-3 text-sm">
+                  <SelectField aria-label={uiText("Project")} value={projectFilters.projectId ?? ""} disabled={pending}
+                    onValueChange={(value) => changeFilters({ ...projectFilters, projectId: value || undefined })}
                     options={[
                       { value: "", label: uiText("All projects") },
                       { value: "none", label: uiText("No project") },
-                      ...projects.filter((project) => filters.includeArchived || !project.archivedAt).map((project) => ({
+                      ...projects.filter((project) => projectFilters.includeArchived || !project.archivedAt).map((project) => ({
                         value: project.id,
                         label: project.archivedAt ? `${project.name} · ${uiText("Archived")}` : project.name,
                         group: project.archivedAt ? uiText("Archived projects") : undefined,
                       })),
                     ]} />
-                </div>
-                <div className="space-y-1.5 text-sm">
-                  <span className="block font-medium">{uiText("Status")}</span>
-                  <SelectField aria-label={uiText("Status")} value={filters.status ?? ""}
-                    onValueChange={(value) => changeFilters({
-                      ...filters, status: value === "done" || value === "cancelled" ? value : undefined,
-                    })}
-                    options={[
-                      { value: "", label: uiText("Completed and cancelled") },
-                      { value: "done", label: uiText("Completed") },
-                      { value: "cancelled", label: uiText("Cancelled") },
-                    ]} />
-                </div>
-              </div>
-              <div className="flex items-center gap-2 text-sm">
-                <Checkbox id={archivedOptionId} checked={!!filters.includeArchived} onCheckedChange={(checked) => {
-                  const includeArchived = checked === true;
-                  const projectIsArchived = projects.some((project) => project.id === filters.projectId && project.archivedAt);
-                  changeFilters({
-                    ...filters, includeArchived, projectId: !includeArchived && projectIsArchived ? undefined : filters.projectId,
-                  });
-                }} />
-                <label className="cursor-pointer" htmlFor={archivedOptionId}>{uiText("Include archived projects")}</label>
-              </div>
-              <label className="flex items-center gap-2 text-sm">
-                <Checkbox checked={filters.closeUnfinished === "cancelled"} onCheckedChange={(checked) =>
-                  changeFilters({ ...filters, closeUnfinished: checked === true ? "cancelled" : undefined })} />
-                {uiText("Include unfinished tasks")}
-              </label>
-              {groupsQuery.isPending ? <p className="text-sm text-muted-foreground">{uiText("Loading…")}</p>
-                : !groupsQuery.isError && groups.length === 0 ? <p className="text-sm text-muted-foreground">
-                  {uiText("No unarchived groups match these filters.")}
-                </p> : groups.length > 0 && (
-                  <div className="divide-y rounded-md border">
-                    <label className="flex items-center gap-3 bg-muted/30 p-3 text-sm font-medium">
-                      <input type="checkbox" checked={allSelected} disabled={eligible.length === 0}
-                        onChange={() => setSelected(allSelected ? [] : eligible.map((group) => group.id))} />
-                      {uiText("Select all eligible groups")}
-                    </label>
-                    {groups.map((group) => (
-                      <label key={group.id} className="flex items-start gap-3 p-3 text-sm">
-                        <input type="checkbox" className="mt-0.5" disabled={Boolean(group.reason)}
-                          checked={!group.reason && selected.includes(group.id)}
-                          onChange={(event) => setSelected(event.target.checked
-                            ? [...selected, group.id] : selected.filter((id) => id !== group.id))} />
-                        <span className="min-w-0">
-                          <span className="block break-words">{group.identifier} {group.title}</span>
-                          <span className="block text-xs text-muted-foreground">
-                            {group.reason ? uiText(skipLabels[group.reason]) : uiText("{{count}} tasks", { count: group.tasks.length })}
-                          </span>
-                        </span>
-                      </label>
-                    ))}
+                  <div className="flex items-center gap-2">
+                    <Checkbox id={archivedOptionId} checked={!!projectFilters.includeArchived} disabled={pending}
+                      onCheckedChange={(checked) => {
+                        const includeArchived = checked === true;
+                        const projectIsArchived = projects.some((project) => project.id === projectFilters.projectId && project.archivedAt);
+                        changeFilters({
+                          includeArchived,
+                          projectId: !includeArchived && projectIsArchived ? undefined : projectFilters.projectId,
+                        });
+                      }} />
+                    <label className="cursor-pointer" htmlFor={archivedOptionId}>{uiText("Include archived projects")}</label>
                   </div>
-                )}
-              {skipped > 0 && <p className="text-xs text-muted-foreground">
-                {uiText("{{count}} groups will be skipped.", { count: skipped })}
-              </p>}
-            </>
+                </div>
+                {groupsQuery.isPending ? <p className="text-sm text-muted-foreground">{uiText("Loading…")}</p>
+                  : !groupsQuery.isError && groups.length === 0 ? <p className="text-sm text-muted-foreground">
+                    {uiText("No unarchived groups match these filters.")}
+                  </p> : groups.length > 0 && (
+                    <div className="divide-y rounded-md border">
+                      <label className="flex items-center gap-3 bg-muted/30 p-3 text-sm font-medium">
+                        <input type="checkbox" checked={allSelected} disabled={pending || eligible.length === 0}
+                          onChange={() => setSelected(allSelected ? [] : eligible.map((group) => group.id))} />
+                        {uiText("Select all eligible ({{count}})", { count: eligible.length })}
+                      </label>
+                      {groups.map((group) => (
+                        <label key={group.id} className="flex flex-wrap items-center gap-3 p-3 text-sm">
+                          <input type="checkbox" disabled={pending || Boolean(group.reason)}
+                            checked={!group.reason && selected.includes(group.id)}
+                            onChange={(event) => setSelected((current) => event.target.checked
+                              ? [...current, group.id] : current.filter((id) => id !== group.id))} />
+                          <span className="min-w-0 flex-1 break-words">{group.identifier} {group.title}</span>
+                          {(!group.reason || group.taskCount !== undefined) && (
+                            <span className="text-xs text-muted-foreground">
+                              {uiText("{{count}} tasks", { count: group.taskCount ?? group.tasks.length })}
+                            </span>
+                          )}
+                          <Badge variant={group.reason ? "outline" : group.hasUnfinished ? "secondary" : "outline"}>
+                            {uiText(group.reason ? skipLabels[group.reason] : group.hasUnfinished ? "Will close & archive" : "Archive directly")}
+                          </Badge>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+              </TabsContent>
+            </Tabs>
           )}
         </div>
 
-        <DialogFooter>
+        {!result && (taskCount > 10000 ? (
+          <p role="alert" className="text-sm text-destructive">{uiText("Select fewer groups to archive up to 10000 tasks at once.")}</p>
+        ) : closeCount > 0 && (
+          <p className="text-sm text-muted-foreground">{uiText("{{closeCount}} groups will close · {{archiveCount}} archive directly", {
+            closeCount, archiveCount: selection.length - closeCount,
+          })}</p>
+        ))}
+        <DialogFooter className="flex-row items-center justify-between sm:justify-between">
+          <Button variant="outline" disabled={pending} onClick={() => changeOpen(false)}>
+            {uiText(result ? "Close" : "Cancel")}
+          </Button>
           {result ? (
-            <>
-              <Button variant="outline" disabled={pending} onClick={() => changeOpen(false)}>{uiText("Close")}</Button>
-              {result.undo && restoredCount === null && <Button disabled={pending}
-                onClick={() => result.undo && undo.mutate(result.undo)}>{uiText("Undo archive")}</Button>}
-            </>
-          ) : preview ? (
-            <>
-              <Button variant="outline" disabled={pending} onClick={() => {
-                setPreview(null);
-                archive.reset();
-              }}>{uiText("Back")}</Button>
-              <Button disabled={pending || previewCount > 10000} onClick={() => archive.mutate(preview)}>
-                {pending ? uiText("Archiving…") : filters.closeUnfinished ? uiText("Close & archive tasks") : uiText("Archive {{count}} tasks", { count: previewCount })}
-              </Button>
-            </>
+            result.undo && restoredCount === null && <Button disabled={pending}
+              onClick={() => result.undo && undo.mutate(result.undo)}>{uiText("Undo archive")}</Button>
           ) : (
-            <>
-              <Button variant="outline" onClick={() => changeOpen(false)}>{uiText("Cancel")}</Button>
-              <Button disabled={selection.length === 0} onClick={() => setPreview(selection)}>
-                {uiText("Review {{count}} groups", { count: selection.length })}
-              </Button>
-            </>
+            <Button disabled={pending || selection.length === 0 || taskCount > 10000} onClick={() => archive.mutate(selection)}>
+              {uiText(pending ? "Archiving…" : closeCount > 0
+                ? "Close & archive ({{groups}} groups · {{tasks}} tasks)"
+                : "Archive selected ({{groups}} groups · {{tasks}} tasks)", { groups: selection.length, tasks: taskCount })}
+            </Button>
           )}
         </DialogFooter>
       </DialogContent>

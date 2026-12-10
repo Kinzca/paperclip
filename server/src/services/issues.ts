@@ -1989,6 +1989,13 @@ function pendingArchiveApprovalCondition(companyId: string) {
         and ${toolActionRequests.status} in ('pending', 'approved', 'executing')))`;
 }
 
+function activeArchiveRecoveryCondition(companyId: string) {
+  return sql<boolean>`exists (select 1 from ${issueRecoveryActions}
+    where ${issueRecoveryActions.companyId} = ${companyId}
+      and ${issueRecoveryActions.sourceIssueId} = ${issues.id}
+      and ${issueRecoveryActions.status} in ('active', 'escalated'))`;
+}
+
 function activeArchiveWorkflowCondition(companyId: string, includeNodes = false) {
   return sql<boolean>`exists (select 1 from ${workflowRuns}
     where ${workflowRuns.companyId} = ${companyId}
@@ -8027,11 +8034,12 @@ export function issueService(db: Db) {
     actor: { actorType: "user" | "system"; actorId: string; authorization?: AuthorizationActor }, publications: ActivityPublication[],
   ) {
     if (ids.length === 0) return [];
-    const unfinished = and(eq(issues.companyId, companyId), inArray(issues.id, ids), isNull(issues.conversationAgentId),
-      notInArray(issues.status, ["done", "cancelled"]));
+    const members = and(eq(issues.companyId, companyId), inArray(issues.id, ids), isNull(issues.conversationAgentId));
+    const unfinished = notInArray(issues.status, ["done", "cancelled"]);
+    const activeRecovery = activeArchiveRecoveryCondition(companyId);
     if (actor.authorization) {
       const access = authorizationService(tx);
-      const candidates = await tx.select().from(issues).where(unfinished);
+      const candidates = await tx.select().from(issues).where(and(members, or(unfinished, activeRecovery)));
       for (const issue of candidates) {
         const scope = {
           issueId: issue.id, projectId: issue.projectId, parentIssueId: issue.parentId,
@@ -8052,14 +8060,17 @@ export function issueService(db: Db) {
         status, updatedAt: now, completedAt: status === "done" ? now : null, cancelledAt: status === "cancelled" ? now : null,
         checkoutRunId: null, executionRunId: null, executionAgentNameKey: null, executionLockedAt: null,
       })
-      .where(unfinished)
+      .where(and(members, unfinished))
       .returning({ id: issues.id });
     const recovery = issueRecoveryActionService(db);
-    for (const { id } of closed) {
+    const recoverySources = await tx.select({ id: issues.id }).from(issues).where(and(members, activeRecovery));
+    for (const { id } of recoverySources) {
       await recovery.resolveActiveForIssue({
         companyId, sourceIssueId: id, status: "resolved", outcome: status === "done" ? "restored" : "cancelled",
         resolutionNote: "Source task closed and archived",
       }, tx);
+    }
+    for (const { id } of closed) {
       await logActivity(tx as unknown as Db, {
         companyId, actorType: actor.actorType, actorId: actor.actorId, action: "issue.updated", entityType: "issue", entityId: id, details: { status },
       }, publications);
@@ -8077,7 +8088,8 @@ export function issueService(db: Db) {
   function bulkArchiveRootFilter(filters: BulkArchiveFilters) {
     return and(isNull(issues.parentId), visibleIssueCondition(),
       filters.status ? eq(issues.status, filters.status)
-        : filters.closeUnfinished ? undefined : inArray(issues.status, ["done", "cancelled"]),
+        : filters.closeUnfinished || filters.scope === "unfinished" ? undefined : inArray(issues.status, ["done", "cancelled"]),
+      filters.originKind ? eq(issues.originKind, filters.originKind) : undefined,
       filters.includeArchived ? undefined : notExists(
         db.select({ id: projects.id }).from(projects).where(and(
           eq(projects.id, issues.projectId), eq(projects.companyId, issues.companyId), isNotNull(projects.archivedAt),
@@ -8093,31 +8105,34 @@ export function issueService(db: Db) {
     userId: string,
     readCondition: SQL,
     scope: SQL,
-    closeUnfinished?: "cancelled",
+    closeUnfinished?: BulkArchiveFilters["closeUnfinished"],
   ) {
+    const activeRecovery = activeArchiveRecoveryCondition(companyId);
+    const terminal = inArray(issues.status, ["done", "cancelled"]);
     return dbOrTx.select({
       id: issues.id,
       parentId: issues.parentId,
       identifier: issues.identifier,
       title: issues.title,
       status: issues.status,
+      hasUnfinished: sql<boolean>`not (${terminal}) or ${activeRecovery}`,
       readable: sql<boolean>`(${readCondition}) and (${visibleIssueCondition()})`,
       visible: inboxVisibleForUserCondition(companyId, userId),
       reason: sql<BulkArchiveGroup["reason"]>`case
         when ${activeArchiveRunCondition(companyId)}
-          or exists (select 1 from ${agentWakeupRequests}
+          or (not ${Boolean(closeUnfinished)} and exists (select 1 from ${agentWakeupRequests}
             where ${agentWakeupRequests.companyId} = ${companyId}
               and ${agentWakeupRequests.status} in ('queued', 'deferred_issue_execution')
-              and ${agentWakeupRequests.payload}->>'issueId' = ${issues.id}::text) then 'active'
+              and ${agentWakeupRequests.payload}->>'issueId' = ${issues.id}::text)) then 'active'
         when ${pendingArchiveApprovalCondition(companyId)} then 'approval'
-        when ${activeArchiveWorkflowCondition(companyId, closeUnfinished === "cancelled")} then 'unfinished'
-        when (not ${closeUnfinished === "cancelled"} or ${issues.status} in ('done', 'cancelled'))
+        when ${activeArchiveWorkflowCondition(companyId, Boolean(closeUnfinished))} then 'unfinished'
+        when (not ${Boolean(closeUnfinished)} or ${issues.conversationAgentId} is not null)
           and exists (select 1 from ${issueRecoveryActions}
           where ${issueRecoveryActions.companyId} = ${companyId}
             and ${issueRecoveryActions.sourceIssueId} = ${issues.id}
             and (${issueRecoveryActions.status} in ('active', 'escalated') or ${executionBlockerPredicate()})) then 'recovery'
-        when ${issues.status} not in ('done', 'cancelled')
-          and (not ${closeUnfinished === "cancelled"} or ${issues.conversationAgentId} is not null) then 'unfinished'
+        when not (${terminal})
+          and (not ${Boolean(closeUnfinished)} or ${issues.conversationAgentId} is not null) then 'unfinished'
         end`,
     }).from(issues).innerJoin(scope, sql`archive_members.id = ${issues.id}`)
       .where(eq(issues.companyId, companyId))
@@ -8130,9 +8145,9 @@ export function issueService(db: Db) {
     userId: string,
     readCondition: SQL,
     scope: SQL,
-    closeUnfinished?: "cancelled",
+    filters: BulkArchiveFilters,
   ): Promise<BulkArchiveGroup[]> {
-    const rows = await readArchiveRows(dbOrTx, companyId, userId, readCondition, scope, closeUnfinished);
+    const rows = await readArchiveRows(dbOrTx, companyId, userId, readCondition, scope, filters.closeUnfinished);
 
     const children = new Map<string, typeof rows>();
     for (const row of rows) {
@@ -8150,11 +8165,20 @@ export function issueService(db: Db) {
         for (const child of children.get(tree[index].id) ?? []) tree.push(child);
       }
       if (!tree.some((task) => task.readable && task.visible)) continue;
-      const reason = tree.some((task) => !task.readable)
-        ? "restricted" : tree.find((task) => task.reason)?.reason ?? null;
-      const tasks = reason ? [] : tree.filter((task) => task.visible)
-        .map(({ id, identifier, title }) => ({ id, identifier, title }));
-      groups.push({ id: root.id, identifier: root.identifier, title: root.title, reason, tasks });
+      const restricted = tree.some((task) => !task.readable);
+      const hasUnfinished = tree.some((task) => task.readable && task.hasUnfinished);
+      if (filters.scope === "closed" && hasUnfinished) continue;
+      if (filters.scope === "unfinished" && !hasUnfinished) continue;
+      const reason = restricted ? "restricted"
+        : tree.some((task) => task.reason === "active") ? "active"
+        : tree.find((task) => task.reason)?.reason ?? null;
+      const visibleTasks = tree.filter((task) => task.visible);
+      const tasks = reason ? [] : visibleTasks.map(({ id, identifier, title }) => ({ id, identifier, title }));
+      groups.push({
+        id: root.id, identifier: root.identifier, title: root.title, reason, tasks,
+        hasUnfinished: visibleTasks.some((task) => task.readable && task.hasUnfinished),
+        taskCount: restricted ? undefined : visibleTasks.length,
+      });
     }
     return groups;
   }
@@ -8965,7 +8989,7 @@ export function issueService(db: Db) {
     listBulkArchiveGroups: (
       companyId: string, userId: string, readCondition: SQL, filters: BulkArchiveFilters,
     ) => listBulkArchiveGroups(db, companyId, userId, readCondition,
-      bulkArchiveScope(companyId, and(readCondition, bulkArchiveRootFilter(filters))!), filters.closeUnfinished),
+      bulkArchiveScope(companyId, and(readCondition, bulkArchiveRootFilter(filters))!), filters),
 
     archiveBulkGroups: (
       companyId: string, userId: string, readCondition: SQL,
@@ -8981,7 +9005,7 @@ export function issueService(db: Db) {
         .innerJoin(scope, sql`archive_members.id = ${issues.id}`)
         .where(eq(issues.companyId, companyId)).orderBy(asc(issues.id)).for("update", { of: issues });
       const lockedIds = new Set(locked.map(({ id }) => id));
-      const groups = new Map((await listBulkArchiveGroups(tx, companyId, userId, readCondition, scope, filters.closeUnfinished))
+      const groups = new Map((await listBulkArchiveGroups(tx, companyId, userId, readCondition, scope, filters))
         .map((group) => [group.id, group]));
       const archivedAt = new Date();
       const archivedGroupIds: string[] = [];

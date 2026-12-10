@@ -9126,5 +9126,22 @@
   "More features": "More features",
   "Toggle contextual drawer": "Toggle contextual drawer",
   "Main navigation": "Main navigation",
-  "Company settings": "Company settings"
+  "Company settings": "Company settings",
+  "Confirm close & archive": "Confirm close & archive",
+  "Archived. Hidden from task list and board.": "Archived. Hidden from task list and board.",
+  "Closed and archived. Hidden from task list and board.": "Closed and archived. Hidden from task list and board.",
+  "Running · protected": "Running · protected",
+  "All cleanable": "All cleanable",
+  "Completed & cancelled": "Completed & cancelled",
+  "Blocked & stalled": "Blocked & stalled",
+  "Routine tasks": "Routine tasks",
+  "Archive scope": "Archive scope",
+  "Select task groups to archive.": "Select task groups to archive.",
+  "Skipped {{count}} groups that changed before archiving.": "Skipped {{count}} groups that changed before archiving.",
+  "Select all eligible ({{count}})": "Select all eligible ({{count}})",
+  "Will close & archive": "Will close & archive",
+  "Archive directly": "Archive directly",
+  "{{closeCount}} groups will close · {{archiveCount}} archive directly": "{{closeCount}} groups will close · {{archiveCount}} archive directly",
+  "Close & archive ({{groups}} groups · {{tasks}} tasks)": "Close & archive ({{groups}} groups · {{tasks}} tasks)",
+  "Archive selected ({{groups}} groups · {{tasks}} tasks)": "Archive selected ({{groups}} groups · {{tasks}} tasks)"
 }

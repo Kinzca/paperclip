@@ -1,5 +1,5 @@
 import { assertIssueModelOverride } from "../services/issue-model-override.js";
-import { createChatThreadSchema } from "@paperclipai/shared";
+import { bulkArchiveFiltersSchema, createChatThreadSchema } from "@paperclipai/shared";
 import { listChatHandoffs } from "../services/chat-completion-delivery.js";
 import { executiveProxyAttentionForIssues } from "../services/issue-recovery-actions.js";
 import { archiveCleanupJobs } from "@paperclipai/db";
@@ -418,12 +418,6 @@ const refreshExternalObjectsSchema = z
     objectIds: z.array(z.string().guid()).max(50).optional(),
   })
   .strict();
-const bulkArchiveFiltersSchema = z.object({
-  projectId: z.union([z.string().uuid(), z.literal("none")]).optional(),
-  status: z.enum(["done", "cancelled"]).optional(),
-  includeArchived: z.boolean().optional(),
-  closeUnfinished: z.literal("cancelled").optional(),
-}).strict();
 const bulkArchiveQuerySchema = bulkArchiveFiltersSchema.extend({
   includeArchived: z.enum(["true", "false"]).transform((value) => value === "true").optional(),
 });
@@ -441,7 +435,7 @@ const confirmArchiveSelectionSchema = z.object({
 }).strict();
 const bulkArchiveBodySchema = z.object({
   filters: bulkArchiveFiltersSchema,
-  closeUnfinished: z.literal("cancelled").optional(),
+  closeUnfinished: bulkArchiveFiltersSchema.shape.closeUnfinished,
   groups: z.array(z.object({
     id: z.string().uuid(),
     taskIds: z.array(z.string().uuid()).min(1).max(10000),
