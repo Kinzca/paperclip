@@ -29,6 +29,7 @@ import {
   unregisterServerAdapter,
   isOverridePaused,
   setOverridePaused,
+  supportsIssueAdapterSwitch,
 } from "../adapters/registry.js";
 import {
   listAdapterPlugins,
@@ -128,6 +129,7 @@ interface AdapterInfo {
   label: string;
   source: "builtin" | "external";
   modelsCount: number;
+  supportsIssueAdapterSwitch: boolean;
   loaded: boolean;
   disabled: boolean;
   capabilities: AdapterCapabilities;
@@ -200,6 +202,7 @@ function buildAdapterInfo(adapter: ServerAdapterModule, externalRecord: AdapterP
     label: adapter.type, // ServerAdapterModule doesn't have a separate "label" field; type serves as label
     source: externalRecord ? "external" : "builtin",
     modelsCount: (adapter.models ?? []).length,
+    supportsIssueAdapterSwitch: supportsIssueAdapterSwitch(adapter.type),
     loaded: true, // If it's in the registry, it's loaded
     disabled: disabledSet.has(adapter.type),
     capabilities: buildAdapterCapabilities(adapter),

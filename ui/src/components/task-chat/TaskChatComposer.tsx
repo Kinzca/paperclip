@@ -132,6 +132,7 @@ interface TaskChatComposerProps {
   /** Mentionable entities for the editor's @-autocomplete. */
   mentions?: MentionOption[];
   enableReassign?: boolean;
+  enableRunSettings?: boolean;
   conversationMode?: boolean;
   reassignOptions?: InlineEntityOption[];
   agentMap?: ReadonlyMap<string, import("../AgentAvatar").AvatarAgent & { icon?: string | null }>;
@@ -391,6 +392,7 @@ export function TaskChatComposer({
   onImageUpload,
   mentions,
   enableReassign = false,
+  enableRunSettings,
   conversationMode = false,
   reassignOptions,
   agentMap,
@@ -639,8 +641,9 @@ export function TaskChatComposer({
     !uncertainSubmission &&
     Boolean(creation || onAttachImage || onImageUpload);
   const showAssignee = Boolean(
-    enableReassign && reassignOptions && reassignOptions.length > 0,
+    !conversationMode && enableReassign && reassignOptions && reassignOptions.length > 0,
   );
+  const showRunSettings = enableRunSettings ?? (showAssignee || conversationMode);
   const assigneeValue = creation ? currentAssigneeValue : pendingAssignee ?? currentAssigneeValue;
   const assigneeLabel =
     reassignOptions?.find((o) => o.id === assigneeValue)?.label ?? "Unassigned";
@@ -1478,13 +1481,15 @@ export function TaskChatComposer({
 
             <div className={cn("ml-auto flex min-w-0 max-w-full items-center gap-2", mobile && !queuedEdit && "flex-1 justify-end")}>
 
-            {showAssignee && !queuedEdit && companyId && modelAgents ? (
+            {showRunSettings && !queuedEdit && companyId && modelAgents && (showAssignee || assigneeValue.startsWith("agent:")) ? (
               <ComposerRunSettingsPicker
                 companyId={companyId}
                 assigneeValue={assigneeValue}
                 currentAssigneeValue={currentAssigneeValue}
                 options={reassignOptions ?? []}
                 agents={modelAgents}
+                allowReassign={showAssignee}
+                allowCrossAdapter={conversationMode}
                 overrides={assigneeAdapterOverrides}
                 settings={runSettings}
                 onSettingsChange={setRunSettings}

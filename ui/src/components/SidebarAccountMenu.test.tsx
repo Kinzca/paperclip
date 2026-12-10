@@ -171,6 +171,10 @@ describe("SidebarAccountMenu", () => {
       const label = trigger.querySelector(".w-0");
       expect(label).not.toBeNull();
       expect(label?.classList.contains("flex-1")).toBe(false);
+      await act(() => (trigger as HTMLButtonElement).click());
+      const popover = document.querySelector('[role="dialog"][data-side]');
+      expect(popover?.getAttribute("data-side")).toBe("right");
+      expect(popover?.getAttribute("data-align")).toBe("end");
     } finally {
       await act(() => root.unmount());
       client.clear();

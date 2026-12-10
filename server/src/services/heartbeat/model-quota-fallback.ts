@@ -21,6 +21,16 @@ const SHARED_ADAPTER_FIELDS = [
   "promptTemplate", "paperclipSkillSync", "timeoutSec", "graceSec",
 ] as const;
 
+export function sharedLocalAdapterConfig(source: Record<string, unknown>, target: string) {
+  const config = Object.fromEntries(SHARED_ADAPTER_FIELDS.filter(key => source[key] !== undefined).map(key => [key, source[key]]));
+  if (target === "codex_local") {
+    config.dangerouslyBypassApprovalsAndSandbox = false;
+    config.extraArgs = ["-c", 'approval_policy="never"', "-c", "sandbox_workspace_write.network_access=false"];
+  }
+  if (target === "antigravity_local") config.permissionMode = "deny-all";
+  return config;
+}
+
 function policy(agent: Agent): AgentModelFallback[] {
   const entries = agent.runtimeConfig?.modelFallbacks;
   return Array.isArray(entries) ? entries : [];
@@ -48,7 +58,7 @@ export function nextModelQuotaFallback(
   if (run.runtimeMode !== "legacy" || run.scopeKind !== "issue" || !run.issueId ||
       agent.runtimeConfig?.aiConnection || agent.adapterType === "paperclip_runner" ||
       run.contextSnapshot?.interactionId || run.contextSnapshot?.goalControlRequestId ||
-      run.contextSnapshot?.externalChat ||
+      run.contextSnapshot?.externalChat || run.contextSnapshot?.issueAdapterOverride ||
       hasConversationContinuationPolicy(run.resultJson)) return undefined;
 
   const current = readModelQuotaFallback(run);
@@ -83,13 +93,8 @@ export function agentForModelQuotaFallback(agent: Agent, fallback: ModelFallback
   // Provider authentication, launch commands and permission flags cannot be
   // interpreted by a different adapter. It gets its own local sign-in.
   const config = crossAdapter
-    ? Object.fromEntries(SHARED_ADAPTER_FIELDS.filter(key => source[key] !== undefined).map(key => [key, source[key]]))
+    ? sharedLocalAdapterConfig(source, fallback.adapterType)
     : { ...source };
-  if (crossAdapter && fallback.adapterType === "codex_local") {
-    config.dangerouslyBypassApprovalsAndSandbox = false;
-    config.extraArgs = ["-c", 'approval_policy="never"', "-c", "sandbox_workspace_write.network_access=false"];
-  }
-  if (crossAdapter && fallback.adapterType === "antigravity_local") config.permissionMode = "deny-all";
   config.model = fallback.model;
   if (fallback.effort) {
     const effortKey = fallback.adapterType === "codex_local" ? "modelReasoningEffort"

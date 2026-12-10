@@ -38,6 +38,7 @@ export interface AdapterInfo {
   label: string;
   source: "builtin" | "external";
   modelsCount: number;
+  supportsIssueAdapterSwitch?: boolean;
   loaded: boolean;
   disabled: boolean;
   capabilities: AdapterCapabilities;

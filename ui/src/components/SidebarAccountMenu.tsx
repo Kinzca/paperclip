@@ -193,8 +193,8 @@ export function SidebarAccountMenu({
             </button>
           </PopoverTrigger>
           <PopoverContent
-            side="top"
-            align="start"
+            side={rail ? "right" : "top"}
+            align={rail ? "end" : "start"}
             sideOffset={10}
             className={cn(rail && "appearance-elevated", "min-h-(--profile-popover-min-height) w-(--profile-popover-width) max-w-(--sz-calc-24) overflow-hidden rounded-xl border-border bg-popover p-0 shadow-(--shadow-profile-popover)")}
           >

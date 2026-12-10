@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 
 import { act, StrictMode, useState, type ReactElement } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { adaptersApi } from "@/api/adapters";
+import { agentsApi } from "@/api/agents";
+import type { Agent } from "@paperclipai/shared";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -295,6 +299,54 @@ function autocompleteOption(matchText: string) {
   expect(option).toBeTruthy();
   return option!;
 }
+
+it.each(["?new=1", "existing"])("sends model choices without agent reassignment in Agent Chat (%s)", async scope => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const inventory = vi.spyOn(adaptersApi, "list").mockResolvedValue([
+    { type: "gemini_local", loaded: true, disabled: false, supportsIssueAdapterSwitch: true },
+  ] as Awaited<ReturnType<typeof adaptersApi.list>>);
+  const catalog = vi.spyOn(agentsApi, "adapterModels").mockImplementation(async (_, type) =>
+    type === "gemini_local" ? [{ id: "gemini-3-pro-preview", label: "Gemini Pro" }] : []);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const onAdd = vi.fn().mockResolvedValue(undefined);
+  const agent = { id: "alice", name: "Alice", adapterType: "codex_local", adapterConfig: { model: "gpt-6.2-astra" }, runtimeConfig: {} } as unknown as Agent;
+  const click = async (label: string) => {
+    const button = [...document.querySelectorAll("button")].find(node =>
+      node.getAttribute("aria-label") === label || node.textContent === label);
+    expect(button).toBeDefined();
+    await act(async () => button!.click());
+  };
+  try {
+    render(<QueryClientProvider client={client}>
+      <TaskChatComposer conversationMode enableReassign currentAssigneeValue="agent:alice" companyId="company"
+        modelAgents={new Map([[agent.id, agent]])} reassignOptions={[{ id: "agent:bob", label: "Bob" }]}
+        draftKey={scope} workMode="standard" onAdd={onAdd} />
+    </QueryClientProvider>);
+    expect(container.querySelector('[aria-label="Select assignee"]')).toBeNull();
+    await click("Select model and effort");
+    expect(document.querySelector('[aria-label="Choose assignee"]')).toBeNull();
+    await click("Choose exact model");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Gemini CLI"));
+    await click("Gemini CLI");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Gemini Pro"));
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="option"][aria-selected="false"]:last-of-type')!.click());
+    expect(container.querySelector('[data-testid="task-chat-composer-model-label"]')?.textContent).toContain("Gemini CLI · Gemini Pro");
+    await click("Reset to agent default");
+    expect(container.querySelector('[data-testid="task-chat-composer-model-label"]')?.textContent).toBe("gpt-6.2-astra");
+    await click("Choose exact model");
+    await click("Gemini CLI");
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(button => button.textContent?.includes("Gemini Pro"))!.click());
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    typeText("First turn");
+    await act(async () => sendButton().click());
+    expect(onAdd.mock.calls[0]?.[5]).toEqual({ adapterType: "gemini_local", model: "gemini-3-pro-preview", effort: null, fast: false });
+  } finally {
+    inventory.mockRestore();
+    catalog.mockRestore();
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});
 
 describe("TaskChatComposer", () => {
   it("keeps creation images inline and prevents submission during their upload", async () => {

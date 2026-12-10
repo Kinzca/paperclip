@@ -44,6 +44,20 @@ describe("composer run settings", () => {
     expect(composerCatalogProvider({ ...agent("opencode_local"), adapterConfig: { model: "openrouter/qwen/qwen3-coder-next" } })).toBe("openrouter");
   });
 
+  it("writes target effort keys, preserves workspace choice and resets the adapter", () => {
+    const original = { adapterConfig: { command: "gemini", model: "gemini-default" }, useProjectWorkspace: true };
+    const selected = { adapterType: "codex_local", model: "gpt-6.2-astra", effort: "high", fast: false };
+    const switched = mergeComposerRunSettings(original, "gemini_local", selected);
+    expect(switched).toEqual({
+      adapterType: "codex_local", adapterConfig: { model: "gpt-6.2-astra", modelReasoningEffort: "high" }, useProjectWorkspace: true,
+    });
+    expect(readComposerRunSettings(switched, "gemini_local")).toEqual(selected);
+    expect(mergeComposerRunSettings(switched, "gemini_local", { model: null, effort: null, fast: false }))
+      .toEqual({ useProjectWorkspace: true });
+    expect(mergeComposerRunSettings({ adapterType: "codex_local" }, "gemini_local", { model: null, effort: null, fast: false }))
+      .toBeNull();
+  });
+
   it("preserves unrelated task overrides while changing or resetting run settings", () => {
     const previous = { adapterConfig: { chrome: true, model: "old", effort: "low" }, useProjectWorkspace: true };
     expect(mergeComposerRunSettings(previous, "claude_local", { model: "claude-opus", effort: "high", fast: false }))

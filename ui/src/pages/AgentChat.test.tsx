@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CHAT_REFERENCE_TYPE } from "@/lib/chatReferences";
 import { issuesApi } from "@/api/issues";
 import { AgentChat } from "./AgentChat";
-const state = vi.hoisted(() => ({ chatId: undefined as string | undefined, search: "", get: vi.fn(), thread: vi.fn(), create: vi.fn(), send: vi.fn(), comments: vi.fn(), navigate: vi.fn(), hasMessages: false }));
+const state = vi.hoisted(() => ({ chatId: undefined as string | undefined, search: "", get: vi.fn(), thread: vi.fn(), create: vi.fn(), send: vi.fn(), update: vi.fn(), comments: vi.fn(), navigate: vi.fn(), hasMessages: false }));
 const agentId = "22222222-2222-4222-8222-222222222222";
 const chatId = "11111111-1111-4111-8111-111111111111";
 vi.mock("@/components/task-side-panel", () => ({ TaskSidePanel: () => null }));
@@ -17,7 +17,7 @@ vi.mock("@/lib/router", () => ({ useParams: () => ({ agentRef: "alice", chatId: 
 vi.mock("@/api/agents", () => ({ agentsApi: { list: async () => [{ id: "22222222-2222-4222-8222-222222222222", companyId: "company", name: "Alice", urlKey: "alice" }] } }));
 vi.mock("@/api/auth", () => ({ authApi: { getSession: async () => ({ user: { id: "user" } }) } }));
 vi.mock("@/api/agentChats", () => ({ agentChatsApi: { get: state.get, getThread: state.thread, createThread: state.create } }));
-vi.mock("@/api/issues", () => ({ issuesApi: { addComment: state.send, listComments: state.comments } }));
+vi.mock("@/api/issues", () => ({ issuesApi: { addComment: state.send, update: state.update, listComments: state.comments } }));
 vi.mock("@/components/ChatHandoffTracker", () => ({ ChatHandoffTracker: ({ chatId, children }: { chatId?: string; children: (controls: ReactNode) => ReactNode }) => children(<div data-tracker={chatId ?? "draft"} />) }));
 vi.mock("./IssueDetail", () => ({
   TaskDetailSurface: ({ conversation }: { conversation: {
@@ -114,4 +114,25 @@ it.each([false, true])("shows the editable topic title only when history exists 
   state.hasMessages = hasMessages;
   await render();
   await vi.waitFor(() => expect(Boolean(host.querySelector('[aria-label="Rename topic"]'))).toBe(hasMessages));
+});
+
+it.each(["blur", "enter", "escape", "unchanged", "empty"])("finishes a header rename by %s", async action => {
+  state.chatId = chatId;
+  state.hasMessages = true;
+  state.update.mockResolvedValue({ id: chatId, title: "Renamed", conversationAgentId: agentId });
+  await render();
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Rename topic"]')!.click());
+  const input = host.querySelector<HTMLInputElement>('[aria-label="Topic title"]')!;
+  input.value = action === "unchanged" ? " Topic " : action === "empty" ? " " : " Renamed ";
+  await act(async () => {
+    if (action === "enter" || action === "escape") {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: action === "enter" ? "Enter" : "Escape", bubbles: true }));
+    }
+    input.blur();
+  });
+  expect(host.querySelector('[aria-label="Topic title"]')).toBeNull();
+  if (action === "blur" || action === "enter") {
+    expect(state.update).toHaveBeenCalledOnce();
+    expect(state.update).toHaveBeenCalledWith(chatId, { title: "Renamed" });
+  } else expect(state.update).not.toHaveBeenCalled();
 });

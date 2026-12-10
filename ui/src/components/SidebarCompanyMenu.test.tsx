@@ -22,6 +22,7 @@ const mockAuthApi = vi.hoisted(() => ({
 const mockNavigate = vi.hoisted(() => vi.fn());
 const mockOpenOnboarding = vi.hoisted(() => vi.fn());
 const mockSetSelectedCompanyId = vi.hoisted(() => vi.fn());
+const railState = vi.hoisted(() => ({ collapsed: false }));
 const mockSetSidebarOpen = vi.hoisted(() => vi.fn());
 const mockLocation = vi.hoisted(() => ({ pathname: "/PAP/dashboard" }));
 const mockSidebarPreferencesApi = vi.hoisted(() => ({
@@ -108,6 +109,7 @@ vi.mock("./CompanyPatternIcon", () => ({
 vi.mock("../context/SidebarContext", () => ({
   useSidebar: () => ({
     isMobile: false,
+    collapsed: railState.collapsed,
     setSidebarOpen: mockSetSidebarOpen,
   }),
 }));
@@ -246,6 +248,25 @@ describe("SidebarCompanyMenu", () => {
     act(() => {
       root.unmount();
     });
+  });
+
+  it("opens the organization switcher to the right of the rail", async () => {
+    railState.collapsed = true;
+    const root = createRoot(container);
+    const client = new QueryClient();
+    try {
+      act(() => root.render(<QueryClientProvider client={client}><SidebarCompanyMenu /></QueryClientProvider>));
+      await flushReact();
+      await openMenu("Open Acme Labs organization switcher");
+      const menu = document.querySelector('[role="menu"][data-side]');
+      expect(menu?.getAttribute("data-side")).toBe("right");
+      expect(menu?.getAttribute("data-align")).toBe("start");
+      expect(menu?.classList.contains("ml-2")).toBe(false);
+    } finally {
+      act(() => root.unmount());
+      client.clear();
+      railState.collapsed = false;
+    }
   });
 
   it("uses company-centric create copy without the chat flag", async () => {

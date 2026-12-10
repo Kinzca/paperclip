@@ -129,7 +129,7 @@ import {
   configuredPaperclipApiBaseUrl,
   createHeartbeatRunPreparation,
 } from "./heartbeat/run-preparation.js";
-import { issueModelOverrideError } from "./issue-model-override.js";
+import { agentForIssueAdapter, effectiveIssueAdapterType, issueModelOverrideError } from "./issue-model-override.js";
 export {
   ConfigurationIncompleteFailure,
   resolveExecutionRunAdapterConfig,
@@ -709,6 +709,7 @@ export { resolveReusableSandboxLifecycle } from "./heartbeat/runtime-selection.j
 export { resolveNativeSandboxLifecycle } from "./heartbeat/runtime-selection.js";
 
 interface ParsedIssueAssigneeAdapterOverrides {
+  adapterType: string | null;
   adapterConfig: Record<string, unknown> | null;
   useProjectWorkspace: boolean | null;
 }
@@ -728,8 +729,10 @@ function parseIssueAssigneeAdapterOverrides(
     typeof parsed.useProjectWorkspace === "boolean"
       ? parsed.useProjectWorkspace
       : null;
-  if (!adapterConfig && useProjectWorkspace === null) return null;
+  const adapterType = readNonEmptyString(parsed.adapterType)?.trim() ?? null;
+  if (!adapterType && !adapterConfig && useProjectWorkspace === null) return null;
   return {
+    adapterType,
     adapterConfig,
     useProjectWorkspace,
   };
@@ -2143,18 +2146,35 @@ export function heartbeatService(
       const quotaFallback = readModelQuotaFallback(run);
       if (quotaFallback) agent = agentForModelQuotaFallback(agent, quotaFallback);
 
-      // The claimed adapter identity is immutable recovery evidence. Do not
-      // execute a newly selected adapter under a previous adapter's claim.
-      const selectedAdapter = claimedAdapterType(run);
-      if (selectedAdapter && selectedAdapter !== agent.adapterType) {
-        throw new Error("Agent adapter changed during startup; start a new turn with the updated agent.");
-      }
-
       const dispatchIssueId = readNonEmptyString(parseObject(run.contextSnapshot).issueId);
+      const dispatchIssue = dispatchIssueId
+        ? await getIssueExecutionContext(run.companyId, dispatchIssueId)
+        : null;
+      const dispatchOverrides = dispatchIssue?.assigneeAgentId === agent.id
+        ? parseIssueAssigneeAdapterOverrides(dispatchIssue.assigneeAdapterOverrides)
+        : null;
+      const adapterType = !quotaFallback
+        ? effectiveIssueAdapterType(agent.adapterType, dispatchOverrides)
+        : agent.adapterType;
+      const crossAdapterOverride = adapterType !== agent.adapterType;
+      if (crossAdapterOverride) {
+        const error = run.runtimeMode === "native"
+          ? "An admitted native run cannot switch to a different adapter"
+          : await issueModelOverrideError(agent, dispatchOverrides);
+        if (error) throw new ConfigurationIncompleteFailure(error, {
+          configurationIncomplete: { reason: "invalid_assignee_model_override", actionUrl: `/issues/${dispatchIssueId}` },
+        });
+      }
+      // The claim is immutable recovery evidence, including across an adapter switch.
+      const selectedAdapter = claimedAdapterType(run);
+      if (selectedAdapter && selectedAdapter !== adapterType) {
+        throw new Error("Agent adapter changed during startup; start a new turn with the updated adapter.");
+      }
+      if (crossAdapterOverride) agent = agentForIssueAdapter(agent, adapterType);
       const resumingAdmittedConversationTurn = !!runOptions.nativeLeaseOwner
         && typeof run.contextSnapshot?.conversationSessionGeneration === "number";
-      if (dispatchIssueId && isConversation(await getIssueExecutionContext(run.companyId, dispatchIssueId))
-        && !resumingAdmittedConversationTurn && !(await instanceSettings.getExperimental()).enableAgentChat) {
+      if (isConversation(dispatchIssue) && !resumingAdmittedConversationTurn
+          && !(await instanceSettings.getExperimental()).enableAgentChat) {
         await setRunStatus(run.id, "cancelled", { finishedAt: new Date(), error: "Agent Chat is disabled", errorCode: "agent_chat_disabled" });
         await setWakeupStatus(run.wakeupRequestId, "cancelled", { finishedAt: new Date() });
         await releaseIssueExecutionAndPromote((await getRun(run.id))!, { suppressImmediateRecovery: true });
@@ -2177,7 +2197,13 @@ export function heartbeatService(
       }
       const runtime = await ensureRuntimeState(agent);
       const context = parseObject(run.contextSnapshot);
-      if (quotaFallback) {
+      delete context.issueAdapterOverride;
+      if (crossAdapterOverride) {
+        context.issueAdapterOverride = true;
+        context.adapterType = agent.adapterType;
+        context.model = readNonEmptyString(dispatchOverrides?.adapterConfig?.model);
+      }
+      if (quotaFallback || crossAdapterOverride) {
         delete context.resumeSessionParams;
         delete context.resumeSessionDisplayId;
         delete context.executionContinuation;
@@ -2384,13 +2410,17 @@ export function heartbeatService(
                   : row;
               })
           : null;
-      let issueAssigneeOverrides =
-        issueContext && issueContext.assigneeAgentId === agent.id
-          ? parseIssueAssigneeAdapterOverrides(
-              issueContext.assigneeAdapterOverrides,
-            )
-          : null;
-      const modelOverrideError = await issueModelOverrideError(agent, issueAssigneeOverrides);
+      const currentIssueOverrides = issueContext?.assigneeAgentId === agent.id
+        ? parseIssueAssigneeAdapterOverrides(issueContext.assigneeAdapterOverrides)
+        : null;
+      // Use the settings selected at startup if a later message changes the adapter.
+      let issueAssigneeOverrides = crossAdapterOverride ||
+          (!quotaFallback && effectiveIssueAdapterType(agent.adapterType, currentIssueOverrides) !== agent.adapterType)
+        ? dispatchOverrides
+        : currentIssueOverrides;
+      const modelOverrideError = crossAdapterOverride ? null : await issueModelOverrideError(
+        agent, issueAssigneeOverrides && { adapterConfig: issueAssigneeOverrides.adapterConfig },
+      );
       if (modelOverrideError) {
         throw new ConfigurationIncompleteFailure(modelOverrideError, {
           configurationIncomplete: {
@@ -3092,9 +3122,12 @@ export function heartbeatService(
         services: { executionWorkspacesSvc, environmentsSvc, instanceSettings, findSharedWorkspaceHolder },
       });
       const crossAdapterQuotaFallback = quotaFallback && quotaFallback.adapterType !== quotaFallback.primaryAdapterType;
-      if (crossAdapterQuotaFallback && (selectedEnvironmentForConfig?.driver ?? "local") !== "local") {
-        throw new ConfigurationIncompleteFailure("A cross-adapter model fallback requires a local execution environment.", {
-          configurationIncomplete: { reason: "model_fallback_requires_local_environment", actionUrl: `/agents/${agent.id}/runtime` },
+      if ((crossAdapterQuotaFallback || crossAdapterOverride) && (selectedEnvironmentForConfig?.driver ?? "local") !== "local") {
+        throw new ConfigurationIncompleteFailure("Cross-adapter model selection requires a local execution environment.", {
+          configurationIncomplete: {
+            reason: crossAdapterOverride ? "issue_adapter_requires_local_environment" : "model_fallback_requires_local_environment",
+            actionUrl: `/agents/${agent.id}/runtime`,
+          },
         });
       }
       const workspaceManagedConfig = buildExecutionWorkspaceAdapterConfig({
@@ -3377,6 +3410,7 @@ export function heartbeatService(
       }
       const configuredModel =
         readConfiguredModelFromAdapterConfig(runtimeConfig);
+      if (crossAdapterOverride) context.model = configuredModel;
       if (context.refreshTools === true && agent.adapterType !== "paperclip_runner") {
         const capability = getServerAdapter(agent.adapterType).supportsToolRefreshOnResume;
         const canRefresh = typeof capability === "function" ? capability(runtimeConfig) : capability === true;

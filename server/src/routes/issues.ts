@@ -1,3 +1,4 @@
+import { assertIssueModelOverride } from "../services/issue-model-override.js";
 import { createChatThreadSchema } from "@paperclipai/shared";
 import { listChatHandoffs } from "../services/chat-completion-delivery.js";
 import { executiveProxyAttentionForIssues } from "../services/issue-recovery-actions.js";
@@ -12442,6 +12443,7 @@ export function issueRoutes(
         req,
         collectIssueWorkspaceCommandPaths(req.body),
       );
+      if (req.body.assigneeAdapterOverrides?.adapterType?.trim()) assertBoard(req);
       const sanitizedBody = await sanitizeIssueCreateAttribution(
         db,
         req,
@@ -13904,6 +13906,12 @@ export function issueRoutes(
         throw conflict("The assigned worker is active. Coordinate release before parking or cancelling its task.", {
           code: "active_task_owner_release_required",
         });
+      }
+      if (req.body.assigneeAdapterOverrides?.adapterType?.trim()) assertBoard(req);
+      if (req.body.assigneeAdapterOverrides !== undefined && existing.conversationAgentId &&
+          (req.body.assigneeAdapterOverrides?.adapterType?.trim() || readNonEmptyString(existing.assigneeAdapterOverrides?.adapterType)) &&
+          (req.actor.type !== "board" || req.actor.userId !== existing.conversationUserId)) {
+        throw forbidden("Only the conversation owner can change its run settings");
       }
       if (req.body.comment && !(await assertBoardCommentNotPaused(req, res, existing))) return;
       const issueMutationAuthorizationReason =
@@ -18506,18 +18514,35 @@ export function issueRoutes(
         if (req.actor.userId !== issue.conversationUserId) throw forbidden("Only the conversation owner can send messages or start a new session");
         if (!req.body.clientRequestId) throw unprocessable("Chat messages require a clientRequestId for safe retries");
         if (!(await assertAgentIssueCommentAllowed(req, res, issue))) return;
-        if (req.body.body.trim() !== "/new" && !(await assertBoardCommentNotPaused(req, res, issue))) return;
+        if ((req.body.body.trim() !== "/new" || req.body.assigneeAdapterOverrides !== undefined) &&
+            !(await assertBoardCommentNotPaused(req, res, issue))) return;
         const actor = getActorInfo(req);
         const userId = req.actor.userId;
         const publications: ActivityPublication[] = [];
         const comment = await db.transaction(async (tx) => {
-          await tx.select({ id: issueRows.id }).from(issueRows).where(and(
+          const [lockedIssue] = await tx.select({
+            assigneeAgentId: issueRows.assigneeAgentId,
+            conversationUserId: issueRows.conversationUserId,
+          }).from(issueRows).where(and(
             eq(issueRows.id, issue.id), eq(issueRows.companyId, issue.companyId),
           )).for("update");
+          if (lockedIssue?.conversationUserId !== userId) throw forbidden("Conversation owner access required");
           const [existing] = await tx.select({ id: issueComments.id }).from(issueComments).where(and(
             eq(issueComments.issueId, issue.id), eq(issueComments.authorUserId, userId),
             eq(issueComments.clientRequestId, req.body.clientRequestId),
           ));
+          if (!existing && req.body.assigneeAdapterOverrides !== undefined) {
+            await assertIssueModelOverride(tx, issue.companyId, lockedIssue.assigneeAgentId, req.body.assigneeAdapterOverrides);
+            await tx.update(issueRows).set({
+              assigneeAdapterOverrides: req.body.assigneeAdapterOverrides,
+              updatedAt: new Date(),
+            }).where(and(eq(issueRows.id, issue.id), eq(issueRows.companyId, issue.companyId)));
+            await logActivity(tx as unknown as Db, {
+              companyId: issue.companyId, actorType: actor.actorType, actorId: actor.actorId,
+              action: "issue.updated", entityType: "issue", entityId: issue.id,
+              details: { changedFields: ["assigneeAdapterOverrides"] },
+            }, publications);
+          }
           const saved = await svc.addComment(issue.id, req.body.body, { userId }, {
             clientRequestId: req.body.clientRequestId, authorType: "user", attachmentIds: req.body.attachmentIds,
           }, tx);
@@ -18535,6 +18560,9 @@ export function issueRoutes(
         await deliverConversationComments(db, issue, heartbeat.wakeup);
         res.status(201).json(comment);
         return;
+      }
+      if (req.body.assigneeAdapterOverrides !== undefined) {
+        throw unprocessable("Comment run settings require an Agent Chat conversation");
       }
       if (req.actor.type === "agent" && req.body.onBehalfOfUserId != null) {
         await auditAgentIssueCommentAttributionSpoof({

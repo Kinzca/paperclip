@@ -7,12 +7,13 @@ import { AppearanceProvider } from "@/context/AppearanceContext";
 import { APPEARANCE_STORAGE_KEY } from "@/lib/appearance";
 import { CHAT_REFERENCE_TYPE } from "@/lib/chatReferences";
 import { AgentConversationsSidebar } from "./AgentConversationsSidebar";
+const longAgentName = "首席评审与风控官 (Validator & CEO with a long name)";
 const state = vi.hoisted(() => ({ pathname: "/A/chats/alice", search: "", navigate: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), restore: vi.fn(), toggleChatSidebar: vi.fn() }));
 vi.mock("@/context/CompanyContext", () => ({ useCompany: () => ({ selectedCompany: { interactionResolverGovernance: { executiveProxy: { enabled: true, proxyAgentId: "alice" } } } }) }));
 vi.mock("@/context/SidebarContext", () => ({ useSidebar: () => ({ isMobile: false, toggleChatSidebar: state.toggleChatSidebar }) }));
 vi.mock("@/lib/router", () => ({ useLocation: () => ({ pathname: state.pathname, search: state.search }), useNavigate: () => state.navigate }));
 vi.mock("@/hooks/useResourceMemberships", () => ({ useResourceMemberships: () => ({ isSuccess: false }), resourceMembershipState: () => "joined" }));
-vi.mock("@/hooks/useAgentChatNavigation", () => ({ useAgentChatNavigation: () => ({ companyId: "company-a", userId: "user-a", agents: { data: ["alice", "bob"].map(id => ({ id, name: id, urlKey: id, role: "general", status: "idle" })) }, chats: { data: ["one", "two", "old"].map(id => ({ id, title: id, conversationAgentId: "alice", updatedAt: "2026-12-09", archivedAt: id === "old" ? "2026-12-01" : null })) } }) }));
+vi.mock("@/hooks/useAgentChatNavigation", () => ({ useAgentChatNavigation: () => ({ companyId: "company-a", userId: "user-a", agents: { data: ["alice", "bob"].map(id => ({ id, name: id === "alice" ? longAgentName : id, urlKey: id, role: "general", status: "idle" })) }, chats: { data: ["one", "two", "old"].map(id => ({ id, title: id, conversationAgentId: "alice", updatedAt: "2026-12-09", archivedAt: id === "old" ? "2026-12-01" : null })) } }) }));
 vi.mock("@/api/agentChats", () => ({ agentChatsApi: { createThread: state.create } }));
 vi.mock("@/api/issues", () => ({ issuesApi: { update: state.update, archiveFromInbox: state.archive, unarchiveFromInbox: state.restore } }));
 let root: Root; let container: HTMLDivElement; let client: QueryClient;
@@ -29,31 +30,50 @@ it("opens an unpersisted new-chat draft and clears the active row", async () => 
   expect(state.navigate).toHaveBeenCalledWith("/chats/alice?new=1");
 });
 
-it("shows archives in a collapsed section without a header toggle", async () => {
-  expect(container.querySelector('[aria-label="Show archived topics"]')).toBeNull();
-  const details = container.querySelector("details")!;
-  expect(details.open).toBe(false);
-  expect(details.querySelector("summary")?.textContent).toBe("Archived (1)");
-  details.open = true;
-  await click("Restore topic");
-  expect(state.restore).toHaveBeenCalledWith("old");
-  details.open = false;
+it("truncates the agent switcher and keeps archived topics out of the sidebar", async () => {
   state.pathname = "/A/chats/alice/old";
   await act(async () => root.render(<QueryClientProvider client={client}><AgentConversationsSidebar /></QueryClientProvider>));
-  expect(container.querySelector("details")?.open).toBe(true);
-  state.pathname = "/A/chats/bob";
-  await act(async () => root.render(<QueryClientProvider client={client}><AgentConversationsSidebar /></QueryClientProvider>));
+  const switcher = container.querySelector('button[aria-expanded][title]');
+  expect(switcher?.getAttribute("title")).toBe(longAgentName);
+  expect(switcher?.classList.contains("overflow-hidden")).toBe(true);
+  expect(switcher?.querySelector(".truncate")?.textContent).toBe(longAgentName);
   expect(container.querySelector("details")).toBeNull();
+  expect(container.textContent).not.toContain("Archived");
+  expect(container.querySelector('[aria-current="page"]')).toBeNull();
+  expect([...container.querySelectorAll('[title="Double-click to rename"]')].map(row => row.textContent)).toEqual(["one", "two"]);
 });
 
-it("renames by double click while a single click navigates", async () => {
+it.each(["blur", "save", "enter", "escape", "unchanged"])("finishes a double-click rename by %s", async (action) => {
   await click("one");
   expect(state.navigate).toHaveBeenCalledWith("/chats/alice/one");
   const title = container.querySelector('[title="Double-click to rename"]')!;
   await act(async () => title.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
-  expect(document.activeElement?.getAttribute("aria-label")).toBe("Topic title");
-  await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-  expect(state.update).toHaveBeenCalledWith("one", { title: "one" });
+  const input = document.activeElement as HTMLInputElement;
+  expect(input.getAttribute("aria-label")).toBe("Topic title");
+  await act(async () => {
+    if (action !== "unchanged") {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "  Renamed  ");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+  await act(async () => {
+    if (action === "save") {
+      const button = container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+      button.focus();
+      button.click();
+    } else {
+      if (action === "escape" || action === "enter") {
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: action === "escape" ? "Escape" : "Enter", bubbles: true }));
+      }
+      input.blur();
+    }
+  });
+  expect(container.querySelector("form")).toBeNull();
+  if (action === "escape" || action === "unchanged") expect(state.update).not.toHaveBeenCalled();
+  else {
+    expect(state.update).toHaveBeenCalledOnce();
+    expect(state.update).toHaveBeenCalledWith("one", { title: "Renamed" });
+  }
   await click("Archive topic");
   expect(state.archive).toHaveBeenCalledWith("one");
 });
@@ -85,7 +105,7 @@ it("drags a chat reference and plain-text fallback", async () => {
 });
 
 it("searches all colleagues while their group remains folded", async () => {
-  await click("alice");
+  await click(longAgentName);
   const input = container.querySelector<HTMLInputElement>('[aria-label="Find an agent"]')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "bob");

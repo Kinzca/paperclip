@@ -53,7 +53,7 @@ function AgentChatWorkspace({ agentRef, chatId, draft, companyId: selectedCompan
 
   const [messageChatId, setMessageChatId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [title, setTitle] = useState("");
+  const titleEditFinished = useRef(false);
   const [titleError, setTitleError] = useState<string | null>(null);
   const { enabled, loaded } = useAgentChatEnabled();
   const client = useQueryClient();
@@ -97,6 +97,7 @@ function AgentChatWorkspace({ agentRef, chatId, draft, companyId: selectedCompan
     if (!body?.trim()) throw new Error(uiText("Send a message before attaching files."));
     const title = body.trim().replace(/\s+/g, " ").slice(0, 80).trim();
     creating.current ??= agentChatsApi.createThread(selectedCompanyId, agent.id, { title }).then(issue => {
+      client.setQueryData(queryKeys.issues.detail(issue.id), issue);
       client.setQueryData<string[]>(queryKeys.agentChats.pending(selectedCompanyId, userId),
         current => [...(current ?? []), issue.id]);
       return issue;
@@ -129,6 +130,20 @@ function AgentChatWorkspace({ agentRef, chatId, draft, companyId: selectedCompan
     client.setQueryData<string[]>(pendingKey, current => current?.filter(id => id !== issue.id));
     void client.invalidateQueries({ queryKey: listKey });
     if (mounted.current) navigate(`/chats/${encodeURIComponent(agentRouteRef(agent))}/${issue.id}`, { replace: true });
+  }
+  async function finishTitleEdit(value: string | null) {
+    if (titleEditFinished.current) return;
+    titleEditFinished.current = true;
+    setEditing(false);
+    const title = value?.trim();
+    if (!chat.data || !title || title === chat.data.title) return;
+    try {
+      const updated = await issuesApi.update(chat.data.id, { title });
+      client.setQueryData(chatKey, updated);
+      await client.invalidateQueries({ queryKey: queryKeys.agentChats.list(selectedCompanyId, userId) });
+    } catch (error) {
+      setTitleError((error as Error).message);
+    }
   }
   function acceptsReference(event: DragEvent) {
     return event.dataTransfer.types.includes(CHAT_REFERENCE_TYPE);
@@ -194,12 +209,19 @@ function AgentChatWorkspace({ agentRef, chatId, draft, companyId: selectedCompan
           <div className="chat-conversation-header flex h-14 shrink-0 items-center gap-2 px-4">
             {chat.data && messageChatId === chat.data.id && <div className="flex min-w-0 items-center gap-2">
               <Folder className="size-4 shrink-0 text-muted-foreground" />
-              {editing ? <Input autoFocus aria-label={uiText("Topic title")} defaultValue={title} onChange={event => setTitle(event.target.value)} onKeyDown={async event => {
-                if (event.key === "Escape") setEditing(false);
-                if (event.key === "Enter" && title.trim() && chat.data) {
-                  try { const updated = await issuesApi.update(chat.data.id, { title: title.trim() }); client.setQueryData(chatKey, updated); await client.invalidateQueries({ queryKey: queryKeys.agentChats.list(selectedCompanyId, userId) }); setEditing(false); setTitleError(null); } catch (error) { setTitleError((error as Error).message); }
-                }
-              }} /> : <button type="button" disabled={!chat.data} aria-label={uiText("Rename topic")} onClick={() => { setTitle(chat.data?.title ?? ""); setEditing(true); }} className="truncate text-sm font-medium">{chat.data?.title ?? uiText("New topic")}</button>}
+              {editing ? <Input autoFocus aria-label={uiText("Topic title")} defaultValue={chat.data.title}
+                onBlur={event => { void finishTitleEdit(event.currentTarget.value); }}
+                onKeyDown={event => {
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key === "Escape" || event.key === "Enter") {
+                    event.preventDefault();
+                    void finishTitleEdit(event.key === "Escape" ? null : event.currentTarget.value);
+                  }
+                }} /> : <button type="button" aria-label={uiText("Rename topic")} onClick={() => {
+                  titleEditFinished.current = false;
+                  setTitleError(null);
+                  setEditing(true);
+                }} className="truncate text-sm font-medium">{chat.data.title}</button>}
             </div>}
             {titleError && <p role="alert" className="text-sm text-destructive">{titleError}</p>}
             {controls}

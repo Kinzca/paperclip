@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   agents,
+  agentTaskSessions,
+  issues,
   agentWakeupRequests,
   companies,
   createDb,
@@ -13,7 +15,7 @@ import {
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
 import { heartbeatService } from "../services/heartbeat.ts";
-import { runningProcesses } from "../adapters/index.ts";
+import { getServerAdapter, runningProcesses } from "../adapters/index.ts";
 
 const mockAdapterExecute = vi.hoisted(() =>
   vi.fn(async () => ({
@@ -176,6 +178,42 @@ describeEmbeddedPostgres("heartbeat queued-run claim isolation", () => {
       .where(sql`${heartbeatRuns.id} = ${runId}`)
       .then((rows) => rows[0] ?? null);
   }
+
+  it("dispatches the issue adapter and leaves the original adapter session untouched", async () => {
+    const { companyId, agentId } = await insertAgent();
+    await db.update(agents).set({
+      adapterConfig: { model: "gpt-6.2-astra", command: "codex", modelReasoningEffort: "high" },
+    }).where(eq(agents.id, agentId));
+    const [issue] = await db.insert(issues).values({
+      companyId, assigneeAgentId: agentId, title: "Switched model", status: "todo", responsibleUserId: "board-user",
+      assigneeAdapterOverrides: { adapterType: "gemini_local", adapterConfig: { model: "gemini-3-pro-preview" } },
+    }).returning();
+    await db.insert(agentTaskSessions).values({
+      companyId, agentId, taskKey: issue!.id, adapterType: "codex_local",
+      sessionDisplayId: "codex-original", sessionParamsJson: { sessionId: "codex-original" },
+    });
+    const { runId } = await insertClaimableRun(companyId, agentId);
+    await db.update(heartbeatRuns).set({
+      issueId: issue!.id, scopeKind: "issue", contextSnapshot: { issueId: issue!.id, taskId: issue!.id },
+    }).where(eq(heartbeatRuns.id, runId));
+    await heartbeat.resumeQueuedRuns();
+    await heartbeat.drainActiveRunExecutions();
+
+    expect(getServerAdapter).toHaveBeenCalledWith("gemini_local");
+    const [run] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, runId));
+    expect(run).toMatchObject({
+      status: "succeeded",
+      runnerProfileJson: { adapterDispatch: { adapterType: "gemini_local" } },
+      contextSnapshot: { adapterType: "gemini_local", model: "gemini-3-pro-preview" },
+      sessionIdBefore: null,
+    });
+    expect(mockAdapterExecute).toHaveBeenCalledWith(expect.objectContaining({
+      agent: expect.objectContaining({ adapterType: "gemini_local" }),
+      config: expect.objectContaining({ model: "gemini-3-pro-preview" }),
+    }));
+    const sessions = await db.select().from(agentTaskSessions).where(eq(agentTaskSessions.taskKey, issue!.id));
+    expect(sessions.find(session => session.adapterType === "codex_local")?.sessionDisplayId).toBe("codex-original");
+  });
 
   it("cancels a queued run whose claim is rejected instead of failing recovery", async () => {
     const { companyId, agentId } = await insertAgent();

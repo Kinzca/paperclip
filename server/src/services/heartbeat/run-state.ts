@@ -1478,6 +1478,7 @@ export function createHeartbeatRunState(db: Db) {
     if (!resumeRun) return null;
 
     const resumeContext = parseObject(resumeRun.contextSnapshot);
+    if (resumeContext.issueAdapterOverride === true && resumeContext.adapterType !== agent.adapterType) return null;
     const resumeTaskKey = deriveTaskKey(resumeContext, null) ?? taskKey;
     const resumeTaskSession = resumeTaskKey
       ? await getTaskSession(

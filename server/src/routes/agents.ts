@@ -1,3 +1,4 @@
+import { listAntigravityModels } from "../adapters/antigravity-local.js";
 import { executiveProxyAttentionForIssues } from "../services/issue-recovery-actions.js";
 import { resolveRunTimeoutExtensionDirect } from "../services/run-timeout-extension.js";
 import { cancellationRequestId } from "../services/native-runtime/native-cancellation-request.js";
@@ -3004,6 +3005,11 @@ export function agentRoutes(
     }
     if (type === "paperclip_runner" && provider && !isPaperclipRunnerProvider(provider)) {
       throw unprocessable("Unknown Paperclip Runner provider");
+    }
+    if (type === "antigravity_local") {
+      assertBoard(req);
+      res.json(await listAntigravityModels(companyId));
+      return;
     }
     const modelAdapterType = type === "paperclip_runner"
       ? provider === "acpx" || provider === "claude_managed" ? "claude_local"

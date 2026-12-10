@@ -1,3 +1,4 @@
+import { effectiveIssueAdapterType } from "../issue-model-override.js";
 import { issueRecoveryActionService, loadExecutiveProxyContext, executiveProxyIssueStopped } from "../issue-recovery-actions.js";
 import { readModelQuotaFallback } from "./model-quota-fallback.js";
 import { isPendingInteractionWakeContext, isVerifiedPendingInteractionWake } from "../pending-interaction-wake.js";
@@ -990,7 +991,9 @@ export function createHeartbeatQueue(db: Db, dependencies: HeartbeatQueueDepende
     }
 
     const quotaFallback = readModelQuotaFallback(run);
-    const adapterTypeForClaim = quotaFallback?.adapterType ?? agent.adapterType;
+    const defaultClaimAdapter = quotaFallback?.adapterType ?? agent.adapterType;
+    const adapterDispatch = (adapterType: string) =>
+      sql`(case when jsonb_typeof(${heartbeatRuns.runnerProfileJson}) = 'object' then ${heartbeatRuns.runnerProfileJson} else '{}'::jsonb end) || ${JSON.stringify({ adapterDispatch: { adapterType } })}::jsonb`;
     const context = parseObject(run.contextSnapshot);
     const budgetBlock = await budgets.getInvocationBlock(
       run.companyId,
@@ -1147,6 +1150,7 @@ export function createHeartbeatQueue(db: Db, dependencies: HeartbeatQueueDepende
     async function lockIssueExecutionClaim(tx: Db) {
       const [owner] = issueId ? await tx.select({
         assigneeAgentId: issues.assigneeAgentId,
+        assigneeAdapterOverrides: issues.assigneeAdapterOverrides,
         executionRunId: issues.executionRunId,
         checkoutRunId: issues.checkoutRunId,
       }).from(issues).where(and(
@@ -1156,13 +1160,13 @@ export function createHeartbeatQueue(db: Db, dependencies: HeartbeatQueueDepende
         context.wakeReason !== "source_scoped_recovery_action" && !isPendingInteractionWakeContext(context);
       if (ownsIssue && ["native_safe_replacement", "native_provider_overloaded"].includes(run.scheduledRetryReason ?? "") &&
           owner.checkoutRunId && owner.checkoutRunId !== run.id) {
-        return { ownsIssue, blocked: true };
+        return { ownsIssue, blocked: true as const };
       }
       if (run.scheduledRetryReason === "native_provider_overloaded" && owner?.executionRunId &&
           owner.executionRunId !== run.id && owner.executionRunId !== run.retryOfRunId) {
-        return { ownsIssue, blocked: true };
+        return { ownsIssue, blocked: true as const };
       }
-      if (quotaFallback && !ownsIssue) return { ownsIssue, blocked: true };
+      if (quotaFallback && !ownsIssue) return { ownsIssue, blocked: true as const };
       const previousRunId = quotaFallback || run.scheduledRetryReason === "native_provider_overloaded"
         ? run.retryOfRunId : ownsIssue ? owner?.executionRunId : null;
       if (previousRunId && previousRunId !== run.id) {
@@ -1175,7 +1179,7 @@ export function createHeartbeatQueue(db: Db, dependencies: HeartbeatQueueDepende
         // another controller. Local absence alone is not a release receipt.
         if (!isHeartbeatRunTerminalStatus(previous?.status) ||
             liveRunExecutions.has(previousRunId)) {
-          return { ownsIssue, blocked: true };
+          return { ownsIssue, blocked: true as const };
         }
         const [pendingLease] = await tx.select({ id: environmentLeases.id })
           .from(environmentLeases).where(and(
@@ -1198,10 +1202,13 @@ export function createHeartbeatQueue(db: Db, dependencies: HeartbeatQueueDepende
         ));
         if (pendingLease || (finalization && (finalization.leaseOwner ||
             !["committed", "applied", "terminal_failure"].includes(finalization.phase)))) {
-          return { ownsIssue, blocked: true };
+          return { ownsIssue, blocked: true as const };
         }
       }
-      return { ownsIssue, blocked: false };
+      const adapterType = !quotaFallback && run.runtimeMode === "legacy" && owner?.assigneeAgentId === run.agentId
+        ? effectiveIssueAdapterType(agent.adapterType, owner.assigneeAdapterOverrides)
+        : defaultClaimAdapter;
+      return { ownsIssue, blocked: false as const, adapterType };
     }
     async function bindClaimedIssueExecution(tx: Db, ownsIssue: boolean, claimedRun: typeof heartbeatRuns.$inferSelect | null | undefined) {
       if (!claimedRun || !issueId || !ownsIssue) return;
@@ -1371,7 +1378,7 @@ export function createHeartbeatQueue(db: Db, dependencies: HeartbeatQueueDepende
                   .update(heartbeatRuns)
                   .set({
                     status: "running",
-                    runnerProfileJson: sql`(case when jsonb_typeof(${heartbeatRuns.runnerProfileJson}) = 'object' then ${heartbeatRuns.runnerProfileJson} else '{}'::jsonb end) || ${JSON.stringify({ adapterDispatch: { adapterType: adapterTypeForClaim } })}::jsonb`,
+                    runnerProfileJson: adapterDispatch(issueClaim.adapterType),
                     ...legacyControllerClaim(run.runtimeMode),
                     responsibleUserId,
                     startedAt: lockedRun.startedAt ?? claimedAt,
@@ -1470,7 +1477,7 @@ export function createHeartbeatQueue(db: Db, dependencies: HeartbeatQueueDepende
                 .update(heartbeatRuns)
                 .set({
                   status: "running",
-                  runnerProfileJson: sql`(case when jsonb_typeof(${heartbeatRuns.runnerProfileJson}) = 'object' then ${heartbeatRuns.runnerProfileJson} else '{}'::jsonb end) || ${JSON.stringify({ adapterDispatch: { adapterType: adapterTypeForClaim } })}::jsonb`,
+                  runnerProfileJson: adapterDispatch(issueClaim.adapterType),
                     ...legacyControllerClaim(run.runtimeMode),
                   responsibleUserId,
                   startedAt: lockedRun.startedAt ?? claimedAt,
@@ -1537,7 +1544,7 @@ export function createHeartbeatQueue(db: Db, dependencies: HeartbeatQueueDepende
       : await withChatControlRecoveryGate(run, "claim", async (tx) => {
           const claimValues = {
             status: "running",
-            runnerProfileJson: sql`(case when jsonb_typeof(${heartbeatRuns.runnerProfileJson}) = 'object' then ${heartbeatRuns.runnerProfileJson} else '{}'::jsonb end) || ${JSON.stringify({ adapterDispatch: { adapterType: adapterTypeForClaim } })}::jsonb`,
+            runnerProfileJson: adapterDispatch(defaultClaimAdapter),
             ...legacyControllerClaim(run.runtimeMode),
             responsibleUserId,
             startedAt: run.startedAt ?? claimedAt,
@@ -1556,7 +1563,7 @@ export function createHeartbeatQueue(db: Db, dependencies: HeartbeatQueueDepende
           return tx.transaction(async (claimTx) => {
             const issueClaim = await lockIssueExecutionClaim(claimTx as unknown as Db);
             if (issueClaim.blocked) return null;
-            const claimedRun = await claimTx.update(heartbeatRuns).set(claimValues).where(and(
+            const claimedRun = await claimTx.update(heartbeatRuns).set({ ...claimValues, runnerProfileJson: adapterDispatch(issueClaim.adapterType) }).where(and(
               eq(heartbeatRuns.id, run.id), eq(heartbeatRuns.status, "queued"),
             )).returning().then((rows) => rows[0] ?? null);
             await bindClaimedIssueExecution(claimTx as unknown as Db, issueClaim.ownsIssue, claimedRun);
@@ -2158,8 +2165,9 @@ export function createHeartbeatQueue(db: Db, dependencies: HeartbeatQueueDepende
     // Mentions only annotate comments. Ignore legacy callers before creating
     // a run or deferred request; assignment and review have their own wakes.
     if (reason === "issue_comment_mentioned" || enrichedContextSnapshot.wakeReason === "issue_comment_mentioned") return null;
-    if (issueId) {
-      const conversation = await getIssueExecutionContext(agent.companyId, issueId);
+    const wakeIssue = issueId ? await getIssueExecutionContext(agent.companyId, issueId) : null;
+    if (wakeIssue) {
+      const conversation = wakeIssue;
       if (reason === "issue_children_completed" && conversation?.originKind === "onboarding_first_task") enrichedContextSnapshot.onboardingCompletion = true;
       if (isConversation(conversation)) {
         if (opts.manualUserWake && conversation!.conversationUserId !== opts.requestedByActorId) {
@@ -2402,11 +2410,13 @@ export function createHeartbeatQueue(db: Db, dependencies: HeartbeatQueueDepende
       return null;
     }
 
-    const explicitResumeSession = await resolveExplicitResumeSessionOverride(
-      agent,
-      payload,
-      taskKey,
-    );
+    const sessionAdapterType = wakeIssue?.assigneeAgentId === agent.id
+      ? effectiveIssueAdapterType(agent.adapterType, wakeIssue.assigneeAdapterOverrides)
+      : agent.adapterType;
+    const sessionAgent = sessionAdapterType === agent.adapterType ? agent : { ...agent, adapterType: sessionAdapterType };
+    const explicitResumeSession = sessionAgent === agent
+      ? await resolveExplicitResumeSessionOverride(agent, payload, taskKey)
+      : null;
     if (explicitResumeSession) {
       enrichedContextSnapshot.resumeFromRunId =
         explicitResumeSession.resumeFromRunId;
@@ -2438,14 +2448,14 @@ export function createHeartbeatQueue(db: Db, dependencies: HeartbeatQueueDepende
       readNonEmptyString(enrichedContextSnapshot.taskKey) ?? taskKey;
     const sessionBefore =
       explicitResumeSession?.sessionDisplayId ??
-      (await resolveSessionBeforeForWakeup(agent, effectiveTaskKey));
+      (await resolveSessionBeforeForWakeup(sessionAgent, effectiveTaskKey));
     let hasResolvablePriorSessionWorkspace: boolean | null = null;
     const resolveHasResolvablePriorSessionWorkspace = async () => {
       if (hasResolvablePriorSessionWorkspace !== null)
         return hasResolvablePriorSessionWorkspace;
       hasResolvablePriorSessionWorkspace = issueId
         ? await hasResolvablePriorSessionWorkspaceForWake({
-            agent,
+            agent: sessionAgent,
             contextSnapshot: enrichedContextSnapshot,
             taskKey: effectiveTaskKey,
             explicitResumeSession,

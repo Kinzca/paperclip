@@ -6,6 +6,7 @@ import { DEFAULT_KIMI_LOCAL_MODEL, modelSupportsEffort, KIMI_SUPPORTED_EFFORTS }
 import { aiConnectionBindingSchema, aiRuntimeConnectionBindingSchema, type Agent, type IssueAssigneeAdapterOverrides } from "@paperclipai/shared";
 
 export interface ComposerRunSettings {
+  adapterType?: string | null;
   model: string | null;
   effort: string | null;
   fast: boolean;
@@ -19,7 +20,7 @@ export const EFFORT_LABELS: Record<string, string> = {
 
 const MODEL_ADAPTERS = new Set([
   "claude_local", "codex_local", "opencode_local", "pi_local", "kimi_local",
-  "gemini_local", "cursor", "cursor_cloud", "grok_local", "hermes_local", "paperclip_runner",
+  "gemini_local", "antigravity_local", "cursor", "cursor_cloud", "grok_local", "hermes_local", "paperclip_runner",
 ]);
 
 export function supportsComposerModel(agent: Agent | undefined): boolean {
@@ -84,10 +85,13 @@ export function composerFastAvailable(agent: Agent | undefined, model: string): 
 
 export function readComposerRunSettings(overrides: IssueAssigneeAdapterOverrides | null | undefined, adapterType: string | undefined): ComposerRunSettings {
   const config = overrides?.adapterConfig ?? {};
+  const overrideAdapter = overrides?.adapterType?.trim();
+  adapterType = overrideAdapter || adapterType;
   const effortKey = composerEffortKey(adapterType);
   const effortValue = effortKey && (config[effortKey]
     ?? (adapterType === "codex_local" || adapterType === "paperclip_runner" ? config.reasoningEffort ?? config.effort : undefined));
   return {
+    ...(overrideAdapter ? { adapterType: overrideAdapter } : {}),
     model: typeof config.model === "string" ? config.model : null,
     effort: typeof effortValue === "string" ? effortValue : null,
     fast: adapterType === "codex_local" && config.fastMode === true,
@@ -109,7 +113,10 @@ export function mergeComposerRunSettings(
   settings: ComposerRunSettings,
   reassigned = false,
 ): IssueAssigneeAdapterOverrides | null {
-  const config = { ...(reassigned ? {} : previous?.adapterConfig) };
+  const targetAdapterType = settings.adapterType?.trim() || adapterType;
+  const previousAdapterType = previous?.adapterType?.trim() || adapterType;
+  const config = { ...(reassigned || targetAdapterType !== previousAdapterType ? {} : previous?.adapterConfig) };
+  const adapterOverride = targetAdapterType !== adapterType ? targetAdapterType : undefined;
   delete config.model;
   delete config.modelReasoningEffort;
   delete config.reasoningEffort;
@@ -118,11 +125,11 @@ export function mergeComposerRunSettings(
   delete config.variant;
   delete config.fastMode;
   if (settings.model) config.model = settings.model;
-  const effortKey = composerEffortKey(adapterType);
+  const effortKey = composerEffortKey(targetAdapterType);
   if (settings.effort && effortKey) config[effortKey] = settings.effort;
-  if (settings.fast && adapterType === "codex_local") config.fastMode = true;
+  if (settings.fast && targetAdapterType === "codex_local") config.fastMode = true;
   const useProjectWorkspace = reassigned ? undefined : previous?.useProjectWorkspace;
-  return Object.keys(config).length || useProjectWorkspace !== undefined
-    ? { ...(Object.keys(config).length ? { adapterConfig: config } : {}), ...(useProjectWorkspace !== undefined ? { useProjectWorkspace } : {}) }
+  return adapterOverride || Object.keys(config).length || useProjectWorkspace !== undefined
+    ? { ...(adapterOverride ? { adapterType: adapterOverride } : {}), ...(Object.keys(config).length ? { adapterConfig: config } : {}), ...(useProjectWorkspace !== undefined ? { useProjectWorkspace } : {}) }
     : null;
 }

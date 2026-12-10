@@ -3590,8 +3590,9 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
   const agentMap = useMemo(() => {
     const map = new Map<string, Agent>();
     for (const a of agents ?? []) map.set(a.id, a);
+    if (conversation?.agent) map.set(conversation.agent.id, conversation.agent);
     return map;
-  }, [agents]);
+  }, [agents, conversation?.agent]);
   const userProfileMap = useMemo(
     () => buildCompanyUserProfileMap(companyMembers?.users),
     [companyMembers?.users],
@@ -4697,16 +4698,28 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
     }) => {
       if (issue?.conversationAgentId) clearLegacyChatMessageRequests(`${issue.companyId}:${currentUserId}:${issue.conversationAgentId}`);
       const writableId = await resolveWritableIssueId(titleSource ?? body);
-      if (conversation && runSettings) {
-        const updated = await issuesApi.update(writableId, {
-          assigneeAdapterOverrides: mergeComposerRunSettings(
-            issue?.assigneeAdapterOverrides, conversation.agent.adapterType, runSettings, false,
-          ),
-        });
-        queryClient.setQueryData(queryKeys.issues.detail(writableId), updated);
-      }
+      const overrides = issue?.conversationAgentId && runSettings
+        ? mergeComposerRunSettings(issue.assigneeAdapterOverrides, conversationAgent?.adapterType, runSettings)
+        : undefined;
       const requestId = clientRequestId ?? crypto.randomUUID();
-      const send = () => issuesApi.addComment(writableId, body, reopen, interrupt, attachmentIds, requestId);
+      const send = async () => {
+        const comment = await issuesApi.addComment(writableId, body, reopen, interrupt, attachmentIds, requestId,
+          ...(overrides === undefined ? [] : [overrides]));
+        if (overrides !== undefined) {
+          const detailKey = queryKeys.issues.detail(writableId);
+          queryClient.setQueryData<Issue>(detailKey, current => {
+            const source = current ?? conversation?.issue;
+            return source ? { ...source, assigneeAdapterOverrides: overrides } : undefined;
+          });
+          if (conversation) {
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: queryKeys.agentChats.detail(conversation.agent.companyId, currentUserId, conversation.agent.id) }),
+              queryClient.invalidateQueries({ queryKey: ["agent-chat-thread", conversation.agent.companyId, currentUserId, writableId] }),
+            ]);
+          }
+        }
+        return comment;
+      };
       if (!conversation || conversation.issue) return send();
       // A draft has no loaded history to review a lost receipt. Reuse the
       // server's comment request ID to recover it without sending twice.

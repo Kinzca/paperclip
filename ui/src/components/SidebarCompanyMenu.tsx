@@ -291,9 +291,10 @@ function BuiltinCompanyMenu({ open: controlledOpen, onOpenChange }: SidebarCompa
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
+        side={rail ? "right" : undefined}
         align="start"
-        sideOffset={8}
-        className="ml-2 w-(--organization-popover-width) max-w-(--sz-calc-24) overflow-hidden rounded-xl border-border bg-popover p-0 shadow-(--shadow-profile-popover)"
+        sideOffset={rail ? 10 : 8}
+        className={cn(!rail && "ml-2", "w-(--organization-popover-width) max-w-(--sz-calc-24) overflow-hidden rounded-xl border-border bg-popover p-0 shadow-(--shadow-profile-popover)")}
       >
         <div className="flex h-(--organization-popover-header-height) items-center justify-between gap-2 px-3.5">
           <DropdownMenuLabel className="p-0 text-(length:--text-compact) font-semibold text-foreground">{uiText("Organizations")}</DropdownMenuLabel>

@@ -1188,6 +1188,12 @@ export function findServerAdapter(type: string): ServerAdapterModule | null {
   return adaptersByType.get(type) ?? null;
 }
 
+export function supportsIssueAdapterSwitch(type: string): boolean {
+  const adapter = findActiveServerAdapter(type);
+  return Boolean(adapter?.supportsLocalAgentJwt && type !== "paperclip_runner" &&
+    (type === "antigravity_local" || adapter.models?.length || adapter.listModels));
+}
+
 export function findActiveServerAdapter(type: string): ServerAdapterModule | null {
   if (pausedOverrides.has(type)) {
     const fallback = builtinFallbacks.get(type);

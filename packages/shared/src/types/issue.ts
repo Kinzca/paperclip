@@ -146,6 +146,7 @@ export interface IssueCreationSource {
 }
 
 export interface IssueAssigneeAdapterOverrides {
+  adapterType?: string | null;
   adapterConfig?: Record<string, unknown>;
   useProjectWorkspace?: boolean;
 }

@@ -14,6 +14,7 @@ import type {
   FeedbackTrace,
   FeedbackVote,
   Issue,
+  IssueAssigneeAdapterOverrides,
   IssueAccessGrant,
   IssueAccessGrantSubjectType,
   IssueVisibility,
@@ -581,10 +582,12 @@ export const issuesApi = {
     interrupt?: boolean,
     attachmentIds?: string[],
     clientRequestId?: string,
+    assigneeAdapterOverrides?: IssueAssigneeAdapterOverrides | null,
   ) =>
     confirmedCommentResponse(
       api.post<IssueComment>(`/issues/${id}/comments`, {
         body,
+        ...(assigneeAdapterOverrides === undefined ? {} : { assigneeAdapterOverrides }),
         ...(clientRequestId ? { clientRequestId } : {}),
         ...(reopen === undefined ? {} : { reopen }),
         ...(interrupt === undefined ? {} : { interrupt }),
