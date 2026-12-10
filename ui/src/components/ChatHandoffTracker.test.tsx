@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { queryKeys } from "@/lib/queryKeys";
 import type { ChatHandoffTaskSummary } from "@paperclipai/shared";
-import { act, type ReactNode } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -9,7 +9,7 @@ import { ChatHandoffTracker } from "./ChatHandoffTracker";
 const state = vi.hoisted(() => ({ list: vi.fn(), archived: vi.fn(), read: vi.fn(), archive: vi.fn() }));
 vi.mock("@/api/agentChats", () => ({ agentChatsApi: { listHandoffs: state.list } }));
 vi.mock("@/api/issues", () => ({ issuesApi: { markRead: state.read, archiveFromInbox: state.archive, listAllArchivedChats: state.archived } }));
-vi.mock("@/lib/router", () => ({ Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a> }));
+vi.mock("@/lib/router", () => ({ Link: ({ children, to, ...props }: ComponentProps<"a"> & { to: string }) => <a href={to} {...props}>{children}</a> }));
 let root: Root; let container: HTMLDivElement; let client: QueryClient;
 async function render(chatId?: string, freshChatAt?: number) { await act(async () => root.render(<QueryClientProvider client={client}><ChatHandoffTracker chatId={chatId} freshChatAt={freshChatAt} companyId="company" userId="user" /></QueryClientProvider>)); }
 async function click(text: string) { await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === text || button.getAttribute("aria-label") === text)!.click()); }
@@ -53,8 +53,8 @@ it("starts folded, renders progress, branch and worktree and accepts a delivery"
 it("switches from a compact floating summary to the workbench", async () => {
   await render("11111111-1111-4111-8111-111111111111");
   await click("Task handoffs");
-  expect(container.querySelector('[data-workbench="floating"] > .chat-conversation-content')).not.toBeNull();
-  expect(container.querySelector('[data-workbench="floating"] > .chat-handoff-column > .chat-floating-card.appearance-elevated')).not.toBeNull();
+  expect(container.querySelector('[data-workbench="closed"] > .chat-conversation-content')).not.toBeNull();
+  expect(container.querySelector('[data-workbench="closed"] > .chat-floating-card.appearance-elevated')).not.toBeNull();
   expect(container.querySelector(".chat-workbench[data-collapsed=true]")).not.toBeNull();
   await click("View all");
   expect(container.querySelector(".chat-floating-card")).toBeNull();
@@ -80,10 +80,10 @@ it("deduplicates worktrees and exposes compact archive actions for terminal task
   await loadHistory();
   await click("Task handoffs");
   const card = floatingCard()!;
-  await vi.waitFor(() => expect(card.querySelectorAll('button[data-variant="outline"][data-size="xs"]')).toHaveLength(3));
+  await vi.waitFor(() => expect(card.querySelectorAll('button[aria-label="Accept and archive"], button[aria-label="Accept & archive all"]')).toHaveLength(3));
   expect(card.textContent?.match(/feature\/topic/g)).toHaveLength(1);
-  expect(card.textContent).toContain("Accept & archive all");
-  expect(card.querySelectorAll('span[data-state="blocked"]')).toHaveLength(2);
+  expect(card.querySelector('button[aria-label="Accept & archive all"][data-size="icon-xs"]')).not.toBeNull();
+  expect(card.querySelectorAll('[data-state="blocked"]')).toHaveLength(1);
   expect(card.querySelector('a[href="/issues/already-archived"]')).toBeNull();
   expect(card.querySelector('a[href="/issues/PAP-1"]')?.previousElementSibling?.getAttribute("data-state")).toBe("done");
   await click("Accept & archive all");
@@ -121,4 +121,38 @@ it.each(["draft transition", "new-route remount"])("opens for the first dispatch
   if (mode === "draft transition") await render();
   await render(chatId, mode === "new-route remount" ? Date.now() : undefined);
   await vi.waitFor(() => expect(floatingCard()).not.toBeNull());
+});
+
+it("caps and prioritizes single-line tasks and sources without scrolling", async () => {
+  state.list.mockResolvedValue([
+    task("idle", "todo"), task("done"), task("blocked", "blocked"),
+    { ...task("live", "in_progress"), executionWorkspaceId: "workspace" },
+    { ...task("other"), workspaceBranch: "other" },
+    { ...task("third"), workspaceBranch: "third" },
+  ]);
+  await loadHistory();
+  await click("Task handoffs");
+  const card = floatingCard()!;
+  expect(card.classList.contains("absolute")).toBe(true);
+  expect(card.querySelector('[class*="overflow-y-auto"], [class*="max-h-72"], [class*="line-clamp"]')).toBeNull();
+  const links = [...card.querySelectorAll('a[href^="/issues/"]')];
+  expect(links.map(link => link.getAttribute("href"))).toEqual(["/issues/live", "/issues/blocked", "/issues/done"]);
+  for (const link of links) {
+    expect(link.classList.contains("truncate")).toBe(true);
+    expect(link.parentElement?.classList.contains("h-7")).toBe(true);
+  }
+  const source = card.querySelector('a[href="/execution-workspaces/workspace"]')!;
+  expect(source.classList.contains("h-7")).toBe(true);
+  expect(source.querySelector("span")?.classList.contains("truncate")).toBe(true);
+  expect(card.textContent?.match(/feature\/topic/g)).toHaveLength(1);
+  expect(card.textContent?.match(/Project · /g)).toHaveLength(2);
+  expect(card.textContent).not.toContain("Project · third");
+  expect(card.textContent).toContain("View all(6)");
+  expect(container.querySelector('[data-workbench="closed"] > .chat-handoff-column[inert]')).not.toBeNull();
+  await act(async () => card.querySelector<HTMLButtonElement>('[aria-label="Accept and archive"]')!.click());
+  expect(state.read).toHaveBeenCalledWith("done");
+  expect(state.archive).toHaveBeenCalledWith("done", true, true);
+  await act(async () => [...card.querySelectorAll("button")].find(button => button.textContent?.startsWith("View all"))!.click());
+  expect(container.querySelector('[data-workbench="normal"]')).not.toBeNull();
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Close handoff tracker");
 });

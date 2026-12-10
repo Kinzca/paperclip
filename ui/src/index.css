@@ -3569,7 +3569,6 @@ span.paperclip-mention-chip[data-mention-kind="external-object"] {
 .agent-chat-desktop {
   --chat-panel-width: 0px;
 }
-.agent-chat-desktop[data-workbench="floating"] { --chat-panel-width: var(--chat-floating-width); }
 .agent-chat-desktop[data-workbench="normal"] { --chat-panel-width: var(--chat-workbench-width); }
 .agent-chat-desktop[data-workbench="wide"] {
   --chat-panel-width: var(--chat-workbench-wide-width);
@@ -3585,10 +3584,8 @@ span.paperclip-mention-chip[data-mention-kind="external-object"] {
   border-inline-start: 1px solid var(--surface-divider);
 }
 .chat-workbench[data-collapsed="true"] { display: none; }
-.agent-chat-desktop[data-workbench="floating"] .chat-handoff-column {
-  overflow-y: auto;
-}
 .chat-floating-card {
+  max-width: calc(100% - var(--spacing) * 8);
   animation: chat-floating-card-enter var(--motion-duration-base) var(--motion-ease-out-expo) both;
 }
 @keyframes chat-floating-card-enter {

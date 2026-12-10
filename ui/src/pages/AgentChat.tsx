@@ -208,7 +208,7 @@ function AgentChatWorkspace({ agentRef, chatId, draft, freshChatAt, companyId: s
     >
       {(controls, tracker) => (
         <>
-          <div className="chat-conversation-header flex h-14 shrink-0 items-center gap-2 px-4">
+          <div className="chat-conversation-header flex h-14 w-full shrink-0 items-center gap-2 px-4">
             {chat.data && messageChatId === chat.data.id && <div className="flex min-w-0 items-center gap-2">
               <Folder className="size-4 shrink-0 text-muted-foreground" />
               {editing ? <Input autoFocus aria-label={uiText("Topic title")} defaultValue={chat.data.title}

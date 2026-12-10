@@ -10,7 +10,7 @@ import { Link } from "@/lib/router";
 import { uiText, useUiLocale } from "@/i18n/ui";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { PanelsTopLeft, ListFilter, X, Maximize2, Minimize2, Copy } from "lucide-react";
+import { PanelsTopLeft, ListFilter, X, Maximize2, Minimize2, Copy, Check, CheckCheck, CheckCircle2, AlertCircle, Circle, Loader2, GitBranch, LayoutList } from "lucide-react";
 
 type TrackerActions = {
   tasks: ChatHandoffTaskSummary[];
@@ -144,9 +144,10 @@ export function ChatHandoffTracker({ chatId, freshChatAt, companyId, userId, chi
     if (!existing || (!existing.executionWorkspaceId && task.executionWorkspaceId)) worktrees.set(key, task);
   }
   const summary = uiText("{{running}} running · {{blocked}} blocked · {{done}} done", { running, blocked, done });
-  const statusCount = blocked ? uiText("{{count}} blocked", { count: blocked })
-    : running ? uiText("{{count}} running", { count: running })
-    : uiText("{{count}} done", { count: done });
+  const priority = (task: ChatHandoffTaskSummary) =>
+    handoffLiveCount(task) > 0 || task.status === "in_progress" ? 0
+      : handoffIsBlocked(task) ? 1 : task.status === "done" ? 2 : 3;
+  const visibleTasks = [...activeTasks].sort((a, b) => priority(a) - priority(b)).slice(0, 3);
   const indicator = blocked ? "blocked" : running ? "live" : undefined;
   const controls = (
     <div className="ml-auto flex shrink-0 items-center justify-end gap-1">
@@ -159,53 +160,56 @@ export function ChatHandoffTracker({ chatId, freshChatAt, companyId, userId, chi
       <Button ref={workbenchToggle} variant="ghost" size="icon-sm" title={uiText(open ? "Close handoff tracker" : "Open handoff tracker")} aria-label={uiText(open ? "Close handoff tracker" : "Open handoff tracker")} aria-expanded={open} onClick={() => setPanel(open ? "closed" : "workbench")}><PanelsTopLeft className="size-4" /></Button>
     </div>
   );
-  return <div className="agent-chat-desktop flex h-full min-h-0 min-w-0" data-workbench={floating ? "floating" : open ? wide ? "wide" : "normal" : "closed"}
+  return <div className="agent-chat-desktop relative flex h-full min-h-0 min-w-0" data-workbench={open ? wide ? "wide" : "normal" : "closed"}
     onKeyDown={event => {
       if (floating && event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing
         && !(event.target instanceof Element && event.target.closest('[role="dialog"], [role="listbox"]'))) closeFloating();
     }}>
     <div className="chat-conversation-content flex min-h-0 min-w-0 flex-1 flex-col">{children ? children(controls, { tasks, setChatActive, openWorkbench }) : controls}</div>
-    <div className="chat-handoff-column min-h-0 min-w-0 overflow-hidden" inert={panel === "closed"}>
-      {floating && <aside aria-label={uiText("Task handoffs")} className="chat-floating-card appearance-elevated sticky top-4 mx-2 my-4 flex flex-col gap-3 p-3 text-sm">
-        <div className="flex items-center gap-2">
-          <h2 className="font-medium">{uiText("Task handoffs")}</h2>
-          <span title={summary} className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground tabular-nums">{statusCount}</span>
-          <Button className="ml-auto" variant="ghost" size="icon-xs" aria-label={uiText("Close")} onClick={closeFloating}><X className="size-3" /></Button>
-        </div>
-        {query.error && <p role="alert" className="text-destructive">{query.error.message}</p>}
-        {query.isFetching && !query.data && <p className="text-muted-foreground">{uiText("Loading…")}</p>}
-        {!activeTasks.length && !query.isFetching && <p className="text-muted-foreground">{uiText("No tasks or outputs yet")}</p>}
-        <div className="flex max-h-72 flex-col gap-3 overflow-y-auto empty:hidden">
-          {activeTasks.map(task => {
-            const status = handoffIsBlocked(task) ? "blocked" : handoffIsActive(task) ? "live" : task.status === "done" ? "done" : "idle";
-            return <div key={task.issueId} className="flex flex-col items-start gap-1">
-              <div className="flex items-start gap-2">
-                <span aria-hidden className="chat-handoff-state mt-1.5 size-2 shrink-0 rounded-full bg-current" data-state={status} />
-                <Link to={`/issues/${task.identifier ?? task.issueId}`} className="line-clamp-2 font-medium hover:underline">{task.identifier} {task.title}</Link>
-              </div>
-              <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground tabular-nums">
-                <span>{task.subtaskDoneCount}/{task.subtaskTotalCount} · {uiText("Deliverables")}: {task.deliverableCounts.total}</span>
-                {(status === "live" || status === "blocked") && <span className="chat-handoff-state rounded-full px-2 py-0.5 motion-safe:data-[state=live]:animate-pulse" data-state={status}>{uiText(status === "blocked" ? "Blocked" : "Live")}</span>}
-              </div>
-              {archivableIds.includes(task.issueId) && <Button size="xs" variant="outline" disabled={accept.isPending}
-                onClick={() => accept.mutate({ ids: [task.issueId], markRead: true })}>{uiText("Accept and archive")}</Button>}
-            </div>;
-          })}
-        </div>
-        {archivableIds.length > 1 && <Button size="xs" variant="outline" className="self-start" disabled={accept.isPending}
-          onClick={() => accept.mutate({ ids: archivableIds })}>{uiText("Accept & archive all")}</Button>}
-        <div className="flex flex-col gap-2 border-t border-border/40 pt-3">
-          <h3 className="text-xs text-muted-foreground">{uiText("Worktrees & sources")}</h3>
-          {[...worktrees.values()].slice(0, 2).map(task => <div key={task.issueId} className="flex flex-col gap-1">
-            {task.projectName && <span className="truncate">{task.projectName}</span>}
-            <span className="truncate font-mono text-xs text-muted-foreground" title={task.workspaceCwd ?? undefined}>{task.workspaceBranch ?? task.workspaceCwd}</span>
-            {task.executionWorkspaceId && <Link to={`/execution-workspaces/${task.executionWorkspaceId}`}>{uiText("View workspace")}</Link>}
-          </div>)}
-          <Button variant="ghost" size="sm" className="justify-start px-0" onClick={() => { workbenchToggle.current?.focus(); openWorkbench(); }}>{uiText("View all")}</Button>
-        </div>
-        {archived.error && <p role="alert" className="text-destructive">{archived.error.message}</p>}
-        {accept.error && <p role="alert" className="text-destructive">{accept.error.message}</p>}
-      </aside>}
+    {floating && <aside aria-label={uiText("Task handoffs")} className="chat-floating-card appearance-elevated absolute right-4 top-14 z-20 flex w-(--chat-floating-width) flex-col gap-3 rounded-2xl border border-border/50 p-3.5 text-xs shadow-lg">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-xs font-medium text-muted-foreground">{uiText("Task handoffs")}</h2>
+        {activeTasks.length > 0 && <span title={summary} className="mr-auto text-muted-foreground tabular-nums">{visibleTasks.length}/{activeTasks.length}</span>}
+        {archivableIds.length > 1 && <Button variant="ghost" size="icon-xs" disabled={accept.isPending}
+          title={uiText("Accept & archive all")} aria-label={uiText("Accept & archive all")}
+          onClick={() => accept.mutate({ ids: archivableIds })}><CheckCheck className="size-3.5" /></Button>}
+        <Button variant="ghost" size="icon-xs" aria-label={uiText("Close")} onClick={closeFloating}><X className="size-3.5" /></Button>
+      </div>
+      {query.error && <p role="alert" className="text-destructive">{query.error.message}</p>}
+      {query.isFetching && !query.data && <p className="text-muted-foreground">{uiText("Loading…")}</p>}
+      {!activeTasks.length && !query.isFetching && <p className="text-muted-foreground">{uiText("No tasks or outputs yet")}</p>}
+      <div className="flex flex-col empty:hidden">
+        {visibleTasks.map(task => {
+          const status = handoffIsBlocked(task) ? "blocked" : handoffIsActive(task) ? "live" : task.status === "done" ? "done" : "idle";
+          const Icon = status === "done" ? CheckCircle2 : status === "blocked" ? AlertCircle : status === "live" ? Loader2 : Circle;
+          return <div key={task.issueId} className="group flex h-7 items-center gap-2 rounded-lg px-1.5 transition-colors hover:bg-accent/50">
+            <Icon aria-hidden className="chat-handoff-state size-3.5 shrink-0 motion-safe:data-[state=live]:animate-spin" data-state={status} />
+            <Link to={`/issues/${task.identifier ?? task.issueId}`} className="min-w-0 flex-1 truncate text-xs text-foreground/90 hover:text-foreground">{task.identifier} {task.title}</Link>
+            <span className="shrink-0 text-muted-foreground tabular-nums">{task.subtaskDoneCount}/{task.subtaskTotalCount}</span>
+            {archivableIds.includes(task.issueId) && <Button size="icon-xs" variant="ghost" disabled={accept.isPending}
+              title={uiText("Accept and archive")} aria-label={uiText("Accept and archive")}
+              onClick={() => accept.mutate({ ids: [task.issueId], markRead: true })}><Check className="size-3.5" /></Button>}
+          </div>;
+        })}
+      </div>
+      <div className="flex flex-col gap-1 border-t border-border/30 pt-2.5">
+        <h3 className="px-1.5 text-xs font-medium text-muted-foreground">{uiText("Worktrees & sources")}</h3>
+        {[...worktrees.values()].slice(0, 2).map(task => {
+          const content = <><GitBranch aria-hidden className="size-3.5 shrink-0" /><span className="min-w-0 truncate">{task.projectName}{task.projectName && (task.workspaceBranch ?? task.workspaceCwd) ? " · " : ""}{task.workspaceBranch ?? task.workspaceCwd ?? ""}</span></>;
+          const className = "flex h-7 items-center gap-2 rounded-lg px-1.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground";
+          return task.executionWorkspaceId
+            ? <Link key={task.issueId} to={`/execution-workspaces/${task.executionWorkspaceId}`} className={className}>{content}</Link>
+            : <div key={task.issueId} className={className}>{content}</div>;
+        })}
+        <button type="button" className="flex h-7 w-full items-center gap-2 rounded-lg px-1.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+          onClick={() => { workbenchToggle.current?.focus(); openWorkbench(); }}>
+          <LayoutList aria-hidden className="size-3.5 shrink-0" />{uiText("View all")}{activeTasks.length > 3 && <span className="tabular-nums">({activeTasks.length})</span>}
+        </button>
+      </div>
+      {archived.error && <p role="alert" className="text-destructive">{archived.error.message}</p>}
+      {accept.error && <p role="alert" className="text-destructive">{accept.error.message}</p>}
+    </aside>}
+    <div className="chat-handoff-column min-h-0 min-w-0 overflow-hidden" inert={!open}>
       <aside
         aria-label={uiText("Topic handoffs and worktrees")}
         aria-hidden={!open || undefined}
