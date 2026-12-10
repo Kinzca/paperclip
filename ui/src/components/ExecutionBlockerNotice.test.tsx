@@ -26,6 +26,7 @@ describe("stopped task recovery notice", () => {
     await act(async () => root.render(<QueryClientProvider client={client}>
       <ExecutionBlockerNotice companyId="company" issueId="task" onRetried={onRetried} blocker={{
         recoveryActionId: "recovery", runId: "failed-run", agentId: "agent", cause: "legacy_execution_requires_reconciliation",
+        canRetry: true,
         nextAction: "Automatic recovery stopped. Recorded work is preserved; actions with unverified outcomes will not be repeated.",
       }} />
     </QueryClientProvider>));
@@ -38,6 +39,17 @@ describe("stopped task recovery notice", () => {
     expect(notice.textContent).toContain("Retry");
     expect(notice.classList.contains("task-context-notice")).toBe(true);
     expect(notice.querySelector("a")?.getAttribute("href")).toBe("/agents/agent/runs/failed-run");
+  });
+  it("keeps Inspect run available for a failed legacy run without retry eligibility", async () => {
+    await act(async () => root.render(<QueryClientProvider client={client}>
+      <ExecutionBlockerNotice companyId="company" issueId="task" onRetried={onRetried} blocker={{
+        recoveryActionId: "recovery", runId: "failed-run", agentId: "agent",
+        cause: "legacy_execution_requires_reconciliation", canRetry: false, canContinue: false,
+        nextAction: "Inspect the run before reconciling execution.",
+      }} />
+    </QueryClientProvider>));
+    expect(container.querySelector("button")).toBeNull();
+    expect(container.querySelector("a")?.textContent).toBe("Inspect run");
   });
   it.each([false, true])("explains cancelled runs and saved input; continue eligibility %s", async canContinue => {
     await act(async () => root.render(<QueryClientProvider client={client}>

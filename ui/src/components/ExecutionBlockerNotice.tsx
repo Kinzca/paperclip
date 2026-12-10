@@ -24,8 +24,6 @@ export function ExecutionBlockerNotice({ companyId, issueId, blocker, onRetried,
   const failedRun = runs?.find(run => run.runId === blocker.runId &&
     ["failed", "timed_out"].includes(run.status));
   const modelRejected = failedRun?.errorCode === "native_provider_model_rejected";
-  const requiresInspection = blocker.cause === "native_continuation_requires_reconciliation" ||
-    blocker.cause === "native_session_cleanup_quarantined";
   const retry = useMutation({
     mutationFn: () => agentsApi.retryFailedRun(blocker.agentId!, blocker.runId!, companyId),
     onSuccess: () => {
@@ -61,8 +59,8 @@ export function ExecutionBlockerNotice({ companyId, issueId, blocker, onRetried,
           <Link to={`/agents/${blocker.agentId}/runs/${blocker.runId}`}>{uiText("Inspect run")}</Link>
         </Button>
       )}
-      {!blocker.workspaceRepairRequired && (!requiresInspection || blocker.canRetry) && blocker.agentId && blocker.runId &&
-        ((blocker.cause === "legacy_execution_requires_reconciliation" && failedRun) || blocker.canContinue || blocker.canRetry) && (
+      {!blocker.workspaceRepairRequired && blocker.agentId && blocker.runId &&
+        (blocker.canRetry || blocker.canContinue) && (
         <Button variant="outline" size="sm" disabled={retry.isPending} onClick={() => retry.mutate()}>
           {retry.isPending ? uiText("Starting…") : blocker.canContinue ? uiText("Continue") : uiText("Retry")}
         </Button>

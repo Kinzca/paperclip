@@ -20,12 +20,16 @@ import {
 import { startEmbeddedPostgresTestDatabase, getEmbeddedPostgresTestSupport } from "../__tests__/helpers/embedded-postgres.js";
 import { admitExplicitNativeContinuation } from "./explicit-native-continuation.js";
 import { adapterExecutionControls, createAdapterExecutionControl } from "./adapter-execution-control.js";
-import { CONVERSATION_CONTINUATION_POLICY } from "./conversation-continuation.js";
+import { CONVERSATION_CONTINUATION_POLICY, isConversationAdapter } from "./conversation-continuation.js";
 import { buildExecutionContinuation } from "./execution-continuation.js";
 import { heartbeatService, persistHeartbeatRunProcessMetadata, type HeartbeatEnvironmentRuntime } from "./heartbeat.js";
 import { getExecutionBlocker } from "./execution-blocker.js";
 import { createDurableChatWakeupRequest } from "./durable-chat-wakeup.js";
 import { recordNativeFinalizationFailure } from "./native-runtime/native-run-finalizer.js";
+it("recognizes Antigravity as a conversation adapter", () => {
+  expect(isConversationAdapter("antigravity_local")).toBe(true);
+});
+
 const support = await getEmbeddedPostgresTestSupport();
 (support.supported ? describe : describe.skip)("explicit native conversation continuation", () => {
   let database: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
@@ -1215,21 +1219,43 @@ const support = await getEmbeddedPostgresTestSupport();
     expect(source.resultJson).toBeNull();
   });
 
-  it.each(["claim", "invocation"])("does not convert a known process run after switching the agent to Claude: %s", async evidence => {
+  it.each(["issue_commented", "retry_failed_run"])("admits Antigravity after a failed conversation run: %s", async reason => {
     const f = await seed();
-    await db.update(agents).set({ adapterType: "claude_local" }).where(eq(agents.id, f.agentId));
-    await db.update(heartbeatRuns).set({ runtimeMode: "legacy", errorCode: "process_lost",
-      runnerProfileJson: evidence === "claim" ? { adapterDispatch: { adapterType: "process" } } : null,
+    await db.update(agents).set({ adapterType: "antigravity_local" }).where(eq(agents.id, f.agentId));
+    await db.update(heartbeatRuns).set({
+      runtimeMode: "legacy", runnerProfileJson: { adapterDispatch: { adapterType: "antigravity_local" } },
     }).where(eq(heartbeatRuns.id, f.sourceRunId));
-    if (evidence === "invocation") await db.insert(heartbeatRunEvents).values({ companyId: f.companyId,
-      runId: f.sourceRunId, agentId: f.agentId, seq: 1, eventType: "adapter.invoke", payload: { adapterType: "process" } });
+    await db.delete(nativeRunFinalizations).where(eq(nativeRunFinalizations.runId, f.sourceRunId));
     await db.update(issueRecoveryActions).set({ cause: "legacy_execution_requires_reconciliation" })
       .where(eq(issueRecoveryActions.sourceIssueId, f.issueId));
-    expect(await admit(f)).toBeNull();
-    expect(await admitExplicitNativeContinuation({ ...f, db, reason: "retry_failed_run",
-      commentId: null, failedRunId: f.sourceRunId })).toBeNull();
-    expect(await getExecutionBlocker(db, f.companyId, f.issueId)).not.toBeNull();
+
+    expect(await getExecutionBlocker(db, f.companyId, f.issueId))
+      .toMatchObject({ runId: f.sourceRunId, canRetry: true });
+    expect(await db.transaction(tx => admitExplicitNativeContinuation({ ...f, reason,
+      commentId: reason === "issue_commented" ? f.commentId : null,
+      failedRunId: reason === "retry_failed_run" ? f.sourceRunId : null,
+      db: tx as unknown as typeof db,
+    }))).toMatchObject({ previousRunId: f.sourceRunId });
+    expect(await getExecutionBlocker(db, f.companyId, f.issueId)).toBeNull();
   });
+
+  it.each([["claim", "process"], ["invocation", "process"], ["claim", "http"]])(
+    "keeps %s evidence for a %s run blocked after switching to Claude", async (evidence, adapterType) => {
+      const f = await seed();
+      await db.update(agents).set({ adapterType: "claude_local" }).where(eq(agents.id, f.agentId));
+      await db.update(heartbeatRuns).set({ runtimeMode: "legacy", errorCode: "process_lost",
+        runnerProfileJson: evidence === "claim" ? { adapterDispatch: { adapterType } } : null,
+      }).where(eq(heartbeatRuns.id, f.sourceRunId));
+      if (evidence === "invocation") await db.insert(heartbeatRunEvents).values({ companyId: f.companyId,
+        runId: f.sourceRunId, agentId: f.agentId, seq: 1, eventType: "adapter.invoke", payload: { adapterType } });
+      await db.update(issueRecoveryActions).set({ cause: "legacy_execution_requires_reconciliation" })
+        .where(eq(issueRecoveryActions.sourceIssueId, f.issueId));
+      expect(await admit(f)).toBeNull();
+      expect(await admitExplicitNativeContinuation({ ...f, db, reason: "retry_failed_run",
+        commentId: null, failedRunId: f.sourceRunId })).toBeNull();
+      expect(await getExecutionBlocker(db, f.companyId, f.issueId))
+        .toMatchObject({ runId: f.sourceRunId, canRetry: false, canContinue: false });
+    });
 
   it("keeps failed remote cleanup blocked even after the lease release timestamp is recorded", async () => {
     const f = await seed();
