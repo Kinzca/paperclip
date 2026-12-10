@@ -1,7 +1,7 @@
 import { useBreadcrumbs } from "@/context/BreadcrumbContext";
 import { CHARACTER_ACTIONS, type CharacterActionId } from "@paperclipai/shared";
-import { useEffect, useState } from "react";
-import { appearanceForPalette, CLIPLAB_PREVIEW_ANIMATIONS, type LiveCharacterAnimationId } from "@paperclipai/shared";
+import { useEffect, useRef, useState } from "react";
+import { appearanceForPalette, CLIPLAB_NATIVE_STATES, type LiveCharacterAnimationId } from "@paperclipai/shared";
 import { AgentCharacter } from "@/components/AgentCharacter";
 import { Button } from "@/components/ui/button";
 import { ToggleSwitch } from "@/components/ui/toggle-switch";
@@ -35,15 +35,28 @@ export function AppearanceSettings() {
   const [action, setAction] = useState<CharacterActionId | null>(null);
 
   const [palette, setPalette] = useState<(typeof previewPalettes)[number][0]>("bubblegum-sky");
-  const [preview, setPreview] = useState<{ id: LiveCharacterAnimationId; replay: number }>({ id: "idle", replay: 0 });
-  const animation = CLIPLAB_PREVIEW_ANIMATIONS.find(item => item.id === preview.id)!;
-
-  function play(id: LiveCharacterAnimationId) {
-    setAction(null);
-    setPreview(previous => ({ id, replay: previous.replay + 1 }));
+  type LiveNativeStateId = LiveCharacterAnimationId;
+  const [expression, setExpression] = useState<LiveNativeStateId>("idle");
+  const [replay, setReplay] = useState(0);
+  const [pokeExpression, setPokeExpression] = useState<LiveNativeStateId | null>(null);
+  const pokeTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(pokeTimer.current), []);
+  useEffect(() => {
+    if (!preferences.companionEasterEggs) setPokeExpression(null);
+  }, [preferences.companionEasterEggs]);
+  const animation = CLIPLAB_NATIVE_STATES.find(item => item.id === expression)!;
+  function play(id: LiveNativeStateId) {
+    setExpression(id);
+    setPokeExpression(null);
+    window.clearTimeout(pokeTimer.current);
+    setReplay(previous => previous + 1);
   }
   function poke() {
-    if (preferences.companionEasterEggs) play("playful");
+    if (!preferences.companionEasterEggs) return;
+    setPokeExpression("playful");
+    setReplay(previous => previous + 1);
+    window.clearTimeout(pokeTimer.current);
+    pokeTimer.current = window.setTimeout(() => setPokeExpression(null), 1600);
   }
 
   return (
@@ -122,25 +135,28 @@ export function AppearanceSettings() {
         <div className="companion-preview-stage flex justify-center rounded-lg border p-4">
           <button type="button" aria-label={uiText("Poke preview pet")} onClick={poke}
             className="inline-flex cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-ring">
-            <AgentCharacter appearance={appearanceForPalette(palette)} size={112} action={action} animationOverride={action ? undefined : preview.id}
-              animationReplay={preview.replay} trackingScope="page" />
+            <AgentCharacter appearance={appearanceForPalette(palette)} size={112} action={action} animationOverride={pokeExpression ?? expression}
+              animationReplay={replay} trackingScope="page" />
           </button>
         </div>
-        <h3 className="text-sm font-medium">{uiText("Actions")}</h3>
-        <div role="group" aria-label={uiText("Actions")} className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <h3 className="text-sm font-medium">{uiText("3D Actions")}</h3>
+        <div role="group" aria-label={uiText("3D Actions")} className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Button type="button" size="sm" aria-pressed={action === null} variant={action === null ? "secondary" : "outline"}
+            className="rounded-full" onClick={() => setAction(null)}>{uiText("No pet action")}</Button>
           {CHARACTER_ACTIONS.map(item => <Button key={item.id} type="button" size="sm" aria-pressed={action === item.id}
-            variant={action === item.id ? "secondary" : "outline"} className="rounded-full" onClick={() => setAction(current => current === item.id ? null : item.id)}>{uiText(item.label)}</Button>)}
+            variant={action === item.id ? "secondary" : "outline"} className="rounded-full" onClick={() => setAction(current => current === item.id ? null : item.id)}>{uiText(item.id === "debugging" || item.id === "awaiting_boss" ? `Pet action: ${item.id}` : item.label)}</Button>)}
         </div>
-        <h3 className="text-sm font-medium">{uiText("Base states")}</h3>
-        <div role="group" aria-label={uiText("Pet animation states")} className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {CLIPLAB_PREVIEW_ANIMATIONS.map(({ id }) => <Button key={id} type="button" size="sm"
-            aria-pressed={!action && preview.id === id} variant={preview.id === id ? "secondary" : "outline"}
+        <h3 className="text-sm font-medium">{uiText("Facial expressions (layer with actions)")}</h3>
+        <div role="group" aria-label={uiText("Facial expressions (layer with actions)")} className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {CLIPLAB_NATIVE_STATES.map(({ id }) => <Button key={id} type="button" size="sm"
+            aria-pressed={expression === id} variant={expression === id ? "secondary" : "outline"}
             className="rounded-full" onClick={() => play(id)}>{uiText(`Pet state: ${id}`)}</Button>)}
         </div>
         <p role="status" className="flex flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground">
-          <code className="font-mono text-foreground">{action ?? animation.id}</code>
+          <code className="font-mono text-foreground">{uiText(action === "debugging" || action === "awaiting_boss" ? `Pet action: ${action}` : CHARACTER_ACTIONS.find(item => item.id === action)?.label ?? "No pet action")} + {uiText(`Pet state: ${pokeExpression ?? expression}`)}</code>
           <span>{uiText(CHARACTER_ACTIONS.find(item => item.id === action)?.description ?? animation.description)}</span>
         </p>
+        <p className="text-sm text-muted-foreground">{uiText("Layer actions and expressions freely. Poking the pet keeps its current action playing.")}</p>
         <div role="group" aria-label={uiText("Preview palette")} className="flex flex-wrap gap-2">
           {previewPalettes.map(([id, label]) => <button key={id} type="button" aria-label={uiText(label)} title={uiText(label)}
             aria-pressed={palette === id} onClick={() => setPalette(id)}

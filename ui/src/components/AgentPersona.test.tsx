@@ -8,9 +8,9 @@ import { AgentCharacter } from "./AgentCharacter";
 import { useAgentAppearanceDraft } from "../hooks/useAgentAppearanceDraft";
 
 const renderer = vi.hoisted(() => ({ destroy: vi.fn(), setDefinition: vi.fn(), setAnimation: vi.fn(), setAction: vi.fn() }));
-const createCharacter = vi.hoisted(() => vi.fn(() => renderer));
+const createCharacter = vi.hoisted(() => vi.fn((_target: unknown, _definition: unknown, _options: unknown) => renderer));
 vi.mock("@paperclipai/shared/cliplab/runtime", () => ({ createCharacter }));
-vi.mock("@paperclipai/shared/cliplab/definition", () => ({ characterDefinition: vi.fn(value => value), animationId: vi.fn(value => value) }));
+vi.mock("@paperclipai/shared/cliplab/definition", () => ({ characterDefinition: vi.fn(value => value), animationId: vi.fn(value => value), liveAnimationId: vi.fn(value => value) }));
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
 let host: HTMLDivElement;
@@ -55,6 +55,20 @@ describe("agent persona presentation", () => {
     expect(createCharacter).toHaveBeenCalledTimes(2);
     await act(async () => root.render(null));
     expect(renderer.destroy).toHaveBeenCalledTimes(2);
+  });
+  it("layers facial changes over a stable action without recreating the player", async () => {
+    await act(async () => root.render(<AgentCharacter appearance={appearance} state="idle" action="typing" animationOverride="happy" />));
+    await show();
+    expect(createCharacter).toHaveBeenCalledTimes(1);
+    expect(createCharacter.mock.calls[0][2]).toMatchObject({ action: "typing", animation: "happy" });
+    renderer.setAction.mockClear();
+    await act(async () => root.render(<AgentCharacter appearance={appearance} state="idle" action="typing" animationOverride="playful" animationReplay={1} />));
+    await vi.waitFor(() => expect(renderer.setAnimation).toHaveBeenLastCalledWith("playful", true));
+    expect(renderer.setAction).not.toHaveBeenCalled();
+    expect(renderer.destroy).not.toHaveBeenCalled();
+    await act(async () => root.render(<AgentCharacter appearance={appearance} state="idle" action="typing" />));
+    await vi.waitFor(() => expect(renderer.setAnimation).toHaveBeenLastCalledWith("idle", false));
+    expect(renderer.setAction).not.toHaveBeenCalled();
   });
   it("uses only static images for reduced motion and an explicit still policy", async () => {
     reduced = true;

@@ -20,7 +20,7 @@ export interface AgentCharacterProps extends Omit<AgentAvatarProps, "pose" | "si
   followRotation?: boolean;
 }
 export function AgentCharacter({ agent, appearance, size = 256, state = "idle", muted = false, motion = "auto", action, animationOverride, animationReplay, trackingRegion, trackingScope = "region", followCursor = true, followRotation = true, className, label, name }: AgentCharacterProps) {
-  const pose = action && !animationOverride ? action === "coffee" ? "idle" : "working" : state === "error" ? "confused" : state;
+  const pose = state === "error" ? "confused" : state;
   const identity = useMemo(() => resolveAgentAppearance(appearance ?? agent?.appearance, agent?.id), [appearance, agent?.appearance, agent?.id]);
   const root = useRef<HTMLSpanElement>(null), host = useRef<HTMLSpanElement>(null), player = useRef<Player | null>(null);
   const slotId = useRef(Symbol("agent-character"));
@@ -62,9 +62,12 @@ export function AgentCharacter({ agent, appearance, size = 256, state = "idle", 
   }, [identity, muted, ready]);
   useEffect(() => {
     if (!player.current) return;
+    let cancelled = false;
     void import("@paperclipai/shared/cliplab/definition").then(library => {
+      if (cancelled) return;
       player.current?.setAnimation(animationOverride ? library.liveAnimationId(animationOverride) : library.animationId(pose), animationReplay !== undefined);
     });
+    return () => { cancelled = true; };
   }, [pose, ready, animationOverride, animationReplay]);
   useEffect(() => { player.current?.setAction(action ?? null); }, [action, ready]);
   return <span data-action={action ?? undefined} ref={root} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}

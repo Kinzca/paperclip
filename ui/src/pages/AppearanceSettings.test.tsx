@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AppearanceProvider } from "@/context/AppearanceContext";
 import { ThemeProvider } from "@/context/ThemeContext";
 import { APPEARANCE_STORAGE_KEY } from "@/lib/appearance";
-import { CLIPLAB_PREVIEW_ANIMATIONS } from "@paperclipai/shared";
+import { CLIPLAB_PREVIEW_ANIMATIONS, CHARACTER_ACTIONS } from "@paperclipai/shared";
 const setBreadcrumbs = vi.hoisted(() => vi.fn());
 vi.mock("@/context/BreadcrumbContext", () => ({ useBreadcrumbs: () => ({ setBreadcrumbs }) }));
 import { AppearanceSettings } from "./AppearanceSettings";
@@ -101,7 +101,7 @@ it("previews all nine native animation states, palettes, and pokes", () => {
   render();
   const savedAppearance = localStorage.getItem(APPEARANCE_STORAGE_KEY);
   const stage = host.querySelector('[data-size="112"]')!;
-  const buttons = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Pet animation states"] button')];
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Facial expressions (layer with actions)"] button')];
   expect(buttons.map(button => button.textContent)).toEqual(CLIPLAB_PREVIEW_ANIMATIONS.map(item => item.label));
   for (const [index, button] of buttons.entries()) {
     const { id, description } = CLIPLAB_PREVIEW_ANIMATIONS[index];
@@ -117,16 +117,35 @@ it("previews all nine native animation states, palettes, and pokes", () => {
   expect(stage.getAttribute("data-animation")).toBe("playful");
 });
 
-it("replaces stale chat breadcrumbs and previews four foreground actions", () => {
+it("replaces stale chat breadcrumbs and previews ten foreground actions", () => {
   render();
   expect(setBreadcrumbs).toHaveBeenLastCalledWith([{ label: "Settings", href: "/company/settings" }, { label: "Appearance" }]);
-  const buttons = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Actions"] button')];
-  expect(buttons.map(button => button.textContent)).toEqual(["Reading", "Typing", "Inspecting", "Coffee break"]);
-  for (const [index, action] of ["reading", "typing", "inspecting", "coffee"].entries()) {
-    act(() => buttons[index].click());
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="3D Actions"] button')];
+  expect(buttons.map(button => button.textContent)).toEqual(["None", ...CHARACTER_ACTIONS.map(item => item.label)]);
+  for (const [index, { id: action }] of CHARACTER_ACTIONS.entries()) {
+    act(() => buttons[index + 1].click());
     expect(host.querySelector(`[data-size="112"][data-action="${action}"]`)).not.toBeNull();
     expect(host.querySelector("svg[data-character-action], .pet-action")).toBeNull();
-    act(() => buttons[index].click());
+    act(() => buttons[index + 1].click());
     expect(host.querySelector("[data-action]")).toBeNull();
   }
+});
+
+it("layers expressions and temporary pokes over a continuing action", () => {
+  vi.useFakeTimers();
+  render();
+  const action = host.querySelector<HTMLButtonElement>('[aria-label="3D Actions"] button:nth-child(3)')!;
+  act(() => action.click());
+  const happy = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Facial expressions (layer with actions)"] button')].find(button => button.textContent === "Happy")!;
+  act(() => happy.click());
+  const stage = host.querySelector('[data-size="112"]')!;
+  expect(stage.getAttribute("data-action")).toBe("typing");
+  expect(stage.getAttribute("data-animation")).toBe("happy");
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="Poke preview pet"]')!.click());
+  expect(stage.getAttribute("data-action")).toBe("typing");
+  expect(stage.getAttribute("data-animation")).toBe("playful");
+  act(() => vi.advanceTimersByTime(1601));
+  expect(stage.getAttribute("data-action")).toBe("typing");
+  expect(stage.getAttribute("data-animation")).toBe("happy");
+  vi.useRealTimers();
 });

@@ -94,7 +94,7 @@ it("takes a coffee break, dozes, and clears actions when typing starts", async (
   await render({ state: "idle" });
   await act(async () => vi.advanceTimersByTime(45001));
   expect(container.querySelector('[data-action="coffee"]')).not.toBeNull();
-  await act(async () => vi.advanceTimersByTime(75000));
+  await act(async () => vi.advanceTimersByTime(105000));
   expect(container.querySelector('[data-animation="sleepy"]')).not.toBeNull();
   expect(container.querySelector('[data-action]')).toBeNull();
   await render({ state: "listening" });
@@ -114,8 +114,8 @@ it.each(["done", "cancelled"] as const)("does not show attention for terminal %s
 it.each([
   ["working", "Read", "reading"], ["working", "grep", "reading"],
   ["working", "exec_command", "typing"], ["working", undefined, "typing"],
-  ["supervising", undefined, "inspecting"], ["blocked", "Read", null],
-  ["success", "Edit", null], ["listening", "Read", null], ["thinking", undefined, null], ["working", "thinking", null],
+  ["supervising", undefined, "inspecting"], ["blocked", "Read", "awaiting_boss"],
+  ["success", "Edit", "celebrating"], ["listening", "Read", "inspecting"], ["thinking", undefined, "brainstorming"], ["thinking", "unknown", "brainstorming"], ["working", "thinking", "brainstorming"],
 ] as const)("binds %s activity %s to %s", async (state, activityKind, action) => {
   await render({ state, activityKind, live: 2 });
   const character = container.querySelector('[data-size="48"]')!;
@@ -123,13 +123,58 @@ it.each([
   expect(container.querySelector("svg[data-character-action], .pet-action")).toBeNull();
 });
 
-it("clears an active prop when work is blocked or delivered", async () => {
+it("switches props when work is blocked or delivered", async () => {
   await render({ state: "working", activityKind: "Read" });
   expect(container.querySelector('[data-action="reading"]')).not.toBeNull();
   await render({ state: "blocked" });
-  expect(container.querySelector('[data-action]')).toBeNull();
+  expect(container.querySelector('[data-action="awaiting_boss"]')).not.toBeNull();
   expect(container.querySelector('[data-animation="confused"]')).not.toBeNull();
   await render({ state: "success" });
-  expect(container.querySelector('[data-action]')).toBeNull();
+  expect(container.querySelector('[data-action="celebrating"]')).not.toBeNull();
   expect(container.querySelector('[data-animation="happy"]')).not.toBeNull();
+});
+
+it.each([
+  ["dispatch issue", "dispatching"], ["vitest", "debugging"], ["Read", "reading"],
+  ["apply_patch", "typing"], ["reasoning", "brainstorming"],
+] as const)("maps %s while keeping the action during a poke", async (activityKind, action) => {
+  await render({ state: "working", activityKind });
+  const face = container.querySelector('[data-size="48"]')!;
+  const expression = face.getAttribute("data-animation");
+  expect(face.getAttribute("data-action")).toBe(action);
+  await click();
+  expect(face.getAttribute("data-action")).toBe(action);
+  expect(face.getAttribute("data-animation")).toBe("playful");
+  await act(async () => vi.advanceTimersByTime(1601));
+  expect(face.getAttribute("data-action")).toBe(action);
+  expect(face.getAttribute("data-animation")).toBe(expression);
+});
+it("plays both idle break actions before dozing", async () => {
+  await render({ state: "idle" });
+  await act(async () => vi.advanceTimersByTime(45000));
+  expect(container.querySelector('[data-action="coffee"][data-animation="idle"]')).not.toBeNull();
+  await act(async () => vi.advanceTimersByTime(50000));
+  expect(container.querySelector('[data-action="headphones"][data-animation="happy"]')).not.toBeNull();
+  await click();
+  expect(container.querySelector('[data-action="headphones"][data-animation="playful"]')).not.toBeNull();
+  await act(async () => vi.advanceTimersByTime(55000));
+  expect(container.querySelector('[data-animation="sleepy"]')).not.toBeNull();
+});
+it("celebrates a completed handoff briefly and listens while inspecting background work", async () => {
+  const handoffs = { live: 1, blocked: false, allDone: false, openWorkbench: vi.fn() };
+  await render({ state: "idle", typing: true, companionHandoffs: handoffs });
+  expect(container.querySelector('[data-action="inspecting"][data-animation="listening"]')).not.toBeNull();
+  await render({ state: "idle", companionHandoffs: { ...handoffs, live: 0, allDone: true } });
+  expect(container.querySelector('[data-action="celebrating"][data-animation="happy"]')).not.toBeNull();
+  await act(async () => vi.advanceTimersByTime(3001));
+  expect(container.querySelector('[data-action]')).toBeNull();
+});
+
+it("restores the latest workflow face after a poke and handles errors as approval", async () => {
+  await render({ state: "working", activityKind: "Read" });
+  await click();
+  await render({ state: "error" });
+  expect(container.querySelector('[data-action="awaiting_boss"][data-animation="playful"]')).not.toBeNull();
+  await act(async () => vi.advanceTimersByTime(1601));
+  expect(container.querySelector('[data-action="awaiting_boss"][data-animation="confused"]')).not.toBeNull();
 });
