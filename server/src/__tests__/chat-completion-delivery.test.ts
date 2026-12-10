@@ -340,8 +340,9 @@ const support = await getEmbeddedPostgresTestSupport();
     const [child] = await db.insert(issues).values({ companyId: f.companyId, parentId: f.task.id,
       title: "Execute task", status: "done", assigneeAgentId: f.agentId, completedAt: new Date() }).returning();
     await db.insert(issueComments).values({ companyId: f.companyId, issueId: child.id, authorType: "agent",
-      authorAgentId: f.agentId, body: "Published the requested report." });
+      authorAgentId: f.agentId, body: "Published **[回归报告](/api/attachments/report/content)**.\n\nSee [联调交接](/AIG/issues/AIG-1502#document-handoff) and `report.md`." });
     await f.finish();
+    await db.update(issues).set({ completedAt: new Date("2026-12-10T08:51:23.266Z") }).where(eq(issues.id, f.task.id));
     const run = await f.run();
     await db.update(heartbeatRuns).set({ status: "succeeded" }).where(eq(heartbeatRuns.id, run.id));
     const [delivery] = await f.rows();
@@ -359,9 +360,10 @@ const support = await getEmbeddedPostgresTestSupport();
     expect(comments[0].body).toContain(f.task.title);
     expect(comments[0].body).toContain("**Status:** Done");
     expect(comments[0].body).toContain("**Assignee:** Lead");
-    expect(comments[0].body).toContain("**Completed:**");
+    expect(comments[0].body).toContain("**Completed:** 2026-12-10 08:51 UTC");
+    expect(comments[0].body).not.toContain(".266Z");
     expect(comments[0].body).toContain("**Subtasks completed:** 1/1");
-    expect(comments[0].body).toContain("> Published the requested report.");
+    expect(comments[0].body).toContain("> Published **[回归报告](/api/attachments/report/content)**.\n>\n> See [联调交接](/AIG/issues/AIG-1502#document-handoff) and `report.md`.");
     expect(await f.rows()).toMatchObject([{ status: "delivered", attempts: 5, responseCommentId: comments[0].id, error: null }]);
     expect(f.wakeup).toHaveBeenCalledTimes(1);
     expect(await undeliveredConversationComments(db, f.companyId, f.sourceId)).toEqual([]);

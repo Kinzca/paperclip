@@ -35,6 +35,7 @@ interface Props {
   mobile?: boolean;
   triggerRef?: Ref<HTMLButtonElement>;
   /** Storybook can supply a fixed catalog; the app loads it for the selected harness. */
+  onModelSwitch?: () => void;
   modelOptionsOverride?: readonly (AdapterModel & { detail?: string })[];
   renderAssigneeIdentity?: (value: string, label: string, placement: "trigger" | "option") => ReactNode;
   /** Initial presentation state for embedded examples; ordinary composers start closed. */
@@ -88,7 +89,7 @@ function AnimatedBody({ children }: { children: ReactNode }) {
 
 export function ComposerRunSettingsPicker({
   companyId, assigneeValue, currentAssigneeValue, options, agents, overrides,
-  settings, onSettingsChange, onAssigneeChange, disabled = false, mobile: mobileProp, triggerRef, modelOptionsOverride, renderAssigneeIdentity,
+  settings, onSettingsChange, onAssigneeChange, onModelSwitch, disabled = false, mobile: mobileProp, triggerRef, modelOptionsOverride, renderAssigneeIdentity,
   allowReassign = true, allowCrossAdapter = false,
   initialOpen = false, initialView = "settings", initialModelSearch = "", initialAssigneeSearch = "",
 }: Props) {
@@ -201,6 +202,7 @@ export function ComposerRunSettingsPicker({
     setAssigneeSearch("");
   };
   const chooseModel = (value: string | null) => {
+    if ((value ?? configuredModel) !== model) onModelSwitch?.();
     const nextChoices = composerEfforts(agent, value ?? configuredModel, models.map((item) => item.id));
     const preferred = selected.effort ?? getLastComposerEffort(companyId);
     onSettingsChange({ ...(crossAdapter ? { adapterType: target } : {}), model: value, effort: preferred && nextChoices.includes(preferred) ? preferred : null, fast: false });
@@ -208,6 +210,7 @@ export function ComposerRunSettingsPicker({
     setModelSearch("");
   };
   const reset = () => {
+    if (crossAdapter || model !== composerDefaultModel(assignedAgent)) onModelSwitch?.();
     rememberComposerEffort(companyId, null);
     onSettingsChange(DEFAULT_COMPOSER_RUN_SETTINGS);
     setView("settings");
@@ -280,6 +283,7 @@ export function ComposerRunSettingsPicker({
       {adapterChoices.map(type => <button key={type} type="button" aria-pressed={type === target}
         onClick={() => {
           if (type === target) return;
+          onModelSwitch?.();
           onSettingsChange({ ...DEFAULT_COMPOSER_RUN_SETTINGS, adapterType: type === assignedAgent?.adapterType ? null : type });
           setModelSearch("");
         }}

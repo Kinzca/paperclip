@@ -6,7 +6,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AppearanceProvider } from "@/context/AppearanceContext";
 import { ThemeProvider } from "@/context/ThemeContext";
 import { APPEARANCE_STORAGE_KEY } from "@/lib/appearance";
+import { CLIPLAB_PREVIEW_ANIMATIONS } from "@paperclipai/shared";
 import { AppearanceSettings } from "./AppearanceSettings";
+
+vi.mock("@/components/AgentCharacter", () => ({
+  AgentCharacter: ({ size, animationOverride, appearance }: { size: number; animationOverride: string; appearance: { paletteId: string } }) =>
+    <span data-size={size} data-animation={animationOverride} data-palette={appearance.paletteId} />,
+}));
 
 let host: HTMLDivElement;
 let root: Root;
@@ -68,7 +74,7 @@ it("syncs radius and density to the document and restores both on remount", () =
   choose("Interface density", "compact");
   expect(document.documentElement.dataset.radius).toBe("balanced");
   expect(document.documentElement.dataset.density).toBe("compact");
-  expect(JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY)!)).toEqual({
+  expect(JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY)!)).toMatchObject({
     preset: "classic-studio", radiusScale: "balanced", density: "compact",
   });
   act(() => root.unmount());
@@ -86,4 +92,24 @@ it("can return from an explicit theme to the system preference", () => {
   choose("Color theme", "system");
   expect(localStorage.getItem("paperclip.theme")).toBeNull();
   expect(document.documentElement.classList.contains("dark")).toBe(true);
+});
+
+it("previews all 13 native animation states, palettes, and pokes", () => {
+  render();
+  const savedAppearance = localStorage.getItem(APPEARANCE_STORAGE_KEY);
+  const stage = host.querySelector('[data-size="112"]')!;
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Pet animation states"] button')];
+  expect(buttons.map(button => button.textContent)).toEqual(CLIPLAB_PREVIEW_ANIMATIONS.map(item => item.label));
+  for (const [index, button] of buttons.entries()) {
+    const { id, description } = CLIPLAB_PREVIEW_ANIMATIONS[index];
+    act(() => button.click());
+    expect(stage.getAttribute("data-animation")).toBe(id);
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(description);
+  }
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Coral Mint"]')!.click());
+  expect(stage.getAttribute("data-palette")).toBe("coral-mint");
+  expect(localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBe(savedAppearance);
+  act(() => [...host.querySelectorAll("button")].find(button => button.textContent === "Poke test")!.click());
+  expect(stage.getAttribute("data-animation")).toBe("playful");
 });

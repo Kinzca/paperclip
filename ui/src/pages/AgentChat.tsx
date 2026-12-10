@@ -1,4 +1,4 @@
-import { ChatHandoffStrip, handoffIsBlocked, handoffLiveCount } from "@/components/ChatHandoffStrip";
+import { handoffIsBlocked, handoffLiveCount } from "@/lib/chatHandoffs";
 import { TaskSidePanel } from "@/components/task-side-panel";
 import { Folder, MessageSquareQuote, X } from "lucide-react";
 import { ChatHandoffTracker } from "@/components/ChatHandoffTracker";
@@ -22,7 +22,7 @@ import { isUuidLike, type Issue } from "@paperclipai/shared";
 
 export function AgentChat() {
   const { agentRef = "", chatId } = useParams<{ agentRef: string; chatId: string }>();
-  const { search } = useLocation();
+  const { search, state } = useLocation();
   const { selectedCompanyId, selectedCompany } = useCompany();
   const draft = !chatId && new URLSearchParams(search).get("new") === "1";
   const session = useQuery({
@@ -31,15 +31,16 @@ export function AgentChat() {
   });
   const userId = session.data?.user?.id ?? session.data?.session?.userId ?? null;
   const scope = JSON.stringify([selectedCompanyId, userId, agentRef, chatId, draft]);
-  return <AgentChatWorkspace key={scope} agentRef={agentRef} chatId={chatId} draft={draft}
+  return <AgentChatWorkspace key={scope} agentRef={agentRef} chatId={chatId} draft={draft} freshChatAt={state?.freshChatAt}
     companyId={selectedCompanyId} companyPrefix={selectedCompany?.issuePrefix} userId={userId}
     sessionPending={session.isPending} sessionReady={session.isSuccess} />;
 }
 
-function AgentChatWorkspace({ agentRef, chatId, draft, companyId: selectedCompanyId, companyPrefix, userId, sessionPending, sessionReady }: {
+function AgentChatWorkspace({ agentRef, chatId, draft, freshChatAt, companyId: selectedCompanyId, companyPrefix, userId, sessionPending, sessionReady }: {
   agentRef: string;
   chatId?: string;
   draft: boolean;
+  freshChatAt?: number;
   companyId: string | null;
   companyPrefix?: string;
   userId: string | null;
@@ -130,7 +131,7 @@ function AgentChatWorkspace({ agentRef, chatId, draft, companyId: selectedCompan
     void client.invalidateQueries({ queryKey: queryKeys.agentChats.detail(selectedCompanyId, userId, agent.id) });
     client.setQueryData<string[]>(pendingKey, current => current?.filter(id => id !== issue.id));
     void client.invalidateQueries({ queryKey: listKey });
-    if (mounted.current) navigate(`/chats/${encodeURIComponent(agentRouteRef(agent))}/${issue.id}`, { replace: true });
+    if (mounted.current) navigate(`/chats/${encodeURIComponent(agentRouteRef(agent))}/${issue.id}`, { replace: true, state: { freshChatAt: Date.now() } });
   }
   async function finishTitleEdit(value: string | null) {
     if (titleEditFinished.current) return;
@@ -183,7 +184,7 @@ function AgentChatWorkspace({ agentRef, chatId, draft, companyId: selectedCompan
   if (chat.data && chat.data.conversationAgentId !== agent.id) return <p className="text-sm text-destructive">{uiText("Conversation not found.")}</p>;
   return (
     <ChatHandoffTracker
-      key={chat.data?.id ?? "draft"}
+      freshChatAt={freshChatAt}
       chatId={chat.data?.id}
       companyId={agent.companyId}
       userId={userId}
@@ -227,8 +228,6 @@ function AgentChatWorkspace({ agentRef, chatId, draft, companyId: selectedCompan
             {titleError && <p role="alert" className="text-sm text-destructive">{titleError}</p>}
             {controls}
           </div>
-          {tracker && <ChatHandoffStrip handoffs={tracker.tasks} archivableIds={tracker.archivableIds}
-            accepting={tracker.accepting} error={tracker.error} onAccept={tracker.acceptAll} onOpen={tracker.openWorkbench} />}
           <div
             className="chat-conversation-body relative min-h-0 flex-1"
             onDragEnterCapture={event => {
@@ -263,6 +262,7 @@ function AgentChatWorkspace({ agentRef, chatId, draft, companyId: selectedCompan
                   blocked: tracker.tasks.some(handoffIsBlocked),
                   allDone: tracker.tasks.every(task => task.status === "done"),
                   openWorkbench: tracker.openWorkbench,
+                  setChatActive: tracker.setChatActive,
                 } : undefined,
                 composerReferences: quotedThreads.length > 0 && (
                   <div className="mx-4 flex flex-wrap gap-2 pb-2">

@@ -1,18 +1,50 @@
-import { queryKeys } from "@/lib/queryKeys";
 // @vitest-environment jsdom
+import { queryKeys } from "@/lib/queryKeys";
+import type { ChatHandoffTaskSummary } from "@paperclipai/shared";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatHandoffTracker } from "./ChatHandoffTracker";
-const state = vi.hoisted(() => ({ list: vi.fn(), read: vi.fn(), archive: vi.fn() }));
+const state = vi.hoisted(() => ({ list: vi.fn(), archived: vi.fn(), read: vi.fn(), archive: vi.fn() }));
 vi.mock("@/api/agentChats", () => ({ agentChatsApi: { listHandoffs: state.list } }));
-vi.mock("@/api/issues", () => ({ issuesApi: { markRead: state.read, archiveFromInbox: state.archive, listAllArchivedChats: async () => [] } }));
+vi.mock("@/api/issues", () => ({ issuesApi: { markRead: state.read, archiveFromInbox: state.archive, listAllArchivedChats: state.archived } }));
 vi.mock("@/lib/router", () => ({ Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a> }));
 let root: Root; let container: HTMLDivElement; let client: QueryClient;
-async function render(chatId: string) { await act(async () => root.render(<QueryClientProvider client={client}><ChatHandoffTracker chatId={chatId} companyId="company" userId="user" /></QueryClientProvider>)); }
+async function render(chatId?: string, freshChatAt?: number) { await act(async () => root.render(<QueryClientProvider client={client}><ChatHandoffTracker chatId={chatId} freshChatAt={freshChatAt} companyId="company" userId="user" /></QueryClientProvider>)); }
 async function click(text: string) { await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === text || button.getAttribute("aria-label") === text)!.click()); }
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); container = document.createElement("div"); document.body.append(container); root = createRoot(container); state.list.mockResolvedValue([{ issueId: "task", title: "Delivery", identifier: "PAP-1", status: "done", subtaskDoneCount: 3, subtaskTotalCount: 5, isLive: false, liveDescendantCount: 0, projectName: "Project", workspaceBranch: "feature/topic", workspaceCwd: "/data/work/topic", deliverableCounts: { total: 2 } }]); });
+const chatId = "11111111-1111-4111-8111-111111111111";
+const queryKey = ["chat-handoffs", "company", "user", chatId];
+function task(issueId: string, status: ChatHandoffTaskSummary["status"] = "done") {
+  return {
+    issueId, title: "Delivery", identifier: issueId, status, subtaskDoneCount: 3, subtaskTotalCount: 5,
+    isLive: status === "in_progress", liveDescendantCount: 0, projectName: "Project",
+    workspaceBranch: "feature/topic", workspaceCwd: "/data/work/topic", deliverableCounts: { total: 2 },
+  };
+}
+async function dispatch(...tasks: ReturnType<typeof task>[]) {
+  state.list.mockResolvedValue(tasks);
+  await act(async () => client.invalidateQueries({ queryKey }));
+}
+function floatingCard() {
+  return container.querySelector('.chat-floating-card[aria-label="Task handoffs"]');
+}
+async function loadHistory() {
+  await render(chatId);
+  await act(async () => vi.waitFor(() => expect(client.getQueryState(queryKey)?.status).toBe("success")));
+  await vi.waitFor(() => expect(state.archived).toHaveBeenCalled());
+}
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.clearAllMocks();
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  state.list.mockResolvedValue([task("task")]);
+  state.archived.mockResolvedValue([]);
+});
 afterEach(async () => { await act(async () => root.unmount()); client.clear(); container.remove(); vi.unstubAllGlobals(); });
 it.each(["chat:agent", "not-a-uuid"])("keeps draft %s offline even when expanded", async id => { await render(id); await click("Open handoff tracker"); expect(state.list).not.toHaveBeenCalled(); expect(container.textContent).toContain("Send your first message"); expect(container.textContent).not.toContain("Validation error"); });
 it("starts folded, renders progress, branch and worktree and accepts a delivery", async () => { await render("11111111-1111-4111-8111-111111111111"); expect(container.querySelector(".chat-workbench[aria-hidden=true][inert]")).not.toBeNull(); await click("Open handoff tracker"); expect(container.textContent).toContain("3/5"); expect(container.textContent).toContain("feature/topic"); expect(container.textContent).toContain("/data/work/topic"); await vi.waitFor(() => expect(container.textContent).toContain("Accept and archive")); client.setQueryData(queryKeys.issues.listMineByMe("company"), [{ id: "task" }]); await click("Accept and archive"); expect(client.getQueryData(queryKeys.issues.listMineByMe("company"))).toEqual([]); expect(state.read).toHaveBeenCalledWith("task"); expect(state.archive).toHaveBeenCalledWith("task", true, true); });
@@ -20,7 +52,7 @@ it("starts folded, renders progress, branch and worktree and accepts a delivery"
 
 it("switches from a compact floating summary to the workbench", async () => {
   await render("11111111-1111-4111-8111-111111111111");
-  await click("Outputs & tasks");
+  await click("Task handoffs");
   expect(container.querySelector('[data-workbench="floating"] > .chat-conversation-content')).not.toBeNull();
   expect(container.querySelector('[data-workbench="floating"] > .chat-handoff-column > .chat-floating-card.appearance-elevated')).not.toBeNull();
   expect(container.querySelector(".chat-workbench[data-collapsed=true]")).not.toBeNull();
@@ -35,4 +67,58 @@ it("switches from a compact floating summary to the workbench", async () => {
   await act(async () => workbench!.querySelector<HTMLButtonElement>('[aria-label="Close handoff tracker"]')!.click());
   expect(container.querySelector(".chat-workbench[aria-hidden=true][inert]")).toBe(workbench);
   expect(document.activeElement?.getAttribute("aria-label")).toBe("Open handoff tracker");
+});
+
+it("deduplicates worktrees and exposes compact archive actions for terminal tasks", async () => {
+  state.list.mockResolvedValue([
+    { ...task("PAP-1"), proxyAttention: { handlingState: "escalated_to_board" } },
+    task("PAP-2"),
+    task("already-archived"),
+    { ...task("PAP-3", "blocked"), projectName: null, workspaceBranch: null, workspaceCwd: null },
+  ]);
+  state.archived.mockResolvedValue([{ id: "already-archived" }]);
+  await loadHistory();
+  await click("Task handoffs");
+  const card = floatingCard()!;
+  await vi.waitFor(() => expect(card.querySelectorAll('button[data-variant="outline"][data-size="xs"]')).toHaveLength(3));
+  expect(card.textContent?.match(/feature\/topic/g)).toHaveLength(1);
+  expect(card.textContent).toContain("Accept & archive all");
+  expect(card.querySelectorAll('span[data-state="blocked"]')).toHaveLength(2);
+  expect(card.querySelector('a[href="/issues/already-archived"]')).toBeNull();
+  expect(card.querySelector('a[href="/issues/PAP-1"]')?.previousElementSibling?.getAttribute("data-state")).toBe("done");
+  await click("Accept & archive all");
+  expect(state.archive.mock.calls).toEqual([["PAP-1", true, true], ["PAP-2", true, true]]);
+});
+
+it("opens on new dispatch, respects Escape and close, and opens again for another dispatch", async () => {
+  await loadHistory();
+  expect(floatingCard()).toBeNull();
+  const first = task("PAP-2", "in_progress");
+  await dispatch(task("task"), first);
+  await vi.waitFor(() => expect(floatingCard()).not.toBeNull());
+  await act(async () => floatingCard()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(floatingCard()).toBeNull();
+  await dispatch(task("task"), first);
+  expect(floatingCard()).toBeNull();
+  const second = task("PAP-3", "in_progress");
+  await dispatch(task("task"), first, second);
+  await vi.waitFor(() => expect(floatingCard()).not.toBeNull());
+  await click("Close");
+  await dispatch(task("task"), first, second);
+  expect(floatingCard()).toBeNull();
+});
+
+it("keeps the workbench open on dispatch", async () => {
+  await loadHistory();
+  await click("Open handoff tracker");
+  await dispatch(task("task"), task("PAP-2", "in_progress"));
+  await vi.waitFor(() => expect(container.querySelector(".chat-workbench[data-collapsed=false]")?.textContent).toContain("PAP-2"));
+  expect(floatingCard()).toBeNull();
+});
+
+it.each(["draft transition", "new-route remount"])("opens for the first dispatch after %s", async mode => {
+  state.list.mockResolvedValue([task("PAP-1", "in_progress")]);
+  if (mode === "draft transition") await render();
+  await render(chatId, mode === "new-route remount" ? Date.now() : undefined);
+  await vi.waitFor(() => expect(floatingCard()).not.toBeNull());
 });

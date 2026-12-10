@@ -10,13 +10,14 @@ export interface AgentCharacterProps extends Omit<AgentAvatarProps, "pose" | "si
   size?: AgentAvatarProps["size"] | 44 | 112;
   state?: CharacterState | "error";
   animationOverride?: string | null;
+  animationReplay?: number;
   motion?: "auto" | "still";
   trackingRegion?: RefObject<HTMLElement | null>;
   trackingScope?: "region" | "page";
   followCursor?: boolean;
   followRotation?: boolean;
 }
-export function AgentCharacter({ agent, appearance, size = 256, state = "idle", muted = false, motion = "auto", animationOverride, trackingRegion, trackingScope = "region", followCursor = true, followRotation = true, className, label, name }: AgentCharacterProps) {
+export function AgentCharacter({ agent, appearance, size = 256, state = "idle", muted = false, motion = "auto", animationOverride, animationReplay, trackingRegion, trackingScope = "region", followCursor = true, followRotation = true, className, label, name }: AgentCharacterProps) {
   const pose = state === "error" ? "confused" : state;
   const identity = useMemo(() => resolveAgentAppearance(appearance ?? agent?.appearance, agent?.id), [appearance, agent?.appearance, agent?.id]);
   const root = useRef<HTMLSpanElement>(null), host = useRef<HTMLSpanElement>(null), player = useRef<Player | null>(null);
@@ -60,9 +61,9 @@ export function AgentCharacter({ agent, appearance, size = 256, state = "idle", 
   useEffect(() => {
     if (!player.current) return;
     void import("@paperclipai/shared/cliplab/definition").then(library => {
-      player.current?.setAnimation(animationOverride ? library.liveAnimationId(animationOverride) : library.animationId(pose));
+      player.current?.setAnimation(animationOverride ? library.liveAnimationId(animationOverride) : library.animationId(pose), animationReplay !== undefined);
     });
-  }, [pose, ready, animationOverride]);
+  }, [pose, ready, animationOverride, animationReplay]);
   return <span ref={root} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}
     className={cn("relative inline-block shrink-0", size === 112 ? "size-28" : size === 44 ? "size-11" : avatarSizeClasses[size], className)}>
     <AgentAvatar agent={agent} appearance={identity} size={size === 512 ? 512 : 256} name={name} pose={pose} muted={muted} className={cn("size-full", ready && !identity.customAvatarAssetId && "invisible")} />

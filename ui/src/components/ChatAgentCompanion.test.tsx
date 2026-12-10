@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AppearanceProvider } from "@/context/AppearanceContext";
 import { APPEARANCE_STORAGE_KEY } from "@/lib/appearance";
-import { handoffIsBlocked } from "./ChatHandoffStrip";
+import { handoffIsBlocked } from "@/lib/chatHandoffs";
 import type { ChatHandoffTaskSummary } from "@paperclipai/shared";
 import { ChatAgentCompanion, resolveCompanionState } from "./ChatAgentCompanion";
 
@@ -49,7 +49,7 @@ it.each([
 ] as const)("maps %o to %s and the corresponding character state", async (input, state, character) => {
   expect(resolveCompanionState(input)).toBe(state);
   await render({ state });
-  expect(container.querySelector(`[data-state="${state}"] [data-character="${character}"][data-size="44"]`)).not.toBeNull();
+  expect(container.querySelector(`[data-state="${state}"] [data-character="${character}"][data-size="48"]`)).not.toBeNull();
 });
 
 it("updates the working timer and keeps the 112-pixel welcome character interactive", async () => {
@@ -110,4 +110,23 @@ it.each(["done", "cancelled"] as const)("does not show attention for terminal %s
   await render({ state });
   expect(container.querySelector('[data-animation="confused"]')).toBeNull();
   expect(container.textContent).not.toContain("Attention needed");
+});
+
+it("perches the 48px companion and reacts only after a model switch", async () => {
+  await render({ state: "idle", modelSwitchNonce: 0 });
+  expect(container.querySelector('[data-perched] [data-size="48"][data-animation="idle"]')).not.toBeNull();
+  expect(container.querySelector('[role="status"]')).toBeNull();
+  await render({ state: "idle", modelSwitchNonce: 1 });
+  expect(container.querySelector('[data-animation="modelSwitch"]')).not.toBeNull();
+  expect(container.querySelector('[role="status"]')?.textContent).toBe("Switched model!");
+  await act(async () => vi.advanceTimersByTime(1400));
+  expect(container.querySelector('[data-animation="idle"]')).not.toBeNull();
+});
+
+it("suppresses model-switch reactions when Easter eggs are off", async () => {
+  localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify({ companionEasterEggs: false }));
+  await render({ state: "idle", modelSwitchNonce: 0 });
+  await render({ state: "idle", modelSwitchNonce: 1 });
+  expect(container.querySelector('[data-animation="idle"]')).not.toBeNull();
+  expect(container.querySelector('[role="status"]')).toBeNull();
 });

@@ -49,20 +49,22 @@ export type CompanionHandoffs = {
   blocked: boolean;
   allDone: boolean;
   openWorkbench: () => void;
+  setChatActive?: (active: boolean) => void;
 };
 
-export function ChatAgentCompanion({ agent, state, startedAt, live = 0, onOpenWorkbench, welcome }: {
+export function ChatAgentCompanion({ agent, state, startedAt, live = 0, onOpenWorkbench, welcome, modelSwitchNonce }: {
   agent?: Agent;
   state: CompanionState;
   startedAt?: number | null;
   live?: number;
   onOpenWorkbench?: () => void;
   welcome?: boolean;
+  modelSwitchNonce?: number;
 }) {
   useUiLocale();
   const { preferences: { companionEasterEggs } } = useAppearance();
   const [now, setNow] = useState(Date.now);
-  const [reaction, setReaction] = useState<{ text: string; id: number; dizzy: boolean } | null>(null);
+  const [reaction, setReaction] = useState<{ text: string; id: number; animation: "dizzy" | "playful" | "modelSwitch" } | null>(null);
   const [sleepy, setSleepy] = useState(false);
   const [waking, setWaking] = useState(false);
   const [awakeListening, setAwakeListening] = useState(false);
@@ -100,6 +102,16 @@ export function ChatAgentCompanion({ agent, state, startedAt, live = 0, onOpenWo
     setReaction(null);
   }, [companionEasterEggs]);
 
+  const previousModelSwitch = useRef(modelSwitchNonce);
+  useEffect(() => {
+    if (previousModelSwitch.current === modelSwitchNonce) return;
+    previousModelSwitch.current = modelSwitchNonce;
+    if (!companionEasterEggs) return;
+    setReaction({ text: "Switched model!", id: ++reactionId.current, animation: "modelSwitch" });
+    window.clearTimeout(reactionTimer.current);
+    reactionTimer.current = window.setTimeout(() => setReaction(null), 1400);
+  }, [modelSwitchNonce, companionEasterEggs]);
+
   const label = state === "working" && startedAt
     ? uiText("Working · {{elapsed}}", { elapsed: formatDurationMs(now - startedAt) })
     : uiText(stateLabels[state], { count: live });
@@ -113,31 +125,33 @@ export function ChatAgentCompanion({ agent, state, startedAt, live = 0, onOpenWo
     pokes.current = [...pokes.current.filter(time => at - time <= 2500), at];
     const dizzy = pokes.current.length >= 5;
     if (dizzy) pokes.current = [];
-    setReaction({ text: dizzy ? "Whoa, getting dizzy!" : pokeLabels[state], id: ++reactionId.current, dizzy });
+    setReaction({ text: dizzy ? "Whoa, getting dizzy!" : pokeLabels[state], id: ++reactionId.current, animation: dizzy ? "dizzy" : "playful" });
     window.clearTimeout(reactionTimer.current);
     reactionTimer.current = window.setTimeout(() => setReaction(null), dizzy ? 2400 : 2000);
   }
   const visualState = state === "idle" && awakeListening ? "listening" : state;
-  const animation = activeReaction ? activeReaction.dizzy ? "dizzy" : "playful"
+  const animation = activeReaction ? activeReaction.animation
     : waking ? "wake" : sleepy && state === "idle" ? "sleepy"
     : visualState === "blocked" ? "confused" : visualState === "success" ? "happy" : visualState;
   const displayLabel = sleepy && state === "idle" ? uiText("Dozing…") : waking || awakeListening && state === "idle" ? uiText("Listening…") : label;
   return (
-    <div className="chat-companion relative inline-flex shrink-0 items-center gap-1.5" data-state={visualState} data-welcome={welcome || undefined}>
+    <div className="chat-companion relative inline-flex shrink-0 items-center gap-1.5" data-state={visualState} data-welcome={welcome || undefined} data-perched={!welcome || undefined}>
       <button type="button" className="chat-companion-button relative inline-flex cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         aria-label={welcome && state === "idle" ? uiText("Say hello to {{agentName}}", { agentName: agent?.name ?? uiText("your agent") }) : displayLabel}
-        title={opensWorkbench ? uiText("Outputs & tasks") : displayLabel}
+        title={opensWorkbench ? uiText("Task handoffs") : displayLabel}
         
         onPointerEnter={wake}
         onClick={poke}>
         <span className="chat-companion-glow" aria-hidden />
-        <span className="chat-companion-face" data-reaction={activeReaction ? activeReaction.dizzy ? "dizzy" : "poke" : undefined}>
-          <AgentCharacter agent={agent} size={welcome ? 112 : 44}
-            state={characterStates[visualState]} animationOverride={animation}
+        <span className="chat-companion-face" data-reaction={activeReaction?.animation}>
+          <AgentCharacter agent={agent} size={welcome ? 112 : 48}
+            state={characterStates[visualState]} animationOverride={animation} animationReplay={activeReaction?.id}
             trackingScope="page" />
         </span>
       </button>
-      {!welcome && <span className="chat-companion-status text-xs">{displayLabel}</span>}
+      {!welcome && (opensWorkbench
+        ? <button type="button" className="chat-companion-status rounded-full bg-muted px-2 py-0.5 text-xs hover:bg-accent" onClick={onOpenWorkbench}>{displayLabel}</button>
+        : <span className="chat-companion-status rounded-full bg-muted px-2 py-0.5 text-xs">{displayLabel}</span>)}
       {activeReaction && <span role="status" className="chat-companion-speech rounded-lg border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm">{uiText(activeReaction.text)}</span>}
     </div>
   );

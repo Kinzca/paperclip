@@ -53,7 +53,7 @@ it("keeps the old agent deep link as an unsaved draft until first send", async (
   await act(async () => host.querySelector<HTMLButtonElement>("[data-chat]")!.click());
   expect(state.create).toHaveBeenCalledWith("company", agentId, { title: "Clarify this goal" });
   expect(state.send).toHaveBeenCalledWith(chatId, "Clarify this goal");
-  expect(state.navigate).toHaveBeenCalledWith(`/chats/alice/${chatId}`, { replace: true });
+  expect(state.navigate).toHaveBeenCalledWith(`/chats/alice/${chatId}`, { replace: true, state: { freshChatAt: expect.any(Number) } });
 });
 
 function dragReference(type: string, threadId = "33333333-3333-4333-8333-333333333333") {
@@ -82,7 +82,7 @@ it("opens an explicit draft without loading the previous topic and retries a fai
   await act(async () => host.querySelector<HTMLButtonElement>("[data-chat]")!.click());
   expect(state.create).toHaveBeenCalledOnce();
   expect(state.send).toHaveBeenLastCalledWith(chatId, expect.stringMatching(/Previous conversation.*\n.*PAP-42.*\n.*Latest reply\n\nClarify this goal/));
-  expect(state.navigate).toHaveBeenCalledWith(`/chats/alice/${chatId}`, { replace: true });
+  expect(state.navigate).toHaveBeenCalledWith(`/chats/alice/${chatId}`, { replace: true, state: { freshChatAt: expect.any(Number) } });
   expect(host.textContent).not.toContain("Previous conversation");
 });
 

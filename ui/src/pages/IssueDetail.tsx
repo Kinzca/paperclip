@@ -8115,7 +8115,7 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
                       <span className="min-w-0 flex-1 truncate">
                         <span className="font-medium text-foreground">{conversationAgent.name}</span> · {currentCompany?.name}
                       </span>
-                      <span className="shrink-0">{uiText(issue.proxyAttention ? "Proxy handling" : isActiveProxyAgent ? "Executive proxy" : "Direct chat")}</span>
+                      <span className="shrink-0 rounded-full bg-muted px-2 py-0.5">{uiText(issue.proxyAttention ? "Proxy handling" : isActiveProxyAgent ? "Executive proxy" : "Direct chat")}</span>
                     </div>
                   ) : undefined}
                   composerAccessory={

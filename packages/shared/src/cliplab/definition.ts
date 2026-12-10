@@ -27,5 +27,21 @@ export function characterStill(definition: Definition, state: CharacterState): S
   return sampleDefinition(definition, animationId(state), 0.6);
 }
 
-export type LiveCharacterAnimationId = "idle" | "listening" | "thinking" | "working" | "happy" | "playful" | "sleepy" | "wake" | "confused" | "loading" | "supervising" | "dizzy";
+export const CLIPLAB_PREVIEW_ANIMATIONS = [
+  { id: "idle", label: "Idle", description: "Waiting for your next message." },
+  { id: "sleepy", label: "Dozing", description: "Nodding off after a quiet moment." },
+  { id: "wake", label: "Wake up", description: "Perking up when you return." },
+  { id: "listening", label: "Listening", description: "Paying attention while you type." },
+  { id: "thinking", label: "Thinking", description: "Considering what to do next." },
+  { id: "working", label: "Working", description: "Focused on the current task." },
+  { id: "supervising", label: "Supervising", description: "Keeping an eye on delegated work." },
+  { id: "loading", label: "Loading spin", description: "Spinning while content loads." },
+  { id: "confused", label: "Confused", description: "Looking for help with a blocker." },
+  { id: "happy", label: "Celebrating delivery", description: "Celebrating completed work." },
+  { id: "playful", label: "Playful tease", description: "Sticking out its tongue after a poke." },
+  { id: "modelSwitch", label: "Model switch", description: "A quick head turn, wink, and sparkle." },
+  { id: "dizzy", label: "Dizzy", description: "Wobbling after several quick pokes." },
+] as const;
+
+export type LiveCharacterAnimationId = typeof CLIPLAB_PREVIEW_ANIMATIONS[number]["id"];
 export function liveAnimationId(id: string): string { return id === "success" ? "happy" : id === "rest" ? "idle" : id; }

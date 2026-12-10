@@ -1,3 +1,7 @@
+import { useRef, useState } from "react";
+import { appearanceForPalette, CLIPLAB_PREVIEW_ANIMATIONS, type LiveCharacterAnimationId } from "@paperclipai/shared";
+import { AgentCharacter } from "@/components/AgentCharacter";
+import { Button } from "@/components/ui/button";
 import { ToggleSwitch } from "@/components/ui/toggle-switch";
 import { Check } from "lucide-react";
 import { SelectField } from "@/components/ui/select-field";
@@ -7,10 +11,37 @@ import { uiText, useUiLocale } from "@/i18n/ui";
 import { APPEARANCE_OPTIONS, APPEARANCE_PRESETS, type AppearancePreferences } from "@/lib/appearance";
 import { cn } from "@/lib/utils";
 
+const previewPalettes = [
+  ["bubblegum-sky", "Default palette"],
+  ["pink-lemonade", "Pink Lemonade"],
+  ["orchid-peach", "Orchid Peach"],
+  ["coral-mint", "Coral Mint"],
+  ["lime-lagoon", "Lime Lagoon"],
+  ["arctic-blue", "Arctic Blue"],
+  ["solar-flare", "Solar Flare"],
+  ["violet-ember", "Violet Ember"],
+] as const;
+
 export function AppearanceSettings() {
   useUiLocale();
   const { preferences, updateAppearance } = useAppearance();
   const { preference, setTheme } = useTheme();
+
+  const [palette, setPalette] = useState<(typeof previewPalettes)[number][0]>("bubblegum-sky");
+  const [preview, setPreview] = useState<{ id: LiveCharacterAnimationId; replay: number }>({ id: "idle", replay: 0 });
+  const pokes = useRef<number[]>([]);
+  const animation = CLIPLAB_PREVIEW_ANIMATIONS.find(item => item.id === preview.id)!;
+
+  function play(id: LiveCharacterAnimationId) {
+    setPreview(previous => ({ id, replay: previous.replay + 1 }));
+  }
+  function poke() {
+    const now = Date.now();
+    pokes.current = [...pokes.current.filter(time => now - time <= 2500), now];
+    const dizzy = pokes.current.length >= 5;
+    if (dizzy) pokes.current = [];
+    play(dizzy ? "dizzy" : "playful");
+  }
 
   return (
     <div className="appearance-settings mx-auto flex max-w-3xl flex-col px-6 py-8">
@@ -82,10 +113,38 @@ export function AppearanceSettings() {
             {Object.entries(APPEARANCE_OPTIONS.density).map(([value, label]) => <option key={value} value={value}>{uiText(label)}</option>)}
           </SelectField>
         </label>
-        <div className="flex items-center gap-2 text-sm font-medium">
-          <ToggleSwitch aria-label={uiText("Companion Easter eggs")} checked={preferences.companionEasterEggs}
-            onCheckedChange={companionEasterEggs => updateAppearance({ companionEasterEggs })} />
-          {uiText("Companion Easter eggs")}
+      </section>
+      <section aria-labelledby="companion-preview-heading" className="appearance-card flex flex-col gap-4 border p-4">
+        <h2 id="companion-preview-heading" className="font-semibold">{uiText("Companion pet preview")}</h2>
+        <div className="companion-preview-stage flex justify-center rounded-lg border p-4">
+          <button type="button" aria-label={uiText("Poke preview pet")} onClick={poke}
+            className="inline-flex cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-ring">
+            <AgentCharacter appearance={appearanceForPalette(palette)} size={112} animationOverride={preview.id}
+              animationReplay={preview.replay} trackingScope="page" />
+          </button>
+        </div>
+        <div role="group" aria-label={uiText("Preview palette")} className="flex flex-wrap gap-2">
+          {previewPalettes.map(([id, label]) => <button key={id} type="button" aria-label={uiText(label)} title={uiText(label)}
+            aria-pressed={palette === id} onClick={() => setPalette(id)}
+            className="companion-preview-swatch size-7 rounded-full border focus-visible:outline-2 focus-visible:outline-ring"
+            style={{ backgroundImage: `linear-gradient(var(--agent-cap-v1-${id}-a), var(--agent-cap-v1-${id}-b))` }} />)}
+        </div>
+        <div role="group" aria-label={uiText("Pet animation states")} className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {CLIPLAB_PREVIEW_ANIMATIONS.map(({ id }) => <Button key={id} type="button" size="sm"
+            aria-pressed={preview.id === id} variant={preview.id === id ? "secondary" : "outline"}
+            className="rounded-full" onClick={() => play(id)}>{uiText(`Pet state: ${id}`)}</Button>)}
+        </div>
+        <p role="status" className="flex flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground">
+          <code className="font-mono text-foreground">{animation.id}</code>
+          <span>{uiText(animation.description)}</span>
+        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <ToggleSwitch aria-label={uiText("Companion Easter eggs")} checked={preferences.companionEasterEggs}
+              onCheckedChange={companionEasterEggs => updateAppearance({ companionEasterEggs })} />
+            {uiText("Companion Easter eggs")}
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={poke}>{uiText("Poke test")}</Button>
         </div>
       </section>
     </div>

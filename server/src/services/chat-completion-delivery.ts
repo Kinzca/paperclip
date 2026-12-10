@@ -228,16 +228,18 @@ async function deliverFallback(db: Db, id: string, taskId: string, companyId: st
       from descendants
     `);
     const result = await taskResult(tx, task);
+    const excerpt = facts.summary ? String(facts.summary).trim() : "";
+    const quote = excerpt.split("\n").map(line => line.trim() ? `> ${line}` : ">").join("\n");
     const terminalStatus = task.status === "cancelled" ? "Cancelled" : "Done";
     const body = [
       `[${markdownText(task.identifier ?? "Open task")}](/issues/${task.id}) · ${markdownText(task.title, 200)}`,
       "",
       `- **Status:** ${terminalStatus}`,
       ...(facts.assignee ? [`- **Assignee:** ${markdownText(String(facts.assignee), 120)}`] : []),
-      ...(completedAt ? [`- **${task.status === "cancelled" ? "Cancelled at" : "Completed"}:** ${completedAt.toISOString()}`] : []),
+      ...(completedAt ? [`- **${task.status === "cancelled" ? "Cancelled at" : "Completed"}:** ${completedAt.toISOString().slice(0, 16).replace("T", " ")} UTC`] : []),
       ...(result.workspaceBranch ? [`- **Git branch:** ${markdownText(String(result.workspaceBranch), 160)}`] : []),
       `- **Subtasks completed:** ${facts.done}/${facts.total}`,
-      ...(facts.summary ? ["", `> ${markdownText(String(facts.summary))}`] : []),
+      ...(excerpt ? ["", quote] : []),
     ].join("\n");
     const [comment] = await tx.insert(issueComments).values({
       companyId, issueId: conversation.id,

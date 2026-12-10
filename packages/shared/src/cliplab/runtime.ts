@@ -75,7 +75,7 @@ export function createCharacter(target: HTMLElement, definition: Definition, opt
   } catch (error) { destroy(); throw error }
 
   return {
-    setAnimation(id: string) { if (animation === id) return; animation = id; elapsed = 0; renderSafely() },
+    setAnimation(id: string, restart = false) { if (animation === id && !restart) return; animation = id; elapsed = 0; renderSafely() },
     setDefinition(value: Definition) { definition = value; renderSafely() },
     seek(seconds: number) { elapsed = Math.max(0, seconds); renderSafely() },
     pause() { playing = false; sync() },

@@ -4,6 +4,7 @@ import { isUuidLike, type ChatHandoffTaskSummary } from "@paperclipai/shared";
 import { agentChatsApi } from "@/api/agentChats";
 import { issuesApi } from "@/api/issues";
 import { queryKeys } from "@/lib/queryKeys";
+import { handoffIsActive, handoffIsBlocked, handoffLiveCount } from "@/lib/chatHandoffs";
 import { beginLocalInboxArchive, confirmLocalInboxArchive, removeIssueFromInboxCaches, invalidateInboxIssueQueries } from "@/lib/inboxArchiveCache";
 import { Link } from "@/lib/router";
 import { uiText, useUiLocale } from "@/i18n/ui";
@@ -11,20 +12,27 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { PanelsTopLeft, ListFilter, X, Maximize2, Minimize2, Copy } from "lucide-react";
 
-import { handoffIsActive } from "./ChatHandoffStrip";
-
 type TrackerActions = {
   tasks: ChatHandoffTaskSummary[];
-  archivableIds: string[];
-  accepting: boolean;
-  error: Error | null;
-  acceptAll: (ids: string[]) => void;
+  setChatActive: (active: boolean) => void;
   openWorkbench: (id?: string) => void;
 };
 
-export function ChatHandoffTracker({ chatId, companyId, userId, children, details }: { chatId?: string; companyId: string; userId: string | null; details?: ReactNode; children?: (controls: ReactNode, actions: TrackerActions) => ReactNode }) {
+export function ChatHandoffTracker({ chatId, freshChatAt, companyId, userId, children, details }: { chatId?: string; freshChatAt?: number; companyId: string; userId: string | null; details?: ReactNode; children?: (controls: ReactNode, actions: TrackerActions) => ReactNode }) {
   useUiLocale();
   const [panel, setPanel] = useState<"closed" | "floating" | "workbench">("closed");
+  const [chatActive, setChatActive] = useState(false);
+  const persistedChatId = chatId && isUuidLike(chatId) ? chatId : undefined;
+  const seenByChat = useRef(new Map<string, Set<string>>());
+  const previousChat = useRef(persistedChatId);
+  useEffect(() => {
+    if (previousChat.current === persistedChatId) return;
+    if (!previousChat.current && persistedChatId && !seenByChat.current.has(persistedChatId)) {
+      seenByChat.current.set(persistedChatId, new Set());
+    }
+    previousChat.current = persistedChatId;
+    setPanel("closed");
+  }, [persistedChatId]);
   const open = panel === "workbench";
   const floating = panel === "floating";
   const [wide, setWide] = useState(false);
@@ -62,15 +70,38 @@ export function ChatHandoffTracker({ chatId, companyId, userId, children, detail
   }
   const tabs = [{ id: "handoffs", label: "Handoffs & worktrees" }, { id: "details", label: "Conversation details" }];
   const client = useQueryClient();
-  const query = useQuery({ queryKey: ["chat-handoffs", companyId, userId, chatId], queryFn: () => agentChatsApi.listHandoffs(chatId!), enabled: !!chatId && isUuidLike(chatId), refetchInterval: query => query.state.data?.length && !query.state.data.some(handoffIsActive) ? 15_000 : 5000 });
+  const isFreshChat = () => freshChatAt !== undefined && Date.now() - freshChatAt < 60_000;
+  const freshChat = isFreshChat();
+  const query = useQuery({
+    queryKey: ["chat-handoffs", companyId, userId, persistedChatId],
+    queryFn: () => agentChatsApi.listHandoffs(persistedChatId!),
+    enabled: !!persistedChatId,
+    refetchInterval: query => chatActive || isFreshChat()
+      || query.state.data?.some(handoffIsActive) ? 5_000 : 15_000,
+  });
   const tasks = query.data ?? [];
   const filter = search.trim().toLocaleLowerCase();
   const matchingTasks = tasks.filter(task =>
     [task.identifier, task.title, task.projectName, task.workspaceBranch, task.workspaceCwd]
       .some(value => value?.toLocaleLowerCase().includes(filter)),
   );
-  const archived = useQuery({ queryKey: ["chat-handoff-archives", companyId, userId], queryFn: () => issuesApi.listAllArchivedChats(companyId, {}), enabled: !!chatId && isUuidLike(chatId) && tasks.some(task => task.status === "done") });
+  const archived = useQuery({ queryKey: ["chat-handoff-archives", companyId, userId], queryFn: () => issuesApi.listAllArchivedChats(companyId, {}), enabled: !!persistedChatId && tasks.length > 0 });
   const archivedIds = new Set((archived.data ?? []).map(task => task.id));
+  useEffect(() => {
+    if (!persistedChatId || !query.isSuccess) return;
+    const tasks = query.data;
+    let seen = seenByChat.current.get(persistedChatId);
+    if (!seen) {
+      seen = new Set(freshChat ? [] : tasks.map(task => task.issueId));
+      seenByChat.current.set(persistedChatId, seen);
+    }
+    // Hold new IDs until the archive lookup can distinguish dispatches from archived handoffs.
+    if (!archived.isSuccess) return;
+    const archivedIds = new Set(archived.data.map(task => task.id));
+    const dispatched = tasks.some(task => !seen.has(task.issueId) && !archivedIds.has(task.issueId));
+    for (const task of tasks) seen.add(task.issueId);
+    if (dispatched) setPanel(current => current === "closed" ? "floating" : current);
+  }, [persistedChatId, query.isSuccess, query.data, archived.isSuccess, archived.data, freshChat]);
   const archivableIds = archived.isSuccess
     ? tasks.filter(task => task.status === "done" && !handoffIsActive(task) && !archivedIds.has(task.issueId)).map(task => task.issueId)
     : [];
@@ -93,7 +124,7 @@ export function ChatHandoffTracker({ chatId, companyId, userId, children, detail
     onSettled: async () => {
       await Promise.all([
         invalidateInboxIssueQueries(client, companyId),
-        client.invalidateQueries({ queryKey: ["chat-handoffs", companyId, userId, chatId] }),
+        client.invalidateQueries({ queryKey: ["chat-handoffs", companyId, userId, persistedChatId] }),
         client.invalidateQueries({ queryKey: ["chat-handoff-archives", companyId, userId] }),
         client.invalidateQueries({ queryKey: queryKeys.agentChats.list(companyId, userId) }),
         client.invalidateQueries({ queryKey: ["archived-chats", companyId] }),
@@ -101,24 +132,78 @@ export function ChatHandoffTracker({ chatId, companyId, userId, children, detail
     },
   });
   const activeTasks = tasks.filter(task => !archivedIds.has(task.issueId));
-  const running = activeTasks.filter(task => task.isLive || task.liveDescendantCount > 0).length;
+  const running = activeTasks.filter(task => handoffLiveCount(task) > 0).length;
+  const blocked = activeTasks.filter(handoffIsBlocked).length;
   const done = activeTasks.filter(task => task.status === "done").length;
+  const worktrees = new Map<string, ChatHandoffTaskSummary>();
+  for (const task of activeTasks) {
+    const { projectName, workspaceBranch, workspaceCwd } = task;
+    if (!projectName && !workspaceBranch && !workspaceCwd) continue;
+    const key = `${projectName ?? ""}\0${workspaceBranch ?? ""}\0${workspaceCwd ?? ""}`;
+    const existing = worktrees.get(key);
+    if (!existing || (!existing.executionWorkspaceId && task.executionWorkspaceId)) worktrees.set(key, task);
+  }
+  const summary = uiText("{{running}} running · {{blocked}} blocked · {{done}} done", { running, blocked, done });
+  const statusCount = blocked ? uiText("{{count}} blocked", { count: blocked })
+    : running ? uiText("{{count}} running", { count: running })
+    : uiText("{{count}} done", { count: done });
+  const indicator = blocked ? "blocked" : running ? "live" : undefined;
   const controls = (
     <div className="ml-auto flex shrink-0 items-center justify-end gap-1">
-      <Button ref={floatingToggle} variant="ghost" size="icon-sm" title={uiText("Outputs & tasks")} aria-label={uiText("Outputs & tasks")} aria-pressed={floating} onClick={() => setPanel(floating ? "closed" : "floating")}><ListFilter className="size-4" /></Button>
-      <Button ref={workbenchToggle} variant="ghost" size="icon-sm" title={uiText(open ? "Close handoff tracker" : "Open handoff tracker")} aria-label={uiText(open ? "Close handoff tracker" : "Open handoff tracker")} aria-expanded={open} onClick={() => setPanel(open ? "closed" : "workbench")} className="relative"><PanelsTopLeft className="size-4" />{running > 0 && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-primary motion-safe:animate-pulse" />}</Button>
+      <Button ref={floatingToggle} variant="ghost" size="icon-sm" title={uiText("Task handoffs")} aria-label={uiText("Task handoffs")}
+        aria-description={indicator ? summary : undefined} aria-pressed={floating}
+        onClick={() => setPanel(floating ? "closed" : "floating")} className="relative">
+        <ListFilter className="size-4" />
+        {indicator && <span aria-hidden className="chat-handoff-state absolute right-1 top-1 size-1.5 rounded-full bg-current motion-safe:data-[state=live]:animate-pulse" data-state={indicator} />}
+      </Button>
+      <Button ref={workbenchToggle} variant="ghost" size="icon-sm" title={uiText(open ? "Close handoff tracker" : "Open handoff tracker")} aria-label={uiText(open ? "Close handoff tracker" : "Open handoff tracker")} aria-expanded={open} onClick={() => setPanel(open ? "closed" : "workbench")}><PanelsTopLeft className="size-4" /></Button>
     </div>
   );
-  return <div className="agent-chat-desktop flex h-full min-h-0 min-w-0" data-workbench={floating ? "floating" : open ? wide ? "wide" : "normal" : "closed"}>
-    <div className="chat-conversation-content flex min-h-0 min-w-0 flex-1 flex-col">{children ? children(controls, { tasks, archivableIds, accepting: accept.isPending, error: accept.error, acceptAll: ids => accept.mutate({ ids }), openWorkbench }) : controls}</div>
+  return <div className="agent-chat-desktop flex h-full min-h-0 min-w-0" data-workbench={floating ? "floating" : open ? wide ? "wide" : "normal" : "closed"}
+    onKeyDown={event => {
+      if (floating && event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing
+        && !(event.target instanceof Element && event.target.closest('[role="dialog"], [role="listbox"]'))) closeFloating();
+    }}>
+    <div className="chat-conversation-content flex min-h-0 min-w-0 flex-1 flex-col">{children ? children(controls, { tasks, setChatActive, openWorkbench }) : controls}</div>
     <div className="chat-handoff-column min-h-0 min-w-0 overflow-hidden" inert={panel === "closed"}>
-      {floating && <aside aria-label={uiText("Outputs & tasks")} className="chat-floating-card appearance-elevated sticky top-4 mx-2 my-4 flex flex-col gap-3 p-3 text-sm" onKeyDown={event => { if (event.key === "Escape") closeFloating(); }}>
-        <div className="flex items-center justify-between"><h2 className="text-xs text-muted-foreground">{uiText("Outputs & tasks")}</h2><Button variant="ghost" size="icon-xs" aria-label={uiText("Close")} onClick={closeFloating}><X className="size-3" /></Button></div>
+      {floating && <aside aria-label={uiText("Task handoffs")} className="chat-floating-card appearance-elevated sticky top-4 mx-2 my-4 flex flex-col gap-3 p-3 text-sm">
+        <div className="flex items-center gap-2">
+          <h2 className="font-medium">{uiText("Task handoffs")}</h2>
+          <span title={summary} className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground tabular-nums">{statusCount}</span>
+          <Button className="ml-auto" variant="ghost" size="icon-xs" aria-label={uiText("Close")} onClick={closeFloating}><X className="size-3" /></Button>
+        </div>
         {query.error && <p role="alert" className="text-destructive">{query.error.message}</p>}
         {query.isFetching && !query.data && <p className="text-muted-foreground">{uiText("Loading…")}</p>}
         {!activeTasks.length && !query.isFetching && <p className="text-muted-foreground">{uiText("No tasks or outputs yet")}</p>}
-        {activeTasks.slice(0, 3).map(task => <div key={task.issueId} className="flex flex-col gap-1"><Link to={`/issues/${task.identifier ?? task.issueId}`} className="truncate">{task.identifier} {task.title}</Link><span className="text-xs text-muted-foreground">{task.subtaskDoneCount}/{task.subtaskTotalCount} · {uiText("Deliverables")}: {task.deliverableCounts.total}{(task.isLive || task.liveDescendantCount > 0) && <span className="ml-2 text-primary motion-safe:animate-pulse">{uiText("Live")}</span>}</span>{task.status === "done" && !task.isLive && !task.liveDescendantCount && archived.isSuccess && <Button size="sm" variant="ghost" disabled={accept.isPending} onClick={() => accept.mutate({ ids: [task.issueId], markRead: true })}>{uiText("Accept and archive")}</Button>}</div>)}
-        <div className="flex flex-col gap-2 border-t border-border/40 pt-3"><h3 className="text-xs text-muted-foreground">{uiText("Worktrees & sources")}</h3>{activeTasks.slice(0, 2).map(task => <div key={task.issueId} className="flex flex-col gap-1"><span className="truncate">{task.projectName}</span><span className="truncate font-mono text-xs text-muted-foreground" title={task.workspaceCwd ?? undefined}>{task.workspaceBranch ?? task.workspaceCwd}</span>{task.executionWorkspaceId && <Link to={`/execution-workspaces/${task.executionWorkspaceId}`}>{uiText("View workspace")}</Link>}</div>)}<Button variant="ghost" size="sm" className="justify-start px-0" onClick={() => { workbenchToggle.current?.focus(); setPanel("workbench"); }}>{uiText("View all")}</Button></div>
+        <div className="flex max-h-72 flex-col gap-3 overflow-y-auto empty:hidden">
+          {activeTasks.map(task => {
+            const status = handoffIsBlocked(task) ? "blocked" : handoffIsActive(task) ? "live" : task.status === "done" ? "done" : "idle";
+            return <div key={task.issueId} className="flex flex-col items-start gap-1">
+              <div className="flex items-start gap-2">
+                <span aria-hidden className="chat-handoff-state mt-1.5 size-2 shrink-0 rounded-full bg-current" data-state={status} />
+                <Link to={`/issues/${task.identifier ?? task.issueId}`} className="line-clamp-2 font-medium hover:underline">{task.identifier} {task.title}</Link>
+              </div>
+              <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground tabular-nums">
+                <span>{task.subtaskDoneCount}/{task.subtaskTotalCount} · {uiText("Deliverables")}: {task.deliverableCounts.total}</span>
+                {(status === "live" || status === "blocked") && <span className="chat-handoff-state rounded-full px-2 py-0.5 motion-safe:data-[state=live]:animate-pulse" data-state={status}>{uiText(status === "blocked" ? "Blocked" : "Live")}</span>}
+              </div>
+              {archivableIds.includes(task.issueId) && <Button size="xs" variant="outline" disabled={accept.isPending}
+                onClick={() => accept.mutate({ ids: [task.issueId], markRead: true })}>{uiText("Accept and archive")}</Button>}
+            </div>;
+          })}
+        </div>
+        {archivableIds.length > 1 && <Button size="xs" variant="outline" className="self-start" disabled={accept.isPending}
+          onClick={() => accept.mutate({ ids: archivableIds })}>{uiText("Accept & archive all")}</Button>}
+        <div className="flex flex-col gap-2 border-t border-border/40 pt-3">
+          <h3 className="text-xs text-muted-foreground">{uiText("Worktrees & sources")}</h3>
+          {[...worktrees.values()].slice(0, 2).map(task => <div key={task.issueId} className="flex flex-col gap-1">
+            {task.projectName && <span className="truncate">{task.projectName}</span>}
+            <span className="truncate font-mono text-xs text-muted-foreground" title={task.workspaceCwd ?? undefined}>{task.workspaceBranch ?? task.workspaceCwd}</span>
+            {task.executionWorkspaceId && <Link to={`/execution-workspaces/${task.executionWorkspaceId}`}>{uiText("View workspace")}</Link>}
+          </div>)}
+          <Button variant="ghost" size="sm" className="justify-start px-0" onClick={() => { workbenchToggle.current?.focus(); openWorkbench(); }}>{uiText("View all")}</Button>
+        </div>
+        {archived.error && <p role="alert" className="text-destructive">{archived.error.message}</p>}
         {accept.error && <p role="alert" className="text-destructive">{accept.error.message}</p>}
       </aside>}
       <aside
@@ -156,7 +241,7 @@ export function ChatHandoffTracker({ chatId, companyId, userId, children, detail
             {task.proxyAttention && <p>{uiText(task.proxyAttention.escalatedAt ? "Escalated to owner" : "Proxy handling")}</p>}
             {task.executionWorkspaceId && <Link to={`/execution-workspaces/${task.executionWorkspaceId}`}>{uiText("View workspace")}</Link>}
             {archivedIds.has(task.issueId) && <p className="text-muted-foreground">{uiText("Archived")}</p>}
-            {task.status === "done" && !task.isLive && !task.liveDescendantCount && archived.isSuccess && !archivedIds.has(task.issueId) && <Button variant="outline" size="sm" disabled={accept.isPending} onClick={() => accept.mutate({ ids: [task.issueId], markRead: true })}>{uiText("Accept and archive")}</Button>}
+            {archivableIds.includes(task.issueId) && <Button variant="outline" size="sm" disabled={accept.isPending} onClick={() => accept.mutate({ ids: [task.issueId], markRead: true })}>{uiText("Accept and archive")}</Button>}
           </article>)}
           </>}
           {copyError && <p role="alert" className="text-sm text-destructive">{copyError}</p>}
