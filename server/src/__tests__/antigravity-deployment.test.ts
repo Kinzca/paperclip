@@ -7,6 +7,14 @@ import {
   antigravityLocalAdapter, configureAntigravityDeployment, listAntigravityModels,
 } from "../adapters/antigravity-local.js";
 
+import { allowsAntigravityTaskTools } from "../services/native-runtime/antigravity-task-permissions.js";
+
+const executeAcpx = vi.hoisted(() => vi.fn().mockResolvedValue({}));
+vi.mock("@paperclipai/adapter-utils/acpx-engine/execute", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@paperclipai/adapter-utils/acpx-engine/execute")>(),
+  createAcpxEngineExecutor: () => executeAcpx,
+}));
+
 const runCommand = vi.hoisted(() => vi.fn());
 
 vi.mock("node:child_process", async (importOriginal) => {
@@ -33,6 +41,19 @@ describe("Antigravity deployment gate", () => {
     runCommand.mockReset();
     vi.unstubAllEnvs();
     await rm(dataDir, { recursive: true, force: true });
+  });
+
+  it("passes unrestricted permissions without a sandbox profile", async () => {
+    configureAntigravityDeployment({ deploymentMode: "local_trusted", deploymentExposure: "private" });
+    expect(allowsAntigravityTaskTools("approve-all")).toBe(true);
+    await antigravityLocalAdapter.execute({
+      agent: { companyId }, config: { permissionMode: "approve-all" }, context: {},
+    } as never);
+    const config = executeAcpx.mock.calls.at(-1)![0].config;
+    expect(config.permissionMode).toBe("approve-all");
+    expect(config.agentCommand).toContain("--dangerously-skip-permissions");
+    expect(config.agentCommand).not.toContain("--sandbox");
+    expect(config.agentCommand).not.toContain("--cli_dir_name");
   });
 
   it.each(["local_trusted", "authenticated"] as const)("allows %s private deployment", async (deploymentMode) => {

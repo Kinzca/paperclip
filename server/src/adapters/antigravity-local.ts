@@ -139,6 +139,7 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
       type: "select",
       default: "approve-reads",
       options: [
+        { value: "approve-all", label: "Full auto (approve all, unsandboxed)" },
         { value: "approve-reads", label: "Approve reads" },
         { value: "approve-paperclip", label: "Approve assigned Paperclip task tools" },
         { value: "approve-workspace", label: "Allow workspace edits and sandboxed commands" },
@@ -182,6 +183,7 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
       legacyRemoteExecution: ctx.executionTransport?.remoteExecution,
     });
     const profile = accountProfile(ctx.agent.companyId, target?.kind);
+    const approveAll = ctx.config.permissionMode === "approve-all";
     const workspaceWrites = ctx.config.permissionMode === "approve-workspace";
     if (workspaceWrites) {
       const directory = path.join(profile.home, ".gemini", "antigravity-cli", workspaceProfile);
@@ -254,12 +256,13 @@ export const antigravityLocalAdapter: ServerAdapterModule = {
           agent: "antigravity",
           agentCommand: [
             "agy", "acp", "--process-per-session",
+            ...(approveAll ? ["--dangerously-skip-permissions"] : []),
             ...(workspaceWrites ? ["--sandbox", "--cli_dir_name", workspaceProfile] : []),
             ...profile.args.map(shellQuote),
           ].join(" "),
           stateDir: undefined,
           warmHandleIdleMs: 0,
-          permissionMode: ctx.config.permissionMode === "deny-all" || ctx.config.permissionMode === "request-approval"
+          permissionMode: approveAll ? "approve-all" : ctx.config.permissionMode === "deny-all" || ctx.config.permissionMode === "request-approval"
             ? "deny-all" : "approve-reads",
           antigravityRequestApproval: ctx.config.permissionMode === "request-approval",
           antigravityWorkspaceWrites: workspaceWrites,

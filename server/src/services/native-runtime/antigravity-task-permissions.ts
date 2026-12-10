@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 export const ANTIGRAVITY_TASK_MCP_CONNECTION = "paperclip-antigravity-task";
 
 export function allowsAntigravityTaskTools(permissionMode: unknown): boolean {
-  return permissionMode === undefined || permissionMode === "approve-reads" ||
+  return permissionMode === "approve-all" || permissionMode === undefined || permissionMode === "approve-reads" ||
     permissionMode === "approve-paperclip" || permissionMode === "approve-workspace";
 }
 
