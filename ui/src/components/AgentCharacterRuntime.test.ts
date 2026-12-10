@@ -83,3 +83,18 @@ it("can follow the whole page while measuring gaze from the character and cleani
   player.destroy();
   expect(remove.mock.calls.some(([event]) => event === "pointermove")).toBe(true);
 });
+
+it("updates and clears 3D actions without resetting the continuous action clock", () => {
+  const player = create();
+  player.setAction("reading");
+  expect(renderer.render.mock.calls.at(-1)?.[2]).toMatchObject({ action: "reading", actionTime: 0 });
+  intersect([{ isIntersecting: true }]);
+  const [id, frame] = [...frames][0]; frames.delete(id); frame(performance.now() + 50);
+  const time = renderer.render.mock.calls.at(-1)?.[2].actionTime;
+  expect(time).toBeGreaterThan(0);
+  player.setAnimation("happy", true);
+  player.setAction("typing");
+  expect(renderer.render.mock.calls.at(-1)?.[2]).toMatchObject({ action: "typing", actionTime: time });
+  player.setAction("inspecting"); player.setAction("coffee"); player.setAction(null);
+  expect(renderer.render.mock.calls.at(-1)?.[2]).toMatchObject({ action: null, actionTime: time });
+});

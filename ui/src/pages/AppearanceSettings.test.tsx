@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { AgentCharacterActionOverlay } from "@/components/AgentCharacterActionOverlay";
+
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -14,7 +14,7 @@ import { AppearanceSettings } from "./AppearanceSettings";
 
 vi.mock("@/components/AgentCharacter", () => ({
   AgentCharacter: ({ size, animationOverride, appearance, action }: { size: number; animationOverride: string; appearance: { paletteId: string }; action?: "reading" | "typing" | "inspecting" | "coffee" }) =>
-    <span data-size={size} data-animation={animationOverride} data-palette={appearance.paletteId}><AgentCharacterActionOverlay action={action} size={size} /></span>,
+    <span data-size={size} data-animation={animationOverride} data-palette={appearance.paletteId} data-action={action} />,
 }));
 
 let host: HTMLDivElement;
@@ -124,8 +124,9 @@ it("replaces stale chat breadcrumbs and previews four foreground actions", () =>
   expect(buttons.map(button => button.textContent)).toEqual(["Reading", "Typing", "Inspecting", "Coffee break"]);
   for (const [index, action] of ["reading", "typing", "inspecting", "coffee"].entries()) {
     act(() => buttons[index].click());
-    expect(host.querySelector(`[data-size="112"] [data-character-action="${action}"][data-action-size="112"]`)).not.toBeNull();
+    expect(host.querySelector(`[data-size="112"][data-action="${action}"]`)).not.toBeNull();
+    expect(host.querySelector("svg[data-character-action], .pet-action")).toBeNull();
     act(() => buttons[index].click());
-    expect(host.querySelector("[data-character-action]")).toBeNull();
+    expect(host.querySelector("[data-action]")).toBeNull();
   }
 });

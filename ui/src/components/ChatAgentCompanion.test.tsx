@@ -120,6 +120,7 @@ it.each([
   await render({ state, activityKind, live: 2 });
   const character = container.querySelector('[data-size="48"]')!;
   expect(character.getAttribute("data-action")).toBe(action);
+  expect(container.querySelector("svg[data-character-action], .pet-action")).toBeNull();
 });
 
 it("clears an active prop when work is blocked or delivered", async () => {

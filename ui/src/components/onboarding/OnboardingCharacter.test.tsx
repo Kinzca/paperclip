@@ -14,7 +14,7 @@ let root: Root;
 let host: HTMLDivElement;
 const appearance = appearanceForPalette("arctic-blue");
 function player() {
-  return { destroy: vi.fn(), seek: vi.fn(), play: vi.fn(), pause: vi.fn(), setDefinition: vi.fn(), setAnimation: vi.fn() };
+  return { destroy: vi.fn(), seek: vi.fn(), play: vi.fn(), pause: vi.fn(), setDefinition: vi.fn(), setAnimation: vi.fn(), setAction: vi.fn() };
 }
 beforeEach(() => {
   createCharacter.mockReset();

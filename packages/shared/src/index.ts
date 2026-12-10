@@ -2906,3 +2906,5 @@ export { resolveExecutiveProxyConfig, isExecutiveProxyActive } from "./types/com
 
 export type { ChatHandoffTaskSummary } from "./types/issue.js";
 export { bulkArchiveFiltersSchema, createChatThreadSchema, type CreateChatThread } from "./validators/issue.js";
+
+export { CHARACTER_ACTIONS, type CharacterActionId } from "./cliplab/action-props-3d.js";

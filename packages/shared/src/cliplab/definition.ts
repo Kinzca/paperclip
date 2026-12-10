@@ -50,3 +50,5 @@ export const CLIPLAB_PREVIEW_ANIMATIONS = CLIPLAB_NATIVE_STATES;
 
 export type LiveCharacterAnimationId = typeof CLIPLAB_PREVIEW_ANIMATIONS[number]["id"];
 export function liveAnimationId(id: string): string { return id === "success" ? "happy" : id === "rest" ? "idle" : id; }
+
+export { CHARACTER_ACTIONS, type CharacterActionId } from "./action-props-3d.js";

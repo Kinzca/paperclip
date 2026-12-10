@@ -1,9 +1,11 @@
+import type { CharacterActionId } from './action-props-3d.js'
 // ClipLab runtime adapted for Paperclip; geometry/animation model remain upstream.
 // See PROVENANCE.md and LICENSE.
 import { CharacterRenderer } from './renderer.js'
 import { sampleDefinition, animationDuration, type Definition } from './model.js'
 import { centeredGaze, easeGaze, pointerGaze } from './gaze.js'
 export interface CharacterOptions {
+  action?: CharacterActionId | null
   animation?: string; followCursor?: boolean; followRotation?: boolean;
   trackingRegion?: HTMLElement; trackingScope?: 'region' | 'page'; displaySize?: number; onComplete?: () => void; onError?: () => void;
 }
@@ -16,13 +18,14 @@ export function createCharacter(target: HTMLElement, definition: Definition, opt
   const renderer = new CharacterRenderer(canvas, { width: target.clientWidth || 256, height: target.clientHeight || 256, displaySize: options.displaySize, framing: 'character' })
   target.appendChild(canvas)
   let animation = options.animation ?? 'idle', elapsed = 0, last = 0, raf = 0
+  let action = options.action ?? null, actionElapsed = 0
   let visible = false, destroyed = false, playing = true, tracking = false
   let gaze = centeredGaze(), goal = centeredGaze()
   const region = options.trackingScope === 'page' ? target.ownerDocument.documentElement : options.trackingRegion ?? target
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
   const coarse = window.matchMedia('(pointer: coarse)')
   const canRun = () => !destroyed && visible && !document.hidden && !reduced.matches
-  const render = () => renderer.render({ ...definition.character, followCursor: options.followCursor !== false, followRotation: options.followRotation !== false }, sampleDefinition(definition, animation, elapsed), { cursor: gaze, reducedMotion: reduced.matches }, gaze)
+  const render = () => renderer.render({ ...definition.character, followCursor: options.followCursor !== false, followRotation: options.followRotation !== false }, sampleDefinition(definition, animation, elapsed), { cursor: gaze, reducedMotion: reduced.matches, action, actionTime: actionElapsed }, gaze)
   const pointer = (event: PointerEvent) => { if (event.pointerType !== 'touch') goal = pointerGaze(event, target.getBoundingClientRect()) }
   const leave = () => { goal = centeredGaze() }
   function track(enabled: boolean) {
@@ -39,7 +42,7 @@ export function createCharacter(target: HTMLElement, definition: Definition, opt
   function frame(now: number) {
     if (!canRun()) { sync(); return }
     const seconds = Math.min((now - last) / 1000, .1); last = now
-    elapsed += seconds; gaze = easeGaze(gaze, goal, seconds, false)
+    actionElapsed += seconds; elapsed += seconds; gaze = easeGaze(gaze, goal, seconds, false)
     try { render() } catch { playing = false; sync(); options.onError?.(); return }
     const selected = definition.animations.find(a => a.id === animation)
     if (selected && !selected.loop && elapsed * definition.character.speed >= animationDuration(selected)) {
@@ -75,6 +78,7 @@ export function createCharacter(target: HTMLElement, definition: Definition, opt
   } catch (error) { destroy(); throw error }
 
   return {
+    setAction(value: CharacterActionId | null) { action = value; renderSafely() },
     setAnimation(id: string, restart = false) { if (animation === id && !restart) return; animation = id; elapsed = 0; renderSafely() },
     setDefinition(value: Definition) { definition = value; renderSafely() },
     seek(seconds: number) { elapsed = Math.max(0, seconds); renderSafely() },

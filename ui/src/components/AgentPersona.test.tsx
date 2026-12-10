@@ -7,7 +7,7 @@ import { AgentAvatar } from "./AgentAvatar";
 import { AgentCharacter } from "./AgentCharacter";
 import { useAgentAppearanceDraft } from "../hooks/useAgentAppearanceDraft";
 
-const renderer = vi.hoisted(() => ({ destroy: vi.fn(), setDefinition: vi.fn(), setAnimation: vi.fn() }));
+const renderer = vi.hoisted(() => ({ destroy: vi.fn(), setDefinition: vi.fn(), setAnimation: vi.fn(), setAction: vi.fn() }));
 const createCharacter = vi.hoisted(() => vi.fn(() => renderer));
 vi.mock("@paperclipai/shared/cliplab/runtime", () => ({ createCharacter }));
 vi.mock("@paperclipai/shared/cliplab/definition", () => ({ characterDefinition: vi.fn(value => value), animationId: vi.fn(value => value) }));

@@ -1,6 +1,8 @@
+import { useSidebar } from "@/context/SidebarContext";
+import { useAppearance } from "@/context/AppearanceContext";
 import { handoffIsBlocked, handoffLiveCount } from "@/lib/chatHandoffs";
 import { TaskSidePanel } from "@/components/task-side-panel";
-import { Folder, MessageSquareQuote, X } from "lucide-react";
+import { Folder, MessageSquareQuote, PanelLeftOpen, X } from "lucide-react";
 import { ChatHandoffTracker } from "@/components/ChatHandoffTracker";
 import { issuesApi } from "@/api/issues";
 import { Input } from "@/components/ui/input";
@@ -48,6 +50,8 @@ function AgentChatWorkspace({ agentRef, chatId, draft, freshChatAt, companyId: s
   sessionReady: boolean;
 }) {
   useUiLocale();
+  const { usesIconRail } = useAppearance();
+  const { isMobile, contextualSidebarOpen, toggleSidebar } = useSidebar();
   const navigate = useNavigate();
   const [quotedThreads, setQuotedThreads] = useState<ChatReference[]>([]);
   const [overChat, setOverChat] = useState(false);
@@ -209,6 +213,7 @@ function AgentChatWorkspace({ agentRef, chatId, draft, freshChatAt, companyId: s
       {(controls, tracker, floatingSlot) => (
         <>
           <div className="chat-conversation-header flex h-14 w-full shrink-0 items-center gap-2 px-4">
+            {usesIconRail && !isMobile && !contextualSidebarOpen && <button type="button" className="contextual-sidebar-toggle" aria-label={uiText("Expand contextual drawer")} title={uiText("Expand contextual drawer")} onClick={toggleSidebar}><PanelLeftOpen className="size-4" /></button>}
             {chat.data && messageChatId === chat.data.id && <div className="flex min-w-0 items-center gap-2">
               <Folder className="size-4 shrink-0 text-muted-foreground" />
               {editing ? <Input autoFocus aria-label={uiText("Topic title")} defaultValue={chat.data.title}

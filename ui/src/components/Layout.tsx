@@ -688,7 +688,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
         ) : null}
 
         <div className={cn("flex min-w-0 flex-col", isMobile ? "w-full" : "h-full flex-1")}>
-          {desktopRail && hasSecondarySidebar && !contextualSidebarOpen && (
+          {desktopRail && hasSecondarySidebar && !contextualSidebarOpen && !isAgentChatRoute && (
             <div className="flex shrink-0 items-center px-3 py-1">
               <button type="button" className="contextual-sidebar-toggle" aria-label={uiText("Expand contextual drawer")} title={uiText("Expand contextual drawer")} onClick={toggleSidebar}><PanelLeftOpen className="size-4" /></button>
             </div>

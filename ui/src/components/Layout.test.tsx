@@ -38,6 +38,12 @@ const mockSidebarState = vi.hoisted(() => ({
   collapsed: false,
   peeking: false,
 }));
+const mockAppearance = vi.hoisted(() => ({ usesIconRail: false }));
+vi.mock("@/context/AppearanceContext", async importOriginal => {
+  const actual = await importOriginal<typeof import("@/context/AppearanceContext")>();
+  return { ...actual, useAppearance: () => ({ ...actual.useAppearance(), usesIconRail: mockAppearance.usesIconRail }) };
+});
+vi.mock("./AgentConversationsSidebar", () => ({ AgentConversationsSidebar: () => <div>Chat sidebar</div> }));
 let currentPathname = "/PAP/dashboard";
 
 vi.mock("@/lib/router", () => ({
@@ -235,6 +241,7 @@ vi.mock("../context/CompanyContext", () => ({
 
 vi.mock("../context/SidebarContext", () => ({
   useSidebar: () => ({
+    contextualSidebarOpen: false,
     sidebarOpen: mockSidebarState.sidebarOpen,
     setSidebarOpen: mockSetSidebarOpen,
     toggleSidebar: vi.fn(),
@@ -302,6 +309,7 @@ describe("Layout", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     currentPathname = "/PAP/dashboard";
+    mockAppearance.usesIconRail = false;
     mockCompanyState.companies = [
       { id: "company-1", issuePrefix: "PAP", name: "Paperclip" },
     ];
@@ -337,6 +345,21 @@ describe("Layout", () => {
     container.remove();
     document.body.innerHTML = "";
     vi.clearAllMocks();
+  });
+
+  it.each([true, false])("keeps chat main free of a separate expand toolbar with icon rail %s", async usesIconRail => {
+    mockAppearance.usesIconRail = usesIconRail;
+    currentPathname = "/PAP/chats/alice";
+    mockInstanceSettingsApi.getExperimental.mockResolvedValue({ enableAgentChat: true });
+    const root = createRoot(container);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => root.render(<QueryClientProvider client={queryClient}><Layout /></QueryClientProvider>));
+    await flushReact(); await flushReact();
+    const main = container.querySelector("main")!;
+    expect(main).not.toBeNull();
+    expect(main.previousElementSibling).toBeNull();
+    expect(container.querySelectorAll('[aria-label="Expand contextual drawer"]')).toHaveLength(0);
+    await act(async () => root.unmount()); queryClient.clear();
   });
 
   it("does not render the deployment explainer in the shared layout", async () => {

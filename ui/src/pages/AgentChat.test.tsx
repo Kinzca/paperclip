@@ -7,6 +7,9 @@ import { CHAT_REFERENCE_TYPE } from "@/lib/chatReferences";
 import { issuesApi } from "@/api/issues";
 import { AgentChat } from "./AgentChat";
 const state = vi.hoisted(() => ({ chatId: undefined as string | undefined, search: "", get: vi.fn(), thread: vi.fn(), create: vi.fn(), send: vi.fn(), update: vi.fn(), comments: vi.fn(), navigate: vi.fn(), hasMessages: false }));
+const sidebar = vi.hoisted(() => ({ usesIconRail: true, isMobile: false, contextualSidebarOpen: true, toggleSidebar: vi.fn() }));
+vi.mock("@/context/AppearanceContext", () => ({ useAppearance: () => sidebar }));
+vi.mock("@/context/SidebarContext", () => ({ useSidebar: () => sidebar }));
 const agentId = "22222222-2222-4222-8222-222222222222";
 const chatId = "11111111-1111-4111-8111-111111111111";
 vi.mock("@/components/task-side-panel", () => ({ TaskSidePanel: () => null }));
@@ -135,4 +138,19 @@ it.each(["blur", "enter", "escape", "unchanged", "empty"])("finishes a header re
     expect(state.update).toHaveBeenCalledOnce();
     expect(state.update).toHaveBeenCalledWith(chatId, { title: "Renamed" });
   } else expect(state.update).not.toHaveBeenCalled();
+});
+
+it.each([
+  [true, false, false, true], [true, false, true, false],
+  [false, false, false, false], [true, true, false, false],
+])("keeps the collapsed rail toggle inside the fixed-height chat header (%s %s %s)", async (usesIconRail, isMobile, contextualSidebarOpen, shows) => {
+  Object.assign(sidebar, { usesIconRail, isMobile, contextualSidebarOpen });
+  await render();
+  const header = host.querySelector(".chat-conversation-header")!;
+  const button = header.querySelector<HTMLButtonElement>('[aria-label="Expand contextual drawer"]');
+  expect(!!button).toBe(shows);
+  expect(host.querySelectorAll('[aria-label="Expand contextual drawer"]')).toHaveLength(shows ? 1 : 0);
+  expect(header.classList.contains("h-14")).toBe(true);
+  expect(header.previousElementSibling).toBeNull();
+  if (button) { expect(header.firstElementChild).toBe(button); await act(async () => button.click()); expect(sidebar.toggleSidebar).toHaveBeenCalled(); }
 });

@@ -1,4 +1,4 @@
-import { AgentCharacterActionOverlay, type CharacterActionId } from "./AgentCharacterActionOverlay";
+import type { CharacterActionId } from "@paperclipai/shared";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { resolveAgentAppearance, type CharacterState } from "@paperclipai/shared";
 import { cn } from "@/lib/utils";
@@ -48,7 +48,7 @@ export function AgentCharacter({ agent, appearance, size = 256, state = "idle", 
       if (disposed || !host.current) return;
       player.current = runtime.createCharacter(host.current, library.characterDefinition(identity, muted), {
         animation: animationOverride ? library.liveAnimationId(animationOverride) : library.animationId(pose), trackingRegion: trackingRegion?.current ?? root.current ?? undefined,
-        followCursor, followRotation, trackingScope, displaySize: size, onError: () => setFailed(true),
+        action, followCursor, followRotation, trackingScope, displaySize: size, onError: () => setFailed(true),
       });
       setReady(true);
     }).catch(() => { if (!disposed) setFailed(true); });
@@ -66,10 +66,10 @@ export function AgentCharacter({ agent, appearance, size = 256, state = "idle", 
       player.current?.setAnimation(animationOverride ? library.liveAnimationId(animationOverride) : library.animationId(pose), animationReplay !== undefined);
     });
   }, [pose, ready, animationOverride, animationReplay]);
-  return <span ref={root} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}
+  useEffect(() => { player.current?.setAction(action ?? null); }, [action, ready]);
+  return <span data-action={action ?? undefined} ref={root} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}
     className={cn("relative inline-block shrink-0", size === 112 ? "size-28" : size === 44 ? "size-11" : avatarSizeClasses[size], className)}>
     <AgentAvatar agent={agent} appearance={identity} size={size === 512 ? 512 : 256} name={name} pose={pose} muted={muted} className={cn("size-full", ready && !identity.customAvatarAssetId && "invisible")} />
     <span ref={host} className="absolute inset-0" />
-    {!identity.customAvatarAssetId && <AgentCharacterActionOverlay action={action} paletteId={muted ? "muted-dream" : identity.paletteId} size={size} />}
   </span>;
 }

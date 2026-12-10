@@ -2,12 +2,14 @@
 // supersampled live textures, character framing). Geometry and face code remain upstream v0.2.0.
 // Vendored from ClipLab 987b6db0 (v0.2.0); see PROVENANCE.md and LICENSE.
 import * as THREE from 'three'
+import { ActionProps3D, type CharacterActionId } from './action-props-3d.js'
 import { particleLayout, type ParticleSettings } from './particles.js'
 import { BASE_POSE, detailAt, faceLayers, type Character, type Detail, type FaceLayer, type Pose, type Sample, type Shape } from './model.js'
 import { clampGaze, gazeAtPoint, irisOffset, localGaze, type EyeGazes, type Gaze, type PointerLook } from './gaze.js'
 import { drawMorphBrow, drawMorphEye, drawMorphMouth, drawDrool, droolAnchor, mouthGeometry, traitWeight } from './face-morph.js'
 
 export interface RenderOptions {
+  action?: CharacterActionId | null; actionTime?: number
   width: number; height: number; displaySize?: number; background?: string | null
   cursor?: { x: number; y: number }; rotation?: { x: number; y: number; z: number }; zoom?: number; framing?: 'portrait' | 'character'; pixelRatio?: number
   pointerLook?: PointerLook; eyeGazes?: EyeGazes; reducedMotion?: boolean
@@ -292,6 +294,7 @@ export class CharacterRenderer {
   private shadowScene = new THREE.Scene()
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, .1, 30)
   private root = new THREE.Group()
+  private actionProps?: ActionProps3D
   private body: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
   private lightFill: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
   private face: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>
@@ -398,6 +401,7 @@ export class CharacterRenderer {
       const safeHalf = (radius + this.root.position.length()) / .9
       half = Math.max(half, safeHalf, safeHalf / aspect)
     }
+    if (this.gl && this.options.action && detail === 'full' && displaySize > 32) half *= 1.12
     this.camera.left = -half * aspect; this.camera.right = half * aspect; this.camera.top = half; this.camera.bottom = -half; this.camera.updateProjectionMatrix()
     this.camera.updateMatrixWorld(true)
     this.face.visible = detail !== 'body'
@@ -450,6 +454,12 @@ export class CharacterRenderer {
       this.gl.autoClear = false
       this.gl.clearDepth()
       this.gl.render(this.scene, this.camera)
+      if (this.options.action && detail === 'full') {
+        this.actionProps ??= new ActionProps3D()
+        this.actionProps.update(this.options.action, this.options.reducedMotion ? 0 : this.options.actionTime ?? 0, character, height, this.root)
+        this.gl.clearDepth()
+        this.gl.render(this.actionProps.scene, this.camera)
+      }
       this.gl.autoClear = true
     }
     this.captured = { character, sample, gaze: faceGaze, simpleEyes: appearance.simpleEyes }
@@ -465,6 +475,7 @@ export class CharacterRenderer {
     this.disposed = true
     this.body.geometry.dispose(); this.body.material.dispose(); this.lightFill.geometry.dispose(); this.lightFill.material.dispose(); this.face.geometry.dispose(); this.face.material.dispose()
     this.faceTexture?.dispose(); this.propTexture?.dispose(); this.prop.material.dispose(); this.shadow.geometry.dispose(); this.shadow.material.dispose()
+    this.actionProps?.dispose()
     this.gl?.dispose(); this.gl?.forceContextLoss()
   }
 }

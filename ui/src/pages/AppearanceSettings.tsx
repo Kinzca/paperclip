@@ -1,5 +1,5 @@
 import { useBreadcrumbs } from "@/context/BreadcrumbContext";
-import { CHARACTER_ACTIONS, type CharacterActionId } from "@/components/AgentCharacterActionOverlay";
+import { CHARACTER_ACTIONS, type CharacterActionId } from "@paperclipai/shared";
 import { useEffect, useState } from "react";
 import { appearanceForPalette, CLIPLAB_PREVIEW_ANIMATIONS, type LiveCharacterAnimationId } from "@paperclipai/shared";
 import { AgentCharacter } from "@/components/AgentCharacter";

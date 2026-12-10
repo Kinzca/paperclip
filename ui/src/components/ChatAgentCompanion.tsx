@@ -1,4 +1,4 @@
-import type { CharacterActionId } from "./AgentCharacterActionOverlay";
+import type { CharacterActionId } from "@paperclipai/shared";
 import { useEffect, useRef, useState } from "react";
 import type { Agent } from "@paperclipai/shared";
 import { AgentCharacter, type AgentCharacterProps } from "./AgentCharacter";
