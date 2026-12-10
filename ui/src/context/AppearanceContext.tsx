@@ -11,6 +11,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
 
   useLayoutEffect(() => {
     const { dataset } = document.documentElement;
+    dataset.themeSkin = preferences.themeSkin;
     dataset.appearance = preferences.preset;
     dataset.radius = preferences.radiusScale;
     dataset.density = preferences.density;

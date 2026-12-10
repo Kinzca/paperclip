@@ -31,26 +31,26 @@ export function InboxActionCard({
     && (status === "blocked" || status === "in_progress" || status === "in_review");
   return (
     <li className={cn(
-      "flex flex-col gap-3 rounded-lg border bg-card p-4 sm:flex-row sm:items-center sm:justify-between",
+      "inbox-action-card tabular-nums flex flex-col gap-3 rounded-lg border bg-card p-4 sm:flex-row sm:items-center sm:justify-between",
       urgent && "border-destructive/40",
     )}>
       <div className="flex min-w-0 flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className={cn(
-            "rounded-md px-2 py-1 font-medium",
+            "semantic-pill rounded-full px-2 py-1 font-medium",
             urgent ? "bg-destructive/10 text-destructive" : "bg-muted text-foreground",
           )}>{reason}</span>
-          {(proxyHandling || proxyAttention?.handlingState === "escalated_to_board") && <span className={cn("rounded-md px-2 py-1 font-medium", proxyAttention?.handlingState === "escalated_to_board" ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground")}>
+          {(proxyHandling || proxyAttention?.handlingState === "escalated_to_board") && <span className={cn("semantic-pill rounded-full px-2 py-1 font-medium", proxyAttention?.handlingState === "escalated_to_board" ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground")}>
             {uiText(proxyAttention?.handlingState === "escalated_to_board" ? "Escalated to board" : "Proxy handling")}
             {proxyAttention?.proxyAttemptCount != null && ` · ${proxyAttention.proxyAttemptCount}/${proxyAttention.proxyMaxAttempts ?? "–"}`}
           </span>}
           {status === "in_progress" && !isLive && (
-            <span className="rounded-md bg-muted px-2 py-1 text-muted-foreground">{uiText("Idle / Stalled")}</span>
+            <span className="semantic-pill rounded-full bg-muted px-2 py-1 text-muted-foreground">{uiText("Idle / Stalled")}</span>
           )}
           {actor && <span className="text-muted-foreground">{actor}</span>}
         </div>
         <Link to={href} state={linkState} className="flex min-w-0 items-baseline gap-2 hover:underline">
-          {identifier && <span className="shrink-0 font-mono text-xs text-muted-foreground">{identifier}</span>}
+          {identifier && <span className="shrink-0 font-mono tabular-nums text-xs text-muted-foreground">{identifier}</span>}
           <span className="truncate text-sm font-medium">{title}</span>
         </Link>
         {proxyAttention?.handlingState === "escalated_to_board" && proxyAttention.escalationReason && <p className="text-sm text-destructive">{uiText("Escalation reason")}: {uiText(proxyAttention.escalationReason)}</p>}

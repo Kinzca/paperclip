@@ -286,7 +286,7 @@ export function IssueRow({
   const detailState = withIssueDetailHeaderSeed(issueLinkState, issue);
   const hasChecklistStep = checklistStepNumber !== null;
   const checklistStep = hasChecklistStep ? (
-    <span className="shrink-0 font-mono text-xs text-muted-foreground" aria-hidden="true">
+    <span className="shrink-0 font-mono tabular-nums text-xs text-muted-foreground" aria-hidden="true">
       {checklistStepNumber}.
     </span>
   ) : null;
@@ -308,14 +308,14 @@ export function IssueRow({
   const treeMeta = (
     <>
       {issue.status === "in_progress" && !live && (
-        <Badge variant="outline" className="shrink-0 text-muted-foreground">{uiText("Idle / Stalled")}</Badge>
+        <Badge variant="outline" className="semantic-pill shrink-0 text-muted-foreground">{uiText("Idle / Stalled")}</Badge>
       )}
       {workflowStep && (
         <span className="shrink-0 text-xs text-muted-foreground">{uiText("Workflow step")}</span>
       )}
       {childProgress && (
         <Badge variant={childProgress.done === childProgress.total ? "secondary" : "outline"}
-          className="shrink-0 font-mono"
+          className="semantic-pill shrink-0 font-mono tabular-nums"
           title={uiText("Completed sub-tasks ({{done}}/{{total}})", childProgress)}
           aria-label={uiText("Completed sub-tasks ({{done}}/{{total}})", childProgress)}>
           {childProgress.done === childProgress.total && <Check aria-hidden="true" />}
@@ -323,7 +323,7 @@ export function IssueRow({
         </Badge>
       )}
       {liveDescendantCount > 0 && (
-        <Badge variant="outline" className="shrink-0 font-mono"
+        <Badge variant="outline" className="semantic-pill shrink-0 font-mono tabular-nums"
           title={uiText("Live sub-tasks ({{count}})", { count: liveDescendantCount })}
           aria-label={uiText("Live sub-tasks ({{count}})", { count: liveDescendantCount })}>
           <span aria-hidden="true" className="size-2 rounded-full bg-(--status-task-in_progress) motion-safe:animate-pulse" />
@@ -335,7 +335,7 @@ export function IssueRow({
   const parkedBlockerIndicator = hasAssignedBacklogBlocker(issue.blockedBy) ? (
     <Badge variant="outline"
       data-testid="issue-row-parked-blocker"
-      className="[&>svg]:size-2.5 ml-1.5 gap-0.5 border-amber-500/60 bg-amber-500/15 text-(length:--text-nano) text-amber-700 dark:text-amber-300"
+      className="semantic-pill [&>svg]:size-2.5 ml-1.5 gap-0.5 border-amber-500/60 bg-amber-500/15 text-(length:--text-nano) text-amber-700 dark:text-amber-300"
       title={uiText("Blocked by parked work — at least one assigned blocker is in backlog and will not wake its assignee.")}
     >
       <Flag className="h-2.5 w-2.5" aria-hidden />{uiText("Blocked by parked work")}</Badge>
@@ -462,12 +462,12 @@ export function IssueRow({
           {actions ? <span data-slot="task-row-actions" className="flex shrink-0 items-center gap-1">{actions}</span> : null}
           {archiveButton}
           {showIdentifier ? (
-            <span data-slot="task-row-identifier" className="w-20 shrink-0 text-right font-mono text-xs text-muted-foreground">
+            <span data-slot="task-row-identifier" className="w-20 shrink-0 text-right font-mono tabular-nums text-xs text-muted-foreground">
               {identifier}
             </span>
           ) : null}
           {trailingMeta ? (
-            <span data-slot="task-row-timestamp" className="w-24 shrink-0 truncate text-right text-xs text-muted-foreground">
+            <span data-slot="task-row-timestamp" className="w-24 shrink-0 tabular-nums truncate text-right text-xs text-muted-foreground">
               {trailingMeta}
             </span>
           ) : null}
@@ -592,7 +592,7 @@ export function IssueRow({
                 <StatusIcon status={issue.status} isLive={live} externalConversationState={issue.externalConversationState} blockerAttention={issue.blockerAttention} size="md" className={selectedStatusClass} />
               </span>
               {checklistStep}
-              <span className="shrink-0 font-mono text-xs text-muted-foreground">
+              <span className="shrink-0 font-mono tabular-nums text-xs text-muted-foreground">
                 {identifier}
               </span>
               {parkedBlockerIndicator}
@@ -653,7 +653,7 @@ function renderRecoveryChip(
       role="status"
       aria-label={detail ? `${label} — ${detail}` : label}
       className={cn(
-        "shrink-0 gap-0.5 text-(length:--text-nano)",
+        "semantic-pill shrink-0 gap-0.5 text-(length:--text-nano)",
         tone.className,
         selected ? "!border-muted-foreground !text-muted-foreground" : null,
       )}

@@ -1,6 +1,7 @@
 import type { AgentAppearance, CharacterPaletteId, CharacterState } from "../agent-appearance.js";
 import { definitionOf, sampleDefinition, type Definition, type Sample } from "./model.js";
 import { CAP_V1_COLORS } from "./palette-tokens.js";
+import { CUSTOM_EXPRESSIONS, CUSTOM_ANIMATIONS } from "./custom-expressions.js";
 import { PAPERCLIP_CHARACTER } from "./character.js";
 
 /**
@@ -12,7 +13,7 @@ import { PAPERCLIP_CHARACTER } from "./character.js";
 export function characterDefinition(appearance: AgentAppearance, muted = false): Definition {
   const colors = CAP_V1_COLORS[(muted ? "muted-dream" : appearance.paletteId) as CharacterPaletteId];
   const character = { ...PAPERCLIP_CHARACTER.character, id: "paperclip-cap-v1", name: "Agent", color: colors.a, color2: colors.b, followCursor: true, followRotation: true };
-  const definition = definitionOf({ version: 1, name: "Paperclip", characters: [character], expressions: PAPERCLIP_CHARACTER.expressions, animations: PAPERCLIP_CHARACTER.animations }, character);
+  const definition = definitionOf({ version: 1, name: "Paperclip", characters: [character], expressions: [...PAPERCLIP_CHARACTER.expressions, ...CUSTOM_EXPRESSIONS], animations: [...PAPERCLIP_CHARACTER.animations, ...CUSTOM_ANIMATIONS, { id: "wake", name: "Wake", loop: false, steps: [{ id: "wake-step", expressionId: "expression-229a39b6", duration: 1.2 }] }] }, character);
   for (const animation of definition.animations) if (animation.id === "happy") animation.loop = false;
   return definition;
 }
@@ -25,3 +26,6 @@ export function characterStill(definition: Definition, state: CharacterState): S
   }
   return sampleDefinition(definition, animationId(state), 0.6);
 }
+
+export type LiveCharacterAnimationId = "idle" | "listening" | "thinking" | "working" | "happy" | "playful" | "sleepy" | "wake" | "confused" | "loading" | "supervising" | "dizzy";
+export function liveAnimationId(id: string): string { return id === "success" ? "happy" : id === "rest" ? "idle" : id; }

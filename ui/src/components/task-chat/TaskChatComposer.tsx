@@ -152,6 +152,7 @@ interface TaskChatComposerProps {
   draftKey?: string;
   onReviewConversation?: () => Promise<void>;
   /** When set, the main composer temporarily edits this queued message. */
+  quickPrompt?: { text: string; id: number } | null;
   queuedEdit?: { commentId: string; body: string; stale?: boolean } | null;
   onSaveQueuedEdit?: (commentId: string, body: string) => Promise<void>;
   onCancelQueuedEdit?: () => void;
@@ -406,6 +407,7 @@ export function TaskChatComposer({
   mobile = false,
   draftKey,
   onReviewConversation,
+  quickPrompt,
   queuedEdit = null,
   onSaveQueuedEdit,
   onCancelQueuedEdit,
@@ -512,6 +514,11 @@ export function TaskChatComposer({
       submittedAttachmentIds: pending.submittedAttachmentIds,
     });
   }
+  useEffect(() => {
+    if (!quickPrompt) return;
+    changeBody(quickPrompt.text);
+    requestAnimationFrame(() => editorRef.current?.focus());
+  }, [quickPrompt]);
   const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const queuedEditRef = useRef(queuedEdit);
   queuedEditRef.current = queuedEdit;

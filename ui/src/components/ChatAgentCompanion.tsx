@@ -63,7 +63,26 @@ export function ChatAgentCompanion({ agent, state, startedAt, live = 0, onOpenWo
   const { preferences: { companionEasterEggs } } = useAppearance();
   const [now, setNow] = useState(Date.now);
   const [reaction, setReaction] = useState<{ text: string; id: number; dizzy: boolean } | null>(null);
-  const [hovering, setHovering] = useState(false);
+  const [sleepy, setSleepy] = useState(false);
+  const [waking, setWaking] = useState(false);
+  const [awakeListening, setAwakeListening] = useState(false);
+  const wakeTimer = useRef<number | undefined>(undefined);
+  const wasSleepy = useRef(false);
+  function wake() {
+    if (!wasSleepy.current) return;
+    wasSleepy.current = false;
+    setSleepy(false);
+    setWaking(true);
+    setAwakeListening(true);
+    window.clearTimeout(wakeTimer.current);
+    wakeTimer.current = window.setTimeout(() => setWaking(false), 1200);
+  }
+  useEffect(() => {
+    if (state !== "idle") { wake(); setSleepy(false); setAwakeListening(false); return; }
+    const timer = window.setTimeout(() => { setSleepy(true); wasSleepy.current = true; setAwakeListening(false); }, 45000);
+    return () => window.clearTimeout(timer);
+  }, [state, awakeListening]);
+  useEffect(() => () => window.clearTimeout(wakeTimer.current), []);
   const pokes = useRef<number[]>([]);
   const reactionId = useRef(0);
   const reactionTimer = useRef<number | undefined>(undefined);
@@ -87,6 +106,7 @@ export function ChatAgentCompanion({ agent, state, startedAt, live = 0, onOpenWo
   const opensWorkbench = (state === "supervising" || state === "blocked") && Boolean(onOpenWorkbench);
   const activeReaction = companionEasterEggs ? reaction : null;
   function poke() {
+    if (wasSleepy.current) { wake(); return; }
     if (opensWorkbench) onOpenWorkbench?.();
     if (!companionEasterEggs) return;
     const at = Date.now();
@@ -95,30 +115,29 @@ export function ChatAgentCompanion({ agent, state, startedAt, live = 0, onOpenWo
     if (dizzy) pokes.current = [];
     setReaction({ text: dizzy ? "Whoa, getting dizzy!" : pokeLabels[state], id: ++reactionId.current, dizzy });
     window.clearTimeout(reactionTimer.current);
-    reactionTimer.current = window.setTimeout(() => setReaction(null), 2200);
+    reactionTimer.current = window.setTimeout(() => setReaction(null), dizzy ? 2400 : 2000);
   }
-  const visualState = welcome && hovering && state === "idle" ? "listening" : state;
+  const visualState = state === "idle" && awakeListening ? "listening" : state;
+  const animation = activeReaction ? activeReaction.dizzy ? "dizzy" : "playful"
+    : waking ? "wake" : sleepy && state === "idle" ? "sleepy"
+    : visualState === "blocked" ? "confused" : visualState === "success" ? "happy" : visualState;
+  const displayLabel = sleepy && state === "idle" ? uiText("Dozing…") : waking || awakeListening && state === "idle" ? uiText("Listening…") : label;
   return (
     <div className="chat-companion relative inline-flex shrink-0 items-center gap-1.5" data-state={visualState} data-welcome={welcome || undefined}>
       <button type="button" className="chat-companion-button relative inline-flex cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        aria-label={welcome && state === "idle" ? uiText("Say hello to {{agentName}}", { agentName: agent?.name ?? uiText("your agent") }) : label}
-        title={opensWorkbench ? uiText("Outputs & tasks") : label}
-        disabled={!companionEasterEggs && !opensWorkbench}
-        onPointerEnter={event => { if (welcome && event.pointerType === "mouse") setHovering(true); }}
-        onPointerLeave={() => setHovering(false)}
+        aria-label={welcome && state === "idle" ? uiText("Say hello to {{agentName}}", { agentName: agent?.name ?? uiText("your agent") }) : displayLabel}
+        title={opensWorkbench ? uiText("Outputs & tasks") : displayLabel}
+        
+        onPointerEnter={wake}
         onClick={poke}>
-        <span className="chat-companion-ring" aria-hidden />
+        <span className="chat-companion-glow" aria-hidden />
         <span className="chat-companion-face" data-reaction={activeReaction ? activeReaction.dizzy ? "dizzy" : "poke" : undefined}>
           <AgentCharacter agent={agent} size={welcome ? 112 : 44}
-            state={welcome && activeReaction && state === "idle" ? "success" : characterStates[visualState]}
+            state={characterStates[visualState]} animationOverride={animation}
             trackingScope="page" />
         </span>
-        {activeReaction && <span key={activeReaction.id} className="chat-companion-reaction" data-dizzy={activeReaction.dizzy} aria-hidden />}
-        {state === "thinking" && <span className="chat-companion-badge" aria-hidden>•••</span>}
-        {state === "blocked" && <span className="chat-companion-badge" aria-hidden>!</span>}
-        {state === "success" && <span className="chat-companion-badge" aria-hidden>✧ ✦</span>}
       </button>
-      {!welcome && <span className="chat-companion-status text-xs">{label}</span>}
+      {!welcome && <span className="chat-companion-status text-xs">{displayLabel}</span>}
       {activeReaction && <span role="status" className="chat-companion-speech rounded-lg border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm">{uiText(activeReaction.text)}</span>}
     </div>
   );

@@ -1166,8 +1166,8 @@ function InboxActionCenter({
       )}
       {!error && !isLoading && !archive.isPending && groups.length === 0 && (
         total === 0 && !q && filter === "all" ? (
-          <div className="text-center">
-            <EmptyState icon={InboxIcon} title={uiText("Inbox Zero")} message={proxy?.enabled ? uiText("No items need your personal decision. Your proxy is handling {{count}} background items.", { count: proxyHandlingCount }) : uiText("You’re all caught up.")} />
+          <div className="inbox-zero text-center">
+            <EmptyState icon={Check} title={uiText("Inbox Zero")} message={proxy?.enabled ? uiText("No items need your personal decision. Your proxy is handling {{count}} background items.", { count: proxyHandlingCount }) : uiText("You’re all caught up.")} />
             <div className="flex flex-wrap justify-center gap-2">
               <Button variant="outline" asChild><Link to={toolbarContext ? taskViewPath("recent") : "/inbox/recent"}>{uiText("Recent activity")}</Link></Button>
               <Button variant="outline" asChild><Link to={toolbarContext ? taskViewPath("all") : "/issues"}>{uiText("Task ledger")}</Link></Button>

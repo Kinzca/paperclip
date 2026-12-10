@@ -1,11 +1,11 @@
 import { useId, useState } from "react";
-import { AlertCircle, Check, ChevronDown, ChevronUp, PanelsTopLeft } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, ChevronUp } from "lucide-react";
 import type { ChatHandoffTaskSummary } from "@paperclipai/shared";
 import { uiText, useUiLocale } from "@/i18n/ui";
 import { Button } from "./ui/button";
 
 export function handoffIsBlocked(task: ChatHandoffTaskSummary) {
-  return task.status === "blocked" || Boolean(task.proxyAttention && task.proxyAttention.handlingState !== "proxy_handling");
+  return task.status === "blocked" || (!["done", "cancelled"].includes(task.status) && task.proxyAttention?.handlingState === "escalated_to_board");
 }
 
 export function handoffLiveCount(task: ChatHandoffTaskSummary) {
@@ -26,51 +26,49 @@ export function ChatHandoffStrip({ handoffs, archivableIds, accepting, error, on
 }) {
   useUiLocale();
   const chipsId = useId();
-  const [expanded, setExpanded] = useState<boolean>();
+  const [expanded, setExpanded] = useState(false);
   const total = handoffs.length;
   if (!total) return null;
   const done = handoffs.filter(task => task.status === "done").length;
   const blocked = handoffs.filter(handoffIsBlocked).length;
   const live = handoffs.reduce((count, task) => count + handoffLiveCount(task), 0);
   const active = handoffs.some(handoffIsActive);
-  const showChips = expanded ?? (total <= 8 || active || blocked > 0);
+  const showChips = expanded;
   const state = blocked ? "blocked" : live ? "live" : done === total ? "done" : "idle";
   const label = uiText(
-    blocked ? "Blocked · {{done}}/{{total}} completed · {{blocked}} blocked"
-      : live ? "In progress · {{done}}/{{total}} completed · {{live}} running"
-      : done === total ? "All delivered · {{done}}/{{total}} complete"
+    blocked ? "Blocked · {{done}}/{{total}} · {{blocked}} blocked"
+      : live ? "In progress · {{done}}/{{total}} · {{live}} running"
+      : done === total ? "{{done}}/{{total}} completed"
       : active ? "Pending · {{done}}/{{total}} completed"
       : "{{done}}/{{total}} completed",
     { done, total, blocked, live },
   );
   return (
-    <section aria-label={uiText("Handoff progress")} className="chat-handoff-strip shrink-0 border-b border-border px-4 py-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="chat-handoff-state flex min-w-0 items-center gap-1.5 rounded-full bg-muted px-2 py-1 text-xs font-medium" data-state={state}>
+    <section aria-label={uiText("Handoff progress")} className="chat-handoff-strip shrink-0 border-b border-border px-4 py-1">
+      <div className="chat-handoff-bar flex items-center justify-between gap-2">
+        <span className="chat-handoff-state flex min-w-0 items-center gap-1.5 tabular-nums text-xs font-medium" data-state={state}>
           <HandoffIcon state={state} />{label}
         </span>
+        <div role="progressbar" aria-label={uiText("Handoff progress")} aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} className="chat-handoff-inline-progress h-1 overflow-hidden rounded-full bg-muted">
+          <div className="chat-handoff-progress h-full origin-left rounded-full" style={{ transform: `scaleX(${done / total})` }} />
+        </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {archivableIds.length > 0 && <Button size="xs" variant="outline" disabled={accepting} onClick={() => onAccept(archivableIds)}>{uiText("Accept & archive all")}</Button>}
-          <Button size="icon-xs" variant="ghost" aria-label={uiText("Toggle handoff tracks")} aria-expanded={showChips} aria-controls={chipsId} onClick={() => setExpanded(!showChips)}>
+          <Button size="icon-xs" variant="ghost" aria-label={uiText("Toggle handoff tracks")} title={uiText(showChips ? "Collapse details" : "Expand details")} aria-expanded={showChips} aria-controls={chipsId} onClick={() => setExpanded(!showChips)}>
             {showChips ? <ChevronUp /> : <ChevronDown />}
           </Button>
-          <Button size="icon-xs" variant="ghost" aria-label={uiText("Outputs & tasks")} title={uiText("Outputs & tasks")} onClick={() => onOpen()}>
-            <PanelsTopLeft />
-          </Button>
+
         </div>
-      </div>
-      <div role="progressbar" aria-label={uiText("Handoff progress")} aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} className="mt-2 h-1 overflow-hidden rounded-full bg-muted">
-        <div className="chat-handoff-progress h-full origin-left rounded-full" style={{ transform: `scaleX(${done / total})` }} />
       </div>
       <div id={chipsId} hidden={!showChips}>
         {showChips && <div className="flex gap-1.5 overflow-x-auto pt-2">
           {handoffs.map(task => {
-            const status = handoffIsBlocked(task) ? "blocked" : handoffLiveCount(task) ? "live" : task.status === "done" ? "done" : "idle";
+            const status = handoffIsBlocked(task) ? "blocked" : task.status === "done" ? "done" : handoffLiveCount(task) ? "live" : "idle";
             return <button type="button" key={task.issueId} onClick={() => onOpen(task.issueId)}
               title={task.title} className="chat-handoff-state flex max-w-56 shrink-0 items-center gap-1.5 rounded-full bg-muted px-2 py-1 text-xs hover:bg-accent" data-state={status}>
               <HandoffIcon state={status} />
               <span className="truncate text-foreground">{task.title}</span>
-              {task.subtaskTotalCount > 0 && <span className="shrink-0 font-mono">{task.subtaskDoneCount}/{task.subtaskTotalCount}</span>}
+              {task.subtaskTotalCount > 0 && <span className="shrink-0 font-mono tabular-nums">{task.subtaskDoneCount}/{task.subtaskTotalCount}</span>}
             </button>;
           })}
         </div>}

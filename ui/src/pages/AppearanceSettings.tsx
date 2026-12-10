@@ -46,6 +46,21 @@ export function AppearanceSettings() {
           );
         })}
       </section>
+      <section aria-label={uiText("Theme skins")} className="grid gap-3 sm:grid-cols-3">
+        {Object.entries(APPEARANCE_OPTIONS.themeSkin).map(([id, label]) => <button key={id} type="button" data-skin-swatch={id}
+          aria-pressed={preferences.themeSkin === id} onClick={() => updateAppearance({ themeSkin: id as AppearancePreferences["themeSkin"] })}
+          className="appearance-card theme-swatch flex flex-col gap-3 border p-4 text-left">
+          <span className="theme-swatch-preview h-12 rounded-lg border" aria-hidden />
+          <span className="text-sm font-medium">{uiText(label)}</span>
+        </button>)}
+      </section>
+      <section aria-label={uiText("Studio accent")} className="flex flex-wrap gap-2">
+        {Object.entries(APPEARANCE_OPTIONS.accentMode).map(([id, label]) => <button key={id} type="button" data-accent-swatch={id}
+          aria-pressed={preferences.accentMode === id} onClick={() => updateAppearance({ accentMode: id as AppearancePreferences["accentMode"] })}
+          className="accent-swatch flex items-center gap-2 rounded-full border px-3 py-1 text-sm">
+          <span className="accent-swatch-dot size-2 rounded-full" aria-hidden />{uiText(label)}
+        </button>)}
+      </section>
       <label className="flex flex-col gap-2 text-sm font-medium">
         {uiText("Color theme")}
         <SelectField value={preference} aria-label={uiText("Color theme")} onValueChange={value => setTheme(value as typeof preference)}>

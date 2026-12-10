@@ -4,10 +4,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AppearanceProvider } from "@/context/AppearanceContext";
 import { APPEARANCE_STORAGE_KEY } from "@/lib/appearance";
+import { handoffIsBlocked } from "./ChatHandoffStrip";
+import type { ChatHandoffTaskSummary } from "@paperclipai/shared";
 import { ChatAgentCompanion, resolveCompanionState } from "./ChatAgentCompanion";
 
 vi.mock("./AgentCharacter", () => ({
-  AgentCharacter: ({ state, size }: { state: string; size: number }) => <span data-character={state} data-size={size} />,
+  AgentCharacter: ({ state, size, animationOverride }: { state: string; size: number; animationOverride: string }) => <span data-character={state} data-size={size} data-animation={animationOverride} />,
 }));
 
 let container: HTMLDivElement;
@@ -70,7 +72,7 @@ it("opens the workbench and shows and dismisses the five-poke reaction", async (
   expect(container.querySelector('[role="status"]')?.textContent).toBe("Keeping an eye on the team!");
   await click(4);
   expect(container.textContent).toContain("Whoa, getting dizzy!");
-  await act(async () => vi.advanceTimersByTime(2200));
+  await act(async () => vi.advanceTimersByTime(2400));
   expect(container.querySelector('[role="status"]')).toBeNull();
 });
 
@@ -81,4 +83,31 @@ it.each(["supervising", "blocked"] as const)("keeps the %s shortcut with Easter 
   await click(5);
   expect(onOpenWorkbench).toHaveBeenCalledTimes(5);
   expect(container.querySelector('[role="status"], [data-dizzy]')).toBeNull();
+});
+
+it.each([ ["working", "working"], ["thinking", "thinking"], ["supervising", "supervising"], ["blocked", "confused"], ["success", "happy"], ["listening", "listening"] ] as const)("uses native %s expression %s", async (state, animation) => {
+  await render({ state });
+  expect(container.querySelector(`[data-animation="${animation}"]`)).not.toBeNull();
+  expect(container.querySelector(".chat-companion-ring, .chat-companion-badge")).toBeNull();
+});
+it("dozes, wakes, listens, plays and gets dizzy natively", async () => {
+  await render({ state: "idle" });
+  await act(async () => vi.advanceTimersByTime(45001));
+  expect(container.querySelector('[data-animation="sleepy"]')).not.toBeNull();
+  await click();
+  expect(container.querySelector('[data-animation="wake"]')).not.toBeNull();
+  await act(async () => vi.advanceTimersByTime(1200));
+  expect(container.querySelector('[data-animation="listening"]')).not.toBeNull();
+  await click();
+  expect(container.querySelector('[data-animation="playful"]')).not.toBeNull();
+  await click(4);
+  expect(container.querySelector('[data-animation="dizzy"]')).not.toBeNull();
+});
+
+it.each(["done", "cancelled"] as const)("does not show attention for terminal %s handoffs", async status => {
+  const task = { status, proxyAttention: { handlingState: "escalated_to_board" } } as ChatHandoffTaskSummary;
+  const state = resolveCompanionState({ blocked: handoffIsBlocked(task) });
+  await render({ state });
+  expect(container.querySelector('[data-animation="confused"]')).toBeNull();
+  expect(container.textContent).not.toContain("Attention needed");
 });

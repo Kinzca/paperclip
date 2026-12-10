@@ -1,3 +1,4 @@
+import { resolveStudioAccent } from "@/lib/appearance";
 import { useAppearance } from "@/context/AppearanceContext";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { uiText, useUiLocale } from "@/i18n/ui";
@@ -101,7 +102,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
     isMobile,
     setForceCollapsed,
   } = useSidebar();
-  const { usesIconRail } = useAppearance();
+  const { usesIconRail, preferences } = useAppearance();
   const desktopRail = usesIconRail && !isMobile;
   const { openNewIssue, openOnboarding } = useDialogActions();
   const { togglePanelVisible } = usePanel();
@@ -115,6 +116,9 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
     selectionSource,
     setSelectedCompanyId,
   } = useCompany();
+  useEffect(() => {
+    document.documentElement.dataset.studioAccent = resolveStudioAccent(preferences.accentMode, selectedCompany?.issuePrefix);
+  }, [preferences.accentMode, selectedCompany?.issuePrefix]);
   const {
     companyPrefix,
     pluginRoutePath: matchedPluginRoutePath,

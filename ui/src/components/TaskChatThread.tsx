@@ -2608,6 +2608,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
   );
   const [conversationSending, setConversationSending] = useState(false);
   const [runnerSubmissionPending, setRunnerSubmissionPending] = useState(false);
+  const [quickPrompt, setQuickPrompt] = useState<{ text: string; id: number } | null>(null);
   const [composerFocused, setComposerFocused] = useState(false);
   const [recentDelivery, setRecentDelivery] = useState(false);
   const conversationRunning = liveRun?.status === "running" && liveRun.execution?.phase !== "queued";
@@ -3089,6 +3090,11 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                         {renderCompanion(true)}
                         <h2 className="text-2xl font-medium tracking-tight">{uiText("What would you like {{agentName}} to move forward today?", { agentName: conversationAgent?.name ?? uiText("your agent") })}</h2>
                         <p className="text-sm text-muted-foreground">{uiText("Share a goal, explore an idea, or delegate the next step.")}</p>
+                        <div className="flex flex-wrap justify-center gap-2">
+                          {["Review today’s progress", "Break down a new request", "Investigate blockers", "Summarize completed deliveries"].map(prompt => <button key={prompt} type="button"
+                            className="chat-quick-prompt rounded-full border border-border px-3 py-1 text-xs text-muted-foreground hover:text-foreground"
+                            onClick={() => setQuickPrompt({ text: uiText(prompt), id: Date.now() })}>{uiText(prompt)}</button>)}
+                        </div>
                       </div>
                     ) : <div className="px-3 py-10 text-center text-sm text-muted-foreground">{emptyMessage}</div>}
                     {bottomBlockerLinks ? (
@@ -3284,6 +3290,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                     {conversationMode && composerAccessory}
                     {conversationMode && props.renderConversationContext?.(!showWelcome && historyRevealed ? renderCompanion(false) : null)}
                     <TaskChatComposer
+                      quickPrompt={quickPrompt}
                       onAdd={handleThreadAdd}
                       confirmedSubmissionIds={new Set(comments.filter((comment) =>
                         comment.authorUserId === currentUserId && comment.clientRequestId &&

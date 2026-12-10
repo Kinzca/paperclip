@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ChatHandoffTaskSummary } from "@paperclipai/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ChatHandoffStrip } from "./ChatHandoffStrip";
+import { ChatHandoffStrip, handoffIsBlocked } from "./ChatHandoffStrip";
 import { ChatHandoffTracker } from "./ChatHandoffTracker";
 
 const api = vi.hoisted(() => ({ list: vi.fn(), archive: vi.fn(), archived: vi.fn() }));
@@ -41,10 +41,10 @@ afterEach(async () => {
 });
 
 it.each([
-  [task("B", "in_progress", true), "In progress · 1/2 completed · 1 running", 1],
+  [task("B", "in_progress", true), "In progress · 1/2 · 1 running", 1],
   [task("B", "todo"), "Pending · 1/2 completed", 1],
-  [task("B", "blocked"), "Blocked · 1/2 completed · 1 blocked", 1],
-  [task("B", "done"), "All delivered · 2/2 complete", 2],
+  [task("B", "blocked"), "Blocked · 1/2 · 1 blocked", 1],
+  [task("B", "done"), "2/2 completed", 2],
 ] as const)("renders progress and opens task chips", async (second, label, done) => {
   const onOpen = vi.fn();
   await act(async () => root.render(<ChatHandoffStrip handoffs={[task("A", "done"), second]}
@@ -53,6 +53,10 @@ it.each([
   const progress = container.querySelector('[role="progressbar"]');
   expect(progress?.getAttribute("aria-valuenow")).toBe(String(done));
   expect(progress?.getAttribute("aria-valuemax")).toBe("2");
+  expect(container.querySelector('[aria-label="Outputs & tasks"]')).toBeNull();
+  expect(container.querySelector('[aria-expanded="false"]')).not.toBeNull();
+  expect(container.querySelector('button[title="Task B"]')).toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Toggle handoff tracks"]')!.click());
   const chip = container.querySelector<HTMLButtonElement>('button[title="Task B"]')!;
   expect(chip.textContent).toContain("1/1");
   await act(async () => chip.click());
@@ -75,4 +79,10 @@ it("archives each completed unarchived task from the strip", async () => {
   await vi.waitFor(() => expect(accept()).toBeDefined());
   await act(async () => accept()!.click());
   expect(api.archive.mock.calls).toEqual([["A", true, true], ["B", true, true]]);
+});
+
+it.each(["done", "cancelled"] as const)("never blocks a terminal %s handoff with old proxy attention", status => {
+  const terminal = task("terminal", status);
+  terminal.proxyAttention = { handlingState: "escalated_to_board" } as NonNullable<ChatHandoffTaskSummary["proxyAttention"]>;
+  expect(handoffIsBlocked(terminal)).toBe(false);
 });
