@@ -34,7 +34,7 @@ describe("issue adapter selection", () => {
   });
 
   it("carries portable config and preserves the unmodified agent when using its default", () => {
-    expect(agentForIssueAdapter(agent, "antigravity_local").adapterConfig.permissionMode).toBe("approve-paperclip");
+    expect(agentForIssueAdapter(agent, "antigravity_local").adapterConfig.permissionMode).toBe("approve-workspace");
     expect(agentForIssueAdapter(agent, "gemini_local").adapterConfig).toEqual({
       permissionMode: "approve-reads", cwd: "/workspace", instructionsFilePath: "/workspace/AGENTS.md", timeoutSec: 120, env: { LANG: "en_US.UTF-8" },
     });
