@@ -47,7 +47,21 @@ export async function recordChatCompletion(tx: Connection, before: Issue, after:
   if (!handoff) return false;
   await notifyDeliveryWork(tx, DELIVERY_QUEUES.chatCompletion);
   await tx.insert(deliveries).values({ companyId: after.companyId, taskId: after.id, statusVersion: after.statusVersion }).onConflictDoNothing();
+  await tx.update(deliveries).set({ nextAttemptAt: new Date() }).where(and(
+    eq(deliveries.companyId, after.companyId), inArray(deliveries.status, ["pending", "exhausted"]),
+    inArray(deliveries.taskId, tx.select({ taskId: handoffs.taskId }).from(handoffs).where(and(
+      eq(handoffs.companyId, after.companyId), eq(handoffs.conversationId, handoff.conversationId),
+      eq(handoffs.sessionGeneration, handoff.sessionGeneration))))));
   return true;
+}
+
+async function hasActiveSiblingHandoffs(tx: Connection, companyId: string, conversationId: string, sessionGeneration: number) {
+  const rows = await tx.select({ id: issues.id }).from(handoffs)
+    .innerJoin(issues, and(eq(issues.id, handoffs.taskId), eq(issues.companyId, handoffs.companyId)))
+    .where(and(eq(handoffs.companyId, companyId), eq(handoffs.conversationId, conversationId),
+      eq(handoffs.sessionGeneration, sessionGeneration), sql`${issues.hiddenAt} is null`,
+      sql`${issues.status} not in ('done', 'cancelled')`)).limit(1);
+  return rows.length > 0;
 }
 
 async function loadAudience(tx: Connection, deliveryId: string) {
@@ -126,7 +140,7 @@ export async function prepareChatCompletionTurn(db: Db, run: Run): Promise<Run> 
         eq(handoffs.agentId, run.agentId), eq(handoffs.sessionGeneration, source.conversationSessionGeneration),
         inArray(deliveries.status, [...pending]),
         sql`(${deliveries.targetRunId} is null or ${deliveries.targetRunId} = ${run.id})`))
-      .orderBy(asc(deliveries.createdAt)).limit(20);
+      .orderBy(asc(deliveries.createdAt), asc(deliveries.id));
     const updates: Awaited<ReturnType<typeof taskResult>>[] = [];
     const accepted: string[] = [];
     for (const { delivery } of rows) {
@@ -148,7 +162,7 @@ export async function prepareChatCompletionTurn(db: Db, run: Run): Promise<Run> 
 export function chatCompletionInstruction(context: Record<string, unknown>) {
   if (!Array.isArray(context.chatCompletionUpdates) || !context.chatCompletionUpdates.length) return "";
   const thread = context.onboardingCompletion ? "task thread" : "conversation thread";
-  return `\n\nDelegated work has reached a final status. Use a concise structured brief: task link, project, Git branch/worktree, deliverable counts and acceptance link to the original task. You must send a brief user-visible final reply to this exact ${thread} before ending the turn. Use the supplied task links. An internal log, a comment on the delegated task, or an empty final response does not deliver the update. Report completion only for the tasks listed in this update; other tasks receive their own completion updates. Use the recorded status and result locations; do not repeat a promise to do work that has already ended. Do not start more work or change these tasks. The following JSON contains server-recorded lifecycle facts and result locations:\n${JSON.stringify(context.chatCompletionUpdates)}`;
+  return `\n\nDelegated work has reached a final status. Use a concise structured brief: task link, project, Git branch/worktree, deliverable counts and acceptance link to the original task. You must send a brief user-visible final reply to this exact ${thread} before ending the turn. Use the supplied task links. An internal log, a comment on the delegated task, or an empty final response does not deliver the update. All delegated tasks in this batch have reached a final status. Send ONE complete, cohesive final report summarizing the overall outcome, each task’s link and key results/deliverables, Git branch/worktree, verification/build status, and remaining items for human confirmation. Do not send fragmented intermediate updates. Use the recorded status and result locations; do not repeat a promise to do work that has already ended. Do not start more work or change these tasks. The following JSON contains server-recorded lifecycle facts and result locations:\n${JSON.stringify(context.chatCompletionUpdates)}`;
 }
 
 /** Called under the comment transaction, before insertion. An event can publish only once. */
@@ -189,12 +203,9 @@ async function deliverFallback(db: Db, id: string, taskId: string, companyId: st
     const [source] = await tx.select({ issue: issues }).from(handoffs)
       .innerJoin(issues, and(eq(issues.id, handoffs.conversationId), eq(issues.companyId, handoffs.companyId)))
       .where(and(eq(handoffs.taskId, taskId), eq(handoffs.companyId, companyId))).for("update", { of: issues });
-    await tx.select({ id: issues.id }).from(issues)
-      .where(and(eq(issues.id, taskId), eq(issues.companyId, companyId))).for("update");
     const audience = await loadAudience(tx, id);
     if (!audience || audience.delivery.status !== "exhausted") return;
     const { task, handoff, delivery } = audience;
-    const completedAt = task.status === "cancelled" ? task.cancelledAt : task.completedAt;
     const [newer] = await tx.select({ id: deliveries.id }).from(deliveries)
       .where(and(eq(deliveries.taskId, taskId), eq(deliveries.companyId, companyId),
         gt(deliveries.statusVersion, delivery.statusVersion))).limit(1);
@@ -203,51 +214,82 @@ async function deliverFallback(db: Db, id: string, taskId: string, companyId: st
       return;
     }
 
+    const batch = await tx.select({ delivery: deliveries }).from(deliveries)
+      .innerJoin(handoffs, and(eq(handoffs.taskId, deliveries.taskId), eq(handoffs.companyId, deliveries.companyId)))
+      .where(and(eq(deliveries.companyId, companyId), eq(handoffs.conversationId, handoff.conversationId),
+        eq(handoffs.agentId, handoff.agentId), eq(handoffs.sessionGeneration, handoff.sessionGeneration),
+        inArray(deliveries.status, ["pending", "exhausted"])))
+      .orderBy(asc(deliveries.createdAt), asc(deliveries.id));
+    const taskIds = await tx.select({ id: handoffs.taskId }).from(handoffs).where(and(
+      eq(handoffs.companyId, companyId), eq(handoffs.conversationId, handoff.conversationId),
+      eq(handoffs.sessionGeneration, handoff.sessionGeneration))).orderBy(asc(handoffs.taskId));
+    for (const item of taskIds) await tx.select({ id: issues.id }).from(issues)
+      .where(and(eq(issues.id, item.id), eq(issues.companyId, companyId))).for("update");
+    const refreshed = await loadAudience(tx, id);
+    if (!refreshed || refreshed.delivery.status !== "exhausted" || !current(refreshed)) return;
+    if (await hasActiveSiblingHandoffs(tx, companyId, handoff.conversationId, handoff.sessionGeneration)) return;
+    const items = [];
+    for (const item of batch) {
+      const row = await loadAudience(tx, item.delivery.id);
+      if (row && current(row) && ["pending", "exhausted"].includes(row.delivery.status)) items.push(row);
+    }
+    if (!items.length) return;
+    const sections: string[] = [];
+    for (const { task } of items) {
+      const taskId = task.id;
+      const completedAt = task.status === "cancelled" ? task.cancelledAt : task.completedAt;
+      const [facts] = await tx.execute(sql`
+        with recursive descendants as (
+          select id, status, parent_id, title, assignee_agent_id, completed_at
+          from issues where company_id = ${companyId} and parent_id = ${taskId}
+          union
+          select i.id, i.status, i.parent_id, i.title, i.assignee_agent_id, i.completed_at
+          from descendants d join issues i on i.parent_id = d.id and i.company_id = ${companyId}
+        ), latest_child as (
+          select id from descendants where parent_id = ${taskId} and status = 'done'
+          order by completed_at desc nulls last, id limit 1
+        )
+        select count(*)::int as total, count(*) filter (where status = 'done')::int as done,
+          (select a.name from agents a where a.company_id = ${companyId} and a.id = coalesce(
+            ${task.assigneeAgentId}::uuid, (select assignee_agent_id from descendants
+              where parent_id = ${taskId} and lower(title) = 'execute task' and assignee_agent_id is not null
+              order by completed_at desc nulls last, id limit 1))) as assignee,
+          (select left(c.body, 1600) from issue_comments c where c.company_id = ${companyId}
+            and (c.issue_id = ${taskId} or c.issue_id = (select id from latest_child))
+            and c.deleted_at is null and c.author_type is distinct from 'system'
+            and btrim(c.body) <> ''
+            order by c.created_at desc, c.id limit 1) as summary
+        from descendants
+      `);
+      const result = await taskResult(tx, task);
+      const excerpt = facts.summary ? String(facts.summary).trim() : "";
+      const quote = excerpt.split("\n").map(line => line.trim() ? `> ${line}` : ">").join("\n");
+      const terminalStatus = task.status === "cancelled" ? "Cancelled" : "Done";
+      const body = [
+        `[${markdownText(task.identifier ?? "Open task")}](/issues/${task.id}) · ${markdownText(task.title, 200)}`,
+        "",
+        `- **Status:** ${terminalStatus}`,
+        ...(facts.assignee ? [`- **Assignee:** ${markdownText(String(facts.assignee), 120)}`] : []),
+        ...(completedAt ? [`- **${task.status === "cancelled" ? "Cancelled at" : "Completed"}:** ${completedAt.toISOString().slice(0, 16).replace("T", " ")} UTC`] : []),
+        ...(result.workspaceBranch ? [`- **Git branch:** ${markdownText(String(result.workspaceBranch), 160)}`] : []),
+        `- **Subtasks completed:** ${facts.done}/${facts.total}`,
+        ...(excerpt ? ["", quote] : []),
+      ].join("\n");
+    sections.push(body);
+    }
     const conversation = source.issue;
-    const [facts] = await tx.execute(sql`
-      with recursive descendants as (
-        select id, status, parent_id, title, assignee_agent_id, completed_at
-        from issues where company_id = ${companyId} and parent_id = ${taskId}
-        union
-        select i.id, i.status, i.parent_id, i.title, i.assignee_agent_id, i.completed_at
-        from descendants d join issues i on i.parent_id = d.id and i.company_id = ${companyId}
-      ), latest_child as (
-        select id from descendants where parent_id = ${taskId} and status = 'done'
-        order by completed_at desc nulls last, id limit 1
-      )
-      select count(*)::int as total, count(*) filter (where status = 'done')::int as done,
-        (select a.name from agents a where a.company_id = ${companyId} and a.id = coalesce(
-          ${task.assigneeAgentId}::uuid, (select assignee_agent_id from descendants
-            where parent_id = ${taskId} and lower(title) = 'execute task' and assignee_agent_id is not null
-            order by completed_at desc nulls last, id limit 1))) as assignee,
-        (select left(c.body, 1600) from issue_comments c where c.company_id = ${companyId}
-          and (c.issue_id = ${taskId} or c.issue_id = (select id from latest_child))
-          and c.deleted_at is null and c.author_type is distinct from 'system'
-          and btrim(c.body) <> ''
-          order by c.created_at desc, c.id limit 1) as summary
-      from descendants
-    `);
-    const result = await taskResult(tx, task);
-    const excerpt = facts.summary ? String(facts.summary).trim() : "";
-    const quote = excerpt.split("\n").map(line => line.trim() ? `> ${line}` : ">").join("\n");
-    const terminalStatus = task.status === "cancelled" ? "Cancelled" : "Done";
-    const body = [
-      `[${markdownText(task.identifier ?? "Open task")}](/issues/${task.id}) · ${markdownText(task.title, 200)}`,
-      "",
-      `- **Status:** ${terminalStatus}`,
-      ...(facts.assignee ? [`- **Assignee:** ${markdownText(String(facts.assignee), 120)}`] : []),
-      ...(completedAt ? [`- **${task.status === "cancelled" ? "Cancelled at" : "Completed"}:** ${completedAt.toISOString().slice(0, 16).replace("T", " ")} UTC`] : []),
-      ...(result.workspaceBranch ? [`- **Git branch:** ${markdownText(String(result.workspaceBranch), 160)}`] : []),
-      `- **Subtasks completed:** ${facts.done}/${facts.total}`,
-      ...(excerpt ? ["", quote] : []),
-    ].join("\n");
+    const doneCount = items.filter(item => item.task.status === "done").length;
+    const allDone = doneCount === items.length;
+    const body = items.length === 1 ? sections[0] : `**${doneCount}/${items.length} tasks completed**
+
+${sections.map(section => "### " + section).join("\n\n")}`;
     const [comment] = await tx.insert(issueComments).values({
       companyId, issueId: conversation.id,
       authorType: "system", authorUserId: "system:chat-lifecycle",
       clientRequestId: `chat-completion-fallback:${id}`,
       conversationSessionGeneration: conversation.conversationSessionGeneration,
-      presentation: { kind: "system_notice", tone: task.status === "done" ? "success" : "info",
-        title: task.status === "done" ? "Task completed" : "Task cancelled", detailsDefaultOpen: true },
+      presentation: { kind: "system_notice", tone: allDone ? "success" : "info",
+        title: items.length > 1 ? (allDone ? "All delegated tasks completed" : "Delegated batch finished") : (task.status === "done" ? "Task completed" : "Task cancelled"), detailsDefaultOpen: true },
       // The quoted report comes from a delegated task and carries no instruction authority.
       sourceTrust: buildLowTrustSourceTrust({ issueId: taskId }),
       body,
@@ -256,7 +298,7 @@ async function deliverFallback(db: Db, id: string, taskId: string, companyId: st
       .where(and(eq(issueComments.issueId, conversation.id), eq(issueComments.authorUserId, "system:chat-lifecycle"),
         eq(issueComments.clientRequestId, `chat-completion-fallback:${id}`)));
     await tx.update(deliveries).set({ status: "delivered", responseCommentId: saved.id, error: null })
-      .where(eq(deliveries.id, id));
+      .where(inArray(deliveries.id, items.map(item => item.delivery.id)));
     if (comment) {
       await tx.update(issues).set({ updatedAt: new Date() }).where(eq(issues.id, conversation.id));
       await logActivity(tx as unknown as Db, {
@@ -279,10 +321,6 @@ export function chatCompletionDeliveryService(db: Db, heartbeat: { wakeup(agentI
       .returning().then(rows => rows[0]);
     if (!claimed) return;
     const fallback = () => deliverFallback(db, id, claimed.taskId, claimed.companyId);
-    if (claimed.status === "exhausted") {
-      if ((await instanceSettingsService(db).getExperimental()).enableAgentChat) await fallback();
-      return;
-    }
     let reachedLimit = false;
     const leased = and(eq(deliveries.id, id), inArray(deliveries.status, [...pending]),
       eq(deliveries.attempts, claimed.attempts), eq(deliveries.nextAttemptAt, claimed.nextAttemptAt));
@@ -290,6 +328,11 @@ export function chatCompletionDeliveryService(db: Db, heartbeat: { wakeup(agentI
       const row = await loadAudience(db, id);
       if (!row || !current(row)) {
         await db.update(deliveries).set({ status: "superseded" }).where(leased); return;
+      }
+      if (await hasActiveSiblingHandoffs(db, claimed.companyId, row.handoff.conversationId, row.handoff.sessionGeneration)) return;
+      if (claimed.status === "exhausted") {
+        if ((await instanceSettingsService(db).getExperimental()).enableAgentChat) await fallback();
+        return;
       }
       if (!(await instanceSettingsService(db).getExperimental()).enableAgentChat) return;
       const [agent] = await db.select().from(agents).where(and(eq(agents.id, row.handoff.agentId), eq(agents.companyId, claimed.companyId)));

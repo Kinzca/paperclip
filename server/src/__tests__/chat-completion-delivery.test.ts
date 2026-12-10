@@ -189,6 +189,66 @@ const support = await getEmbeddedPostgresTestSupport();
     await recordChatHandoff(db, { ...task, ...(kind === "other-company" ? { companyId: randomUUID() } : {}), ...(kind === "other-agent" ? { createdByAgentId: randomUUID() } : {}) }, kind === "forged-origin" ? null : f.runId);
     expect(await db.select().from(handoffs).where(eq(handoffs.taskId, task.id))).toEqual([]);
   });
+  it.each(["done", "cancelled"])("holds silently until the final sibling is %s and releases the lease immediately", async status => {
+    const f = await seed(), second = await f.create();
+    await issueService(db).update(second.id, { status: "in_progress", assigneeAgentId: f.agentId });
+    await f.finish();
+    await f.service.sweepPending();
+    expect(f.wakeup).not.toHaveBeenCalled();
+    expect(await f.rows()).toMatchObject([{ status: "pending", attempts: 0 }]);
+    expect(await f.service.hasPending()).toBe(true);
+    expect(await db.select().from(issueComments).where(eq(issueComments.issueId, f.sourceId))).toEqual([]);
+    await issueService(db).update(second.id, { status });
+    await f.service.sweepPending();
+    expect(f.wakeup).toHaveBeenCalledTimes(1);
+    const run = await f.run();
+    expect(run.contextSnapshot?.chatCompletionDeliveryIds).toHaveLength(2);
+    expect(run.contextSnapshot?.chatCompletionUpdates).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: f.task.id, status: "done" }),
+      expect.objectContaining({ id: second.id, status }),
+    ]));
+  });
+  it("ignores hidden non-terminal siblings", async () => {
+    const f = await seed(), second = await f.create();
+    await db.update(issues).set({ hiddenAt: new Date() }).where(eq(issues.id, second.id));
+    await f.finish(); await f.service.sweepPending();
+    expect(f.wakeup).toHaveBeenCalledTimes(1);
+  });
+  it("aggregates exhausted batches into one Markdown-preserving fallback", async () => {
+    const f = await seed(), second = await f.create();
+    for (const task of [f.task, second]) {
+      await issueService(db).addComment(task.id, "See [report](/reports/result).", { agentId: f.agentId });
+      await f.finish(task.id);
+      await db.update(issues).set({ completedAt: new Date("2026-12-10T08:51:23Z") }).where(eq(issues.id, task.id));
+    }
+    f.wakeup.mockResolvedValue(null as never);
+    for (let i = 0; i < 5; i++) { await f.due(); await f.service.sweepPending(); }
+    const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, f.sourceId));
+    expect(comments).toHaveLength(1);
+    expect(comments[0].presentation).toMatchObject({ title: "All delegated tasks completed", tone: "success" });
+    for (const task of [f.task, second]) expect(comments[0].body).toContain(`(/issues/${task.id})`);
+    expect(comments[0].body).toContain("2026-12-10 08:51 UTC");
+    expect(comments[0].body).toContain("> See [report](/reports/result).");
+    expect((await f.rows()).every(row => row.status === "delivered" && row.responseCommentId === comments[0].id)).toBe(true);
+  });
+  it("reports only the new batch after the preceding batch is delivered", async () => {
+    const f = await seed(), second = await f.create();
+    await f.finish(); await f.finish(second.id);
+    const first = await f.run();
+    await issueService(db).addComment(f.sourceId, "Batch ready", { agentId: f.agentId, runId: first.id }, { completionReply: true });
+    const third = await f.create(), fourth = await f.create();
+    await f.finish(third.id); await f.service.sweepPending();
+    expect(f.wakeup).toHaveBeenCalledTimes(1);
+    await f.finish(fourth.id); await f.service.sweepPending();
+    expect(f.wakeup).toHaveBeenCalledTimes(2);
+    const rows = await f.rows();
+    const [run] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, rows.find(row => row.taskId === third.id)!.targetRunId!));
+    const prepared = await prepareChatCompletionTurn(db, run);
+    expect(prepared.contextSnapshot?.chatCompletionUpdates).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: third.id }), expect.objectContaining({ id: fourth.id }),
+    ]));
+    expect(prepared.contextSnapshot?.chatCompletionDeliveryIds).toHaveLength(2);
+  });
   it("batches pending tasks at turn start and acknowledges only a final persisted reply", async () => {
     const f = await seed(); const second = await f.create(); await f.finish(); await f.finish(second.id);
     await documentService(db).upsertIssueDocument({ issueId: f.task.id, key: "welcome", title: "Welcome", format: "markdown", body: "Come to our garden at 10:30. Everyone is welcome." });
