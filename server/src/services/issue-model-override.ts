@@ -16,7 +16,8 @@ export function agentForIssueAdapter(agent: typeof agents.$inferSelect, adapterT
   if (adapterType === agent.adapterType) return agent;
   const { aiConnection: _sourceConnection, modelFallbacks: _sourceFallbacks, ...runtimeConfig } = agent.runtimeConfig ?? {};
   const adapterConfig = sharedLocalAdapterConfig(agent.adapterConfig, adapterType);
-  if (adapterType === "gemini_local") adapterConfig.permissionMode = "deny-all";
+  if (adapterType === "antigravity_local") adapterConfig.permissionMode = "approve-paperclip";
+  if (adapterType === "gemini_local") adapterConfig.permissionMode = "approve-reads";
   if (adapterType === "claude_local") adapterConfig.dangerouslySkipPermissions = false;
   // Only portable environment settings travel to another provider's CLI.
   const env = agent.adapterConfig.env;
