@@ -48,30 +48,34 @@ export class ActionProps3D {
     paw.name = 'paw'; paw.scale.set(1.05, .85, .9); return paw
   }
   private buildBook() {
-    const book = this.groups.reading; book.rotation.x = -.42
-    const cover = this.material('#29345f', .4), paper = this.material('#fff1d5'), spine = this.material('#192342')
+    const book = this.groups.reading; book.rotation.x = .28
+    const cover = this.material('#29345f', .4), paper = this.material('#fff1d5'), spine = this.material('#192342'), accent = this.material('#cdb57c', .4, .25)
     for (const side of [-1, 1]) {
-      const leaf = new THREE.Group(); leaf.rotation.y = side * .26; book.add(leaf)
-      this.box(leaf, [.41, .34, .035], cover, side * .205, 0, 0)
-      this.box(leaf, [.38, .31, .055], paper, side * .205, .008, .044)
+      const leaf = new THREE.Group(); leaf.rotation.y = side * .34; book.add(leaf)
+      this.box(leaf, [.41, .34, .035], cover, side * .205, 0, .025)
+      this.box(leaf, [.38, .31, .055], paper, side * .205, .008, -.020)
+      this.box(leaf, [.025, .31, .004], accent, side * .30, 0, .045)
       // Fine raised page edges remain geometry, including under cursor rotation.
-      for (let i = 0; i < 4; i++) this.box(leaf, [.36, .003, .002], spine, side * .205, -.09 + i * .055, .073)
+      for (let i = 0; i < 4; i++) this.box(leaf, [.36, .003, .002], spine, side * .205, -.09 + i * .055, -.049)
     }
-    this.mesh(book, new THREE.CylinderGeometry(.035, .035, .35, 20), spine)
-    book.add(this.page); this.page.position.z = .085
+    this.mesh(book, new THREE.CylinderGeometry(.035, .035, .35, 20), spine, 0, 0, .032)
+    book.add(this.page); this.page.position.z = -.055
     this.box(this.page, [.37, .30, .006], paper, .185)
-    this.readingPaws = [-1, 1].map(side => this.paw(book, side * .39, -.12, .12))
+    this.readingPaws = [-1, 1].map(side => this.paw(book, side * .37, -.09, .045))
   }
   private buildKeyboard() {
-    const keyboard = this.groups.typing; keyboard.rotation.x = .48
-    this.box(keyboard, [.86, .07, .34], this.material('#273445', .35), 0, 0, 0)
+    const keyboard = this.groups.typing; keyboard.rotation.x = .28
+    this.box(keyboard, [.78, .06, .30], this.material('#273445', .35), 0, 0, 0)
     const trim = this.material('#7892ac', .35)
-    this.box(keyboard, [.83, .012, .012], trim, 0, .035, -.16)
+    this.box(keyboard, [.75, .012, .012], trim, 0, .03, -.14)
     for (let row = 0; row < 3; row++) for (let col = 0; col < 9; col++) {
       const material = this.material('#aebed1', .4); material.emissive.set('#60bdda')
-      this.keys.push(this.box(keyboard, [.069, .025, .065], material, (col - 4) * .087, .048, (row - 1) * .092))
+      this.keys.push(this.box(keyboard, [.062, .025, .057], material, (col - 4) * .078, .043, (row - 1) * .082))
     }
-    this.typingPaws = [-1, 1].map(side => this.paw(keyboard, side * .22, .17, .035))
+    this.typingPaws = [-1, 1].map(side => {
+      const paw = this.paw(keyboard, side * .22, .11, .02)
+      paw.scale.multiplyScalar(.85); return paw
+    })
   }
   private buildMagnifier() {
     const glass = this.groups.inspecting
@@ -105,16 +109,17 @@ export class ActionProps3D {
     this.pawMaterial.color.set(character.color).lerp(new THREE.Color(character.color2), .3)
     for (const [id, group] of Object.entries(this.groups)) group.visible = id === action
     const t = elapsed, offset = -(bodyHeight - 1) * .25
-    const book = this.groups.reading; book.position.set(0, -.34 + offset, .58)
+    const book = this.groups.reading; book.position.set(0, -.36 + offset, .56)
     const phase = (t % 2.6) / 2.6, turn = THREE.MathUtils.smoothstep(phase, .25, .8)
-    this.page.rotation.y = -.22 - turn * (Math.PI - .44)
-    this.readingPaws.forEach((paw, i) => { paw.position.y = -.12 + Math.sin(t * 2 + i * .3) * .012 })
-    this.groups.typing.position.set(0, -.38 + offset, .58)
+    this.page.rotation.y = .34 + turn * (Math.PI - .68)
+    this.page.position.y = Math.sin(turn * Math.PI) * .055
+    this.readingPaws.forEach((paw, i) => { paw.position.y = -.09 + Math.sin(t * 2 + i * .3) * .012 })
+    this.groups.typing.position.set(0, -.52 + offset, .54)
     this.keys.forEach((key, i) => {
       const press = Math.max(0, Math.sin(t * 13 - i * 1.7)) ** 12
-      key.position.y = .048 - press * .018; key.material.emissiveIntensity = press * .65
+      key.position.y = .043 - press * .018; key.material.emissiveIntensity = press * .65
     })
-    this.typingPaws.forEach((paw, i) => { paw.position.y = .16 + Math.sin(t * 13 + i * Math.PI) * .055; paw.position.x = (i ? 1 : -1) * .22 + Math.sin(t * 3 + i) * .045 })
+    this.typingPaws.forEach((paw, i) => { paw.position.y = .11 + Math.sin(t * 13 + i * Math.PI) * .035; paw.position.x = (i ? 1 : -1) * .22 + Math.sin(t * 3 + i) * .045 })
     const glass = this.groups.inspecting; glass.position.set(.02 + Math.sin(t * 1.7) * .26, -.14 + offset, .66 + Math.cos(t * 1.7) * .035)
     glass.rotation.set(.08 * Math.cos(t), .18 * Math.sin(t * 1.7), .14 * Math.sin(t * 1.7))
     const mug = this.groups.coffee; mug.position.set(.22, -.28 + offset + Math.sin(t * 1.6) * .018, .62)

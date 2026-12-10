@@ -401,7 +401,6 @@ export class CharacterRenderer {
       const safeHalf = (radius + this.root.position.length()) / .9
       half = Math.max(half, safeHalf, safeHalf / aspect)
     }
-    if (this.gl && this.options.action && detail === 'full' && displaySize > 32) half *= 1.12
     this.camera.left = -half * aspect; this.camera.right = half * aspect; this.camera.top = half; this.camera.bottom = -half; this.camera.updateProjectionMatrix()
     this.camera.updateMatrixWorld(true)
     this.face.visible = detail !== 'body'
