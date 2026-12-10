@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useEffect } from "react";
+import { act, useEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -15,7 +15,7 @@ vi.mock("@/lib/router", () => ({ useParams: () => ({ agentRef: "alice", chatId: 
 vi.mock("@/api/agents", () => ({ agentsApi: { list: async () => [{ id: "22222222-2222-4222-8222-222222222222", companyId: "company", name: "Alice", urlKey: "alice" }] } }));
 vi.mock("@/api/auth", () => ({ authApi: { getSession: async () => ({ user: { id: "user" } }) } }));
 vi.mock("@/api/agentChats", () => ({ agentChatsApi: { get: state.get, getThread: state.thread, ensure: state.ensure } }));
-vi.mock("@/components/ChatHandoffTracker", () => ({ ChatHandoffTracker: ({ chatId }: { chatId?: string }) => <div data-tracker={chatId ?? "draft"} /> }));
+vi.mock("@/components/ChatHandoffTracker", () => ({ ChatHandoffTracker: ({ chatId, children }: { chatId?: string; children: (controls: ReactNode) => ReactNode }) => children(<div data-tracker={chatId ?? "draft"} />) }));
 vi.mock("./IssueDetail", () => ({
   TaskDetailSurface: ({ conversation }: { conversation: { issue: { id: string } | null; ensureIssue: () => Promise<unknown>; onMessagePresenceChange: (present: boolean) => void } }) => {
     useEffect(() => conversation.onMessagePresenceChange(state.hasMessages), [conversation.onMessagePresenceChange]);

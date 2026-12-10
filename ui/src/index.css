@@ -3504,8 +3504,10 @@ span.paperclip-mention-chip[data-mention-kind="external-object"] {
 /* Desktop agent conversations: values stay in the shared token layer. */
 :root {
   --chat-rail-width: 52px;
+  --sidebar-rail-icon-size: 18px;
   --chat-navigation-width: 248px;
   --chat-reading-width: 48rem;
+  --chat-floating-width: 264px;
   --chat-workbench-width: 400px;
   --chat-workbench-wide-width: 560px;
   --chat-welcome-height: 22rem;
@@ -3526,7 +3528,7 @@ span.paperclip-mention-chip[data-mention-kind="external-object"] {
 }
 .sidebar-shell, .sidebar-shell-panel,
 .secondary-sidebar-column, .secondary-sidebar-content,
-.agent-chat-desktop, .chat-workbench {
+.chat-handoff-column {
   transition-duration: var(--motion-duration-base);
   transition-timing-function: var(--motion-ease-out-expo);
 }
@@ -3556,8 +3558,7 @@ span.paperclip-mention-chip[data-mention-kind="external-object"] {
   opacity: 0;
   pointer-events: none;
 }
-.secondary-sidebar-column[data-collapsed="true"],
-.chat-workbench[data-collapsed="true"] {
+.secondary-sidebar-column[data-collapsed="true"] {
   width: 0;
   border-inline-width: 0;
 }
@@ -3565,24 +3566,50 @@ span.paperclip-mention-chip[data-mention-kind="external-object"] {
 .secondary-sidebar-column[data-collapsed="true"] .secondary-sidebar-content {
   transform: translateX(calc(var(--spacing) * -2));
 }
-.agent-chat-desktop { transition-property: padding-right; }
-.agent-chat-desktop[data-workbench="normal"] { padding-right: var(--chat-workbench-width); }
-.agent-chat-desktop[data-workbench="wide"] { padding-right: var(--chat-workbench-wide-width); }
+.agent-chat-desktop {
+  --chat-panel-width: 0px;
+}
+.agent-chat-desktop[data-workbench="floating"] { --chat-panel-width: var(--chat-floating-width); }
+.agent-chat-desktop[data-workbench="normal"] { --chat-panel-width: var(--chat-workbench-width); }
+.agent-chat-desktop[data-workbench="wide"] {
+  --chat-panel-width: var(--chat-workbench-wide-width);
+  --chat-panel-width-limit: 60%;
+}
+.chat-handoff-column {
+  flex: none;
+  width: min(var(--chat-panel-width), var(--chat-panel-width-limit, 50%));
+  transition-property: width, max-height;
+}
 .chat-workbench {
-  width: var(--chat-workbench-width);
-  max-width: 100%;
   background: var(--surface-nav);
   border-inline-start: 1px solid var(--surface-divider);
-  transition-property: width, opacity, transform;
 }
-.chat-workbench-wide { width: var(--chat-workbench-wide-width); }
-.chat-workbench[data-collapsed="true"] { transform: translateX(calc(var(--spacing) * 2)); }
+.chat-workbench[data-collapsed="true"] { display: none; }
+.agent-chat-desktop[data-workbench="floating"] .chat-handoff-column {
+  overflow-y: auto;
+}
 .chat-floating-card {
   animation: chat-floating-card-enter var(--motion-duration-base) var(--motion-ease-out-expo) both;
 }
 @keyframes chat-floating-card-enter {
   from { opacity: 0; transform: translateY(calc(var(--spacing) * -1)); }
   to { opacity: 1; transform: translateY(0); }
+}
+.chat-message-actions {
+  transition: opacity var(--motion-duration-fast);
+}
+@media (hover: hover) {
+  .chat-message-actions:not(:has([data-feedback-active], [data-state="open"])) {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .group\/message:is(:hover, :focus-within) .chat-message-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-message-actions { transition: none; }
 }
 [data-agent-conversation] { --tc-shell-max-w: var(--chat-reading-width); }
 [data-agent-conversation] [data-testid="task-chat-composer-dock"] {
@@ -3591,13 +3618,20 @@ span.paperclip-mention-chip[data-mention-kind="external-object"] {
   background: transparent;
 }
 .chat-welcome { min-height: var(--chat-welcome-height); }
-@media (max-width: 1100px) {
-  .agent-chat-desktop[data-workbench] { padding-right: 0; }
+@media (max-width: 767px) {
+  .agent-chat-desktop { flex-direction: column; }
+  .chat-conversation-content { display: contents; }
+  .chat-conversation-header { order: -1; }
+  .chat-conversation-body { order: 1; }
+  .chat-handoff-column { width: 100%; max-height: min(var(--chat-panel-width), var(--chat-panel-height-limit, 40dvh)); }
+  .agent-chat-desktop[data-workbench="wide"] { --chat-panel-height-limit: 60dvh; }
+  .chat-workbench { max-height: inherit; }
+  .chat-workbench > div { max-height: inherit; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sidebar-shell, .sidebar-shell-panel,
   .secondary-sidebar-column, .secondary-sidebar-content,
-  .agent-chat-desktop, .chat-workbench { transition: none; }
+  .chat-handoff-column { transition: none; }
   .chat-floating-card { animation: none; }
 }
 
@@ -3649,16 +3683,46 @@ span.paperclip-mention-chip[data-mention-kind="external-object"] {
 }
 [data-fixed-icon-rail] {
   background: var(--surface-nav);
-  border-inline-end: 1px solid var(--surface-divider);
+  box-shadow: inset -1px 0 var(--surface-divider);
 }
-.appearance-rail-links { gap: var(--appearance-nav-gap); }
-.appearance-rail-links a {
-  justify-content: center;
-  min-height: calc(var(--spacing) * 8);
+.chat-layout .sidebar-shell-panel[data-fixed-icon-rail] { border-inline-end: 0; }
+.appearance-rail-links {
+  gap: var(--appearance-nav-gap);
+  scrollbar-width: none;
 }
-.appearance-company-switch button {
+.sidebar-rail-control {
+  position: relative;
+  display: flex;
   flex: none;
-  padding-inline: calc(var(--spacing) * 2);
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--spacing) * 9);
+  height: calc(var(--spacing) * 9);
+  margin-inline: auto;
+  border-radius: var(--radius-lg);
+  padding: 0;
+}
+.sidebar-rail-control:has(> svg) { padding: 0; }
+.sidebar-rail-divider {
+  flex: none;
+  width: calc(var(--spacing) * 5);
+  margin: calc(var(--spacing) * 1.5) auto;
+  border: 0;
+  border-top: 1px solid var(--surface-divider);
+}
+.contextual-sidebar-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--spacing) * 8);
+  height: calc(var(--spacing) * 8);
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+}
+.contextual-sidebar-toggle:is(:hover, :focus-visible) {
+  background: var(--accent);
+  color: var(--foreground);
 }
 .appearance-drawer {
   background: var(--surface-nav);

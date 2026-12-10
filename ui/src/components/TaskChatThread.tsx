@@ -2695,12 +2695,12 @@ export function TaskChatThread(props: TaskChatThreadProps) {
     return map;
   }, [feedbackVotes]);
 
-  // copy · 👍 · 👎 cluster for an agent bubble's footer line (PAP-413). Human
-  // and system bubbles get nothing; copy is always available, and the feedback
-  // buttons render only when the host wired a vote handler.
+  // Conversation messages from humans share the same clipboard action.
   const renderMessageActions = useCallback(
     (item: TaskChatMessageItem) => {
-      if (item.author !== "agent" || item.optimistic) return null;
+      if (item.optimistic || (conversationMode && item.streaming)) return null;
+      if (item.author === "human" && conversationMode) return <TaskChatBubbleActions copyText={item.text} />;
+      if (item.author !== "agent") return null;
       return (
         <TaskChatBubbleActions
           copyText={item.text}
@@ -2719,6 +2719,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
       );
     },
     [
+      conversationMode,
       onVote,
       feedbackVoteByTargetId,
       feedbackDataSharingPreference,
@@ -3099,6 +3100,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                     renderInteraction={renderInteraction}
                     renderBrief={renderBrief}
                     renderMessageActions={renderMessageActions}
+                    conversationMode={conversationMode}
                     renderQueuedAction={renderQueuedAction}
                     onTryAgainNoLiveExecutionPath={
                       issueStatus === "blocked" &&

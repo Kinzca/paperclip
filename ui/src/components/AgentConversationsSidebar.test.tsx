@@ -6,9 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AppearanceProvider } from "@/context/AppearanceContext";
 import { APPEARANCE_STORAGE_KEY } from "@/lib/appearance";
 import { AgentConversationsSidebar } from "./AgentConversationsSidebar";
-const state = vi.hoisted(() => ({ pathname: "/A/chats/alice", navigate: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), restore: vi.fn() }));
+const state = vi.hoisted(() => ({ pathname: "/A/chats/alice", navigate: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), restore: vi.fn(), toggleChatSidebar: vi.fn() }));
 vi.mock("@/context/CompanyContext", () => ({ useCompany: () => ({ selectedCompany: { interactionResolverGovernance: { executiveProxy: { enabled: true, proxyAgentId: "alice" } } } }) }));
-vi.mock("@/context/SidebarContext", () => ({ useSidebar: () => ({ isMobile: false, toggleChatSidebar: vi.fn() }) }));
+vi.mock("@/context/SidebarContext", () => ({ useSidebar: () => ({ isMobile: false, toggleChatSidebar: state.toggleChatSidebar }) }));
 vi.mock("@/lib/router", () => ({ useLocation: () => ({ pathname: state.pathname }), useNavigate: () => state.navigate }));
 vi.mock("@/hooks/useResourceMemberships", () => ({ useResourceMemberships: () => ({ isSuccess: false }), resourceMembershipState: () => "joined" }));
 vi.mock("@/hooks/useAgentChatNavigation", () => ({ useAgentChatNavigation: () => ({ companyId: "company-a", userId: "user-a", agents: { data: ["alice", "bob"].map(id => ({ id, name: id, urlKey: id, role: "general", status: "idle" })) }, chats: { data: ["one", "two", "old"].map(id => ({ id, title: id, conversationAgentId: "alice", updatedAt: "2026-12-09", archivedAt: id === "old" ? "2026-12-01" : null })) } }) }));
@@ -58,14 +58,16 @@ it("reveals topic search on demand and filters the topic list", async () => {
   expect(container.textContent).not.toContain("one");
 });
 
-it("leaves the Desktop Minimal drawer toggle to the global rail", async () => {
+it("owns the collapse control in Desktop Minimal too", async () => {
   expect(container.querySelector('[aria-label="Collapse chat sidebar"]')).not.toBeNull();
   localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify({ preset: "desktop-minimal" }));
   try {
     await act(async () => root.render(
       <AppearanceProvider><QueryClientProvider client={client}><AgentConversationsSidebar /></QueryClientProvider></AppearanceProvider>,
     ));
-    expect(container.querySelector('[aria-label="Collapse chat sidebar"]')).toBeNull();
+    expect(container.querySelectorAll('[aria-label="Collapse chat sidebar"]')).toHaveLength(1);
+    await click("Collapse chat sidebar");
+    expect(state.toggleChatSidebar).toHaveBeenCalledOnce();
     expect(container.querySelector('[aria-label="Search topics"]')).not.toBeNull();
   } finally {
     localStorage.removeItem(APPEARANCE_STORAGE_KEY);

@@ -173,7 +173,7 @@ export function SidebarAccountMenu({
   }
 
   return (
-    <div className={cn(rail ? "appearance-rail-account p-1" : "bg-border/50 px-3 py-2 dark:bg-muted")}>
+    <div className={cn(rail ? "py-1" : "bg-border/50 px-3 py-2 dark:bg-muted")}>
       <div className={cn("flex items-center gap-0.5", !rail && "px-2")}>
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
@@ -181,11 +181,11 @@ export function SidebarAccountMenu({
               type="button"
               className={cn(
                 "flex min-w-0 items-center gap-2.5 rounded-lg text-left text-(length:--text-compact) font-medium text-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                rail ? "w-full justify-center py-2" : "flex-1 px-2 py-1.5",
+                rail ? "sidebar-rail-control" : "flex-1 px-2 py-1.5",
               )}
               aria-label={uiText("Open account menu")}
             >
-              <Avatar size="sm">
+              <Avatar size={rail ? "default" : "sm"} className={rail ? "size-(--sidebar-rail-icon-size)" : undefined}>
                 {session?.user.image ? <AvatarImage src={session.user.image} alt={displayName} /> : null}
                 <AvatarFallback>{initials}</AvatarFallback>
               </Avatar>

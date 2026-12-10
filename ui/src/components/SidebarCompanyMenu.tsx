@@ -10,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   UserPlus,
+  Building2,
 } from "lucide-react";
 import {
   DndContext,
@@ -59,12 +60,12 @@ const ORGANIZATION_ROW_CLASS =
 const ORGANIZATION_ACTION_CLASS =
   "h-(--organization-popover-action-row-height) gap-(--organization-popover-row-gap) rounded-lg px-2.5 py-0 text-(length:--text-compact) font-medium leading-(--organization-popover-action-line-height) text-foreground focus:bg-accent/50 focus:text-foreground";
 
-function WorkspaceIcon({ company, inPopover = false }: { company: Company; inPopover?: boolean }) {
+function WorkspaceIcon({ company, inPopover = false, rail = false }: { company: Company; inPopover?: boolean; rail?: boolean }) {
   return (
     <CompanyPatternIcon
       companyName={company.name}
       logoUrl={company.logoUrl}
-      className={inPopover ? POPOVER_WORKSPACE_ICON_CLASS : TRIGGER_WORKSPACE_ICON_CLASS}
+      className={cn(inPopover ? POPOVER_WORKSPACE_ICON_CLASS : TRIGGER_WORKSPACE_ICON_CLASS, rail && "size-(--sidebar-rail-icon-size)")}
     />
   );
 }
@@ -261,23 +262,17 @@ function BuiltinCompanyMenu({ open: controlledOpen, onOpenChange }: SidebarCompa
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          // The nav icon column sits at nav px-3 + item mx-2 + item px-2.
-          // Match that inset with wrapper px-3 + trigger px-4. Override the
-          // Button's direct-SVG padding too so the expanded chevron cannot pull
-          // the avatar four pixels left of the nav icons.
-          // `min-w-0` on every link of the flex chain (button → label row → label)
-          // is what lets the name truncate: a flex item's default `min-width:auto`
-          // floors it at its content width, so without it a long name widens the
-          // trigger past the sidebar and pushes the chevron out of bounds.
-          className="h-9 min-w-0 flex-1 justify-start gap-2 px-4 text-left hover:bg-sidebar-accent hover:text-sidebar-accent-foreground has-[>svg]:px-4 dark:hover:bg-sidebar-accent dark:hover:text-sidebar-accent-foreground"
+          className={rail
+            ? "sidebar-rail-control"
+            : "h-9 min-w-0 flex-1 justify-start gap-2 px-4 text-left hover:bg-sidebar-accent hover:text-sidebar-accent-foreground has-[>svg]:px-4 dark:hover:bg-sidebar-accent dark:hover:text-sidebar-accent-foreground"}
           aria-label={
             currentName
               ? uiText("Open {{value0}} {{value1}} switcher", { value0: String(currentName), value1: String(switcherNoun) })
               : uiText("Open {{value0}} switcher", { value0: String(switcherNoun) })
           }
         >
-          <span className="flex min-w-0 flex-1 items-center gap-2">
-            {selectedCompany ? <WorkspaceIcon company={selectedCompany} /> : null}
+          <span className={cn("flex min-w-0 items-center gap-2", !rail && "flex-1")}>
+            {selectedCompany ? <WorkspaceIcon company={selectedCompany} rail={rail} /> : rail ? <Building2 className="size-(--sidebar-rail-icon-size)" /> : null}
             {/* The header has room for ~110px of name beside the collapse
                 control (~142px on mobile, which hides it) — search moved to
                 the nav to buy that width. A name that still

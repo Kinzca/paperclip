@@ -138,24 +138,25 @@ export function SidebarNavItem({
           // the icon breathing room inside the pill. Rows with hover menus
           // (agents/projects) reserve extra right padding via className.
           sidebarNavRowClassName(active ?? isActive),
+          rail && "sidebar-rail-control",
           className,
         )
       }
     >
       {showIconSlot ? (
-        <span data-slot="sidebar-nav-icon" className="relative shrink-0">
-          {iconNode ?? (Icon ? <Icon className="h-4 w-4" /> : null)}
+        <span data-slot="sidebar-nav-icon" className={cn("shrink-0", !rail && "relative")}>
+          {iconNode ?? (Icon ? <Icon className={rail ? "size-(--sidebar-rail-icon-size)" : "size-4"} /> : null)}
           {alert && (
             <span
               data-slot="sidebar-icon-alert-badge"
-              className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-red-500 shadow-(--shadow-sidebar-icon-badge)"
+              className={cn("absolute size-2 rounded-full bg-destructive shadow-(--shadow-sidebar-icon-badge)", rail ? "right-1 top-1" : "-right-0.5 -top-0.5")}
               aria-hidden="true"
             />
           )}
           {/* Collapsed rail: numeric badge / live count collapse to a dot on the
               icon. The icon markup is untouched so it stays pixel-aligned. */}
           {rail && !alert && hasLive && (
-            <span className="absolute -right-0.5 -top-0.5 flex h-2 w-2" aria-hidden="true">
+            <span className="absolute right-1 top-1 flex size-2" aria-hidden="true">
               <span className="animate-pulse absolute inline-flex h-full w-full rounded-full bg-blue-600 dark:bg-blue-400 opacity-75" />
               <span className="relative inline-flex h-2 w-2 rounded-full bg-blue-600 dark:bg-blue-400 shadow-(--shadow-sidebar-icon-badge)" />
             </span>
@@ -163,9 +164,9 @@ export function SidebarNavItem({
           {rail && !alert && !hasLive && hasBadge && (
             <span
               className={cn(
-                "absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full shadow-(--shadow-sidebar-icon-badge)",
+                "absolute right-1 top-1 size-2 rounded-full shadow-(--shadow-sidebar-icon-badge)",
                 badgeTone === "danger"
-                  ? "bg-red-600"
+                  ? "bg-destructive"
                   : badgeTone === "warning"
                     ? "bg-amber-500"
                     : "bg-primary",

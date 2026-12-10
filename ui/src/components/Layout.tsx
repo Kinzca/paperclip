@@ -190,7 +190,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
   // exceptions in Streamlined UI: their local navigation is a second rail
   // beside the persistent company nav.
   const sharedSecondarySidebar = isCompanySettingsRoute ? (
-    <CompanySettingsSidebar />
+    <CompanySettingsSidebar onCollapse={desktopRail ? toggleSidebar : undefined} />
   ) : !streamlinedUiEnabled && shellRoute.builtInContextualSurface === "skills" ? (
     <SkillsContextualSidebar />
   ) : appDetailConnectionId ? (
@@ -657,7 +657,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
               {replacesPrimarySidebar ? (
                 <SecondarySidebar>{secondarySidebar}</SecondarySidebar>
               ) : (
-                <Sidebar hasContextualDrawer={desktopRail && hasSecondarySidebar}>{sidebarSections}</Sidebar>
+                <Sidebar>{sidebarSections}</Sidebar>
               )}
             </div>
             <SidebarAccountMenu
@@ -672,11 +672,23 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
             className={cn("secondary-sidebar-column shrink-0", isAgentChatRoute && "chat-conversations-column", desktopRail && "appearance-drawer")}
             collapsed={desktopRail ? !contextualSidebarOpen : isAgentChatRoute && !chatSidebarOpen}
           >
-            {secondarySidebar}
+            {desktopRail && !isAgentChatRoute && !isCompanySettingsRoute ? (
+              <div className="flex h-full min-h-0 flex-col">
+                <div className="flex shrink-0 justify-end px-3 pt-2">
+                  <button type="button" className="contextual-sidebar-toggle" aria-label={uiText("Collapse contextual drawer")} title={uiText("Collapse contextual drawer")} onClick={toggleSidebar}><PanelLeftClose className="size-4" /></button>
+                </div>
+                <div className="min-h-0 flex-1">{secondarySidebar}</div>
+              </div>
+            ) : secondarySidebar}
           </SecondarySidebar>
         ) : null}
 
         <div className={cn("flex min-w-0 flex-col", isMobile ? "w-full" : "h-full flex-1")}>
+          {desktopRail && hasSecondarySidebar && !contextualSidebarOpen && (
+            <div className="flex shrink-0 items-center px-3 py-1">
+              <button type="button" className="contextual-sidebar-toggle" aria-label={uiText("Expand contextual drawer")} title={uiText("Expand contextual drawer")} onClick={toggleSidebar}><PanelLeftOpen className="size-4" /></button>
+            </div>
+          )}
           {!isMobile && !desktopRail && <div className="flex shrink-0 items-center gap-2 px-3 py-1">
             <button type="button" onClick={toggleSidebar} aria-label={uiText(sidebarOpen ? "Collapse main sidebar" : "Expand main sidebar")} className="rounded-md px-2 py-1 text-sm hover:bg-accent">{sidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}</button>
             {isAgentChatRoute && !chatSidebarOpen && <button type="button" onClick={toggleChatSidebar} className="rounded-md px-2 py-1 text-sm hover:bg-accent">{uiText("Expand chat sidebar")}</button>}

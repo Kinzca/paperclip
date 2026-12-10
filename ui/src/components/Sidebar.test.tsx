@@ -150,7 +150,7 @@ async function flushReact() {
 describe("Sidebar", () => {
   let container: HTMLDivElement;
 
-  async function renderSidebar(hasContextualDrawer = false) {
+  async function renderSidebar() {
     const root = createRoot(container);
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -160,7 +160,7 @@ describe("Sidebar", () => {
       root.render(
         <QueryClientProvider client={queryClient}>
           <TooltipProvider>
-            <Sidebar hasContextualDrawer={hasContextualDrawer} />
+            <Sidebar />
           </TooltipProvider>
         </QueryClientProvider>,
       );
@@ -170,14 +170,11 @@ describe("Sidebar", () => {
     return root;
   }
 
-  it("renders one drawer toggle and exposes secondary destinations in More", async () => {
+  it("keeps drawer controls off the rail and exposes secondary destinations in More", async () => {
     mockSidebar.collapsed = true;
-    const root = await renderSidebar(true);
-    const toggles = container.querySelectorAll<HTMLButtonElement>('[aria-label="Toggle contextual drawer"]');
-    expect(toggles).toHaveLength(1);
-    expect(toggles[0]?.getAttribute("aria-expanded")).toBe("true");
-    toggles[0]?.click();
-    expect(mockSidebar.toggleSidebar).toHaveBeenCalledOnce();
+    const root = await renderSidebar();
+    expect(container.querySelector('[aria-label="Toggle contextual drawer"]')).toBeNull();
+    expect(container.querySelector('a[href="/company/settings/appearance"]')).not.toBeNull();
 
     flushSync(() => container.querySelector<HTMLButtonElement>('[aria-label="More features"]')?.click());
     const menu = document.querySelector('[role="dialog"][aria-label="More features"]');

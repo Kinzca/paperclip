@@ -138,6 +138,7 @@ export function commentsToTaskChatItems(
       origin: comment.origin ?? "comment",
       sourceChannel: kind === "human" ? comment.metadata?.sourceChannel : undefined,
       timestamp: formatTaskChatCommentTimestamp(comment, kind),
+      sentAt: kind !== "system" ? createdAtIso : undefined,
       optimistic,
       queueTargetRunId: queued ? comment.queueTargetRunId ?? null : null,
       verificationCaveats: sourceRunId

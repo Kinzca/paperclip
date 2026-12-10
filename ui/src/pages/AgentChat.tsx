@@ -23,11 +23,10 @@ export function AgentChat() {
   const { agentRef = "", chatId } = useParams<{ agentRef: string; chatId: string }>();
   const navigate = useNavigate();
   const [messageChatId, setMessageChatId] = useState<string | null>(null);
-  const [panelSize, setPanelSize] = useState("closed");
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
   const [titleError, setTitleError] = useState<string | null>(null);
-  useEffect(() => { setEditing(false); setTitleError(null); setPanelSize("closed"); }, [agentRef, chatId]);
+  useEffect(() => { setEditing(false); setTitleError(null); }, [agentRef, chatId]);
   const { selectedCompanyId } = useCompany();
   const { enabled, loaded } = useAgentChatEnabled();
   const client = useQueryClient();
@@ -111,27 +110,52 @@ export function AgentChat() {
     );
   if (chat.data && chat.data.conversationAgentId !== agent.id) return <p className="text-sm text-destructive">{uiText("Conversation not found.")}</p>;
   return (
-    <div data-workbench={panelSize} className="agent-chat-desktop relative flex h-full min-h-0 min-w-0 flex-col">
-      <div className="flex h-14 shrink-0 items-center gap-2 px-4"
-      >
-        {chat.data && messageChatId === chat.data.id && <div className="flex min-w-0 items-center gap-2">
-        <Folder className="size-4 shrink-0 text-muted-foreground" />
-        {editing ? <Input autoFocus aria-label={uiText("Topic title")} defaultValue={title} onChange={event => setTitle(event.target.value)} onKeyDown={async event => {
-          if (event.key === "Escape") setEditing(false);
-          if (event.key === "Enter" && title.trim() && chat.data) {
-            try { const updated = await issuesApi.update(chat.data.id, { title: title.trim() }); client.setQueryData(chatKey, updated); await client.invalidateQueries({ queryKey: queryKeys.agentChats.list(selectedCompanyId, userId) }); setEditing(false); setTitleError(null); } catch (error) { setTitleError((error as Error).message); }
-          }
-        }} /> : <button type="button" disabled={!chat.data} aria-label={uiText("Rename topic")} onClick={() => { setTitle(chat.data?.title ?? ""); setEditing(true); }} className="truncate text-sm font-medium">{chat.data?.title ?? uiText("New topic")}</button>}
-        </div>}
-        {titleError && <p role="alert" className="text-sm text-destructive">{titleError}</p>}
-      <ChatHandoffTracker key={chat.data?.id ?? "draft"} chatId={chat.data?.id} companyId={agent.companyId} userId={userId} onPanelChange={setPanelSize} details={chat.data ? <TaskSidePanel conversationScope="topic" issue={chat.data} accountScope={userId ?? "anonymous"} inline streamlinedTabs fileTabsEnabled onUpdate={async data => { const updated = await issuesApi.update(chat.data!.id, data); client.setQueryData(chatKey, updated); await client.invalidateQueries({ queryKey: queryKeys.issues.detail(updated.id) }); }} /> : <p className="p-4 text-sm text-muted-foreground">{uiText("Send your first message and delegate work to track tasks and worktrees here.")}</p>} />
-      </div>
-      <div className="min-h-0 flex-1">
-      <TaskDetailSurface
-      key={`${agent.id}:${userId}:${chat.data?.id ?? "draft"}`}
-      conversation={{ agent, issue: chat.data ?? null, ensureIssue, onMessagePresenceChange }}
-    />
-      </div>
-    </div>
+    <ChatHandoffTracker
+      key={chat.data?.id ?? "draft"}
+      chatId={chat.data?.id}
+      companyId={agent.companyId}
+      userId={userId}
+      details={chat.data ? (
+        <TaskSidePanel
+          conversationScope="topic"
+          issue={chat.data}
+          accountScope={userId ?? "anonymous"}
+          inline
+          streamlinedTabs
+          fileTabsEnabled
+          onUpdate={async data => {
+            const updated = await issuesApi.update(chat.data!.id, data);
+            client.setQueryData(chatKey, updated);
+            await client.invalidateQueries({ queryKey: queryKeys.issues.detail(updated.id) });
+          }}
+        />
+      ) : (
+        <p className="p-4 text-sm text-muted-foreground">{uiText("Send your first message and delegate work to track tasks and worktrees here.")}</p>
+      )}
+    >
+      {controls => (
+        <>
+          <div className="chat-conversation-header flex h-14 shrink-0 items-center gap-2 px-4">
+            {chat.data && messageChatId === chat.data.id && <div className="flex min-w-0 items-center gap-2">
+              <Folder className="size-4 shrink-0 text-muted-foreground" />
+              {editing ? <Input autoFocus aria-label={uiText("Topic title")} defaultValue={title} onChange={event => setTitle(event.target.value)} onKeyDown={async event => {
+                if (event.key === "Escape") setEditing(false);
+                if (event.key === "Enter" && title.trim() && chat.data) {
+                  try { const updated = await issuesApi.update(chat.data.id, { title: title.trim() }); client.setQueryData(chatKey, updated); await client.invalidateQueries({ queryKey: queryKeys.agentChats.list(selectedCompanyId, userId) }); setEditing(false); setTitleError(null); } catch (error) { setTitleError((error as Error).message); }
+                }
+              }} /> : <button type="button" disabled={!chat.data} aria-label={uiText("Rename topic")} onClick={() => { setTitle(chat.data?.title ?? ""); setEditing(true); }} className="truncate text-sm font-medium">{chat.data?.title ?? uiText("New topic")}</button>}
+            </div>}
+            {titleError && <p role="alert" className="text-sm text-destructive">{titleError}</p>}
+            {controls}
+          </div>
+          <div className="chat-conversation-body min-h-0 flex-1">
+            <TaskDetailSurface
+              key={`${agent.id}:${userId}:${chat.data?.id ?? "draft"}`}
+              conversation={{ agent, issue: chat.data ?? null, ensureIssue, onMessagePresenceChange }}
+            />
+          </div>
+        </>
+      )}
+    </ChatHandoffTracker>
   );
 }

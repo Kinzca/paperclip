@@ -59,6 +59,7 @@ interface TaskChatThreadViewProps {
    * fixtures omit it and the bubbles render actionless.
    */
   renderMessageActions?: (item: TaskChatMessageItem) => ReactNode;
+  conversationMode?: boolean;
   /** Renders an interrupt action beside a queued human message. */
   renderQueuedAction?: (item: TaskChatMessageItem) => ReactNode;
   /** Requeues a blocked task from its no-live-execution-path failure surfaces. */
@@ -98,17 +99,13 @@ function renderItem(
   attachments: IssueAttachment[] = [],
   onOpenSkill?: (skillId: string, name: string) => void,
   onOpenBrowser?: (browserId: string) => void,
+  conversationMode = false,
 ) {
   switch (item.kind) {
     case "browser": return <TaskBrowserActivity browser={item.browser} label={item.label} onOpen={onOpenBrowser} />;
     case "project_created": return <TaskChatProjectCreatedCard item={item} />;
     case "skill_created": return <TaskChatSkillCreatedCard item={item} onOpen={onOpenSkill} />;
     case "message": {
-      // Compute the actions once: the bubble renders them for a runless reply
-      // (footer = actions + timestamp), while an attached turn hands them to
-      // TaskChatTurn's `leading` slot so they ride the summary line and stay
-      // put when the tool history expands (PAP-413). The two paths are mutually
-      // exclusive at runtime, so only one host ever mounts the node.
       const actions = renderMessageActions?.(item);
       const attachedTurnItem = item.attachedTurn?.standaloneHeader
         ? {
@@ -122,9 +119,9 @@ function renderItem(
         <TaskChatTurn
           item={attachedTurnItem}
           timestampPrefix={
-            attachedTurnItem.standaloneHeader ? undefined : item.timestamp
+            attachedTurnItem.standaloneHeader || conversationMode ? undefined : item.timestamp
           }
-          leading={attachedTurnItem.standaloneHeader ? undefined : actions}
+          leading={attachedTurnItem.standaloneHeader || conversationMode ? undefined : actions}
           renderChild={(child) =>
             renderItem(
               child,
@@ -153,13 +150,8 @@ function renderItem(
           // Hydration and live-to-durable reconciliation may move a logical
           // message between parents. Mounting must never replay a fade.
           animateEntry={false}
-          actions={
-            item.attachedTurn?.standaloneHeader
-              ? actions
-              : item.attachedTurn
-                ? undefined
-                : actions
-          }
+          conversationMode={conversationMode}
+          actions={conversationMode || !item.attachedTurn || item.attachedTurn.standaloneHeader ? actions : undefined}
           queuedAction={renderQueuedAction?.(item)}
           beforeTurn={item.attachedTurn?.standaloneHeader ? turn : undefined}
           attachedTurn={item.attachedTurn?.standaloneHeader ? undefined : turn}
@@ -303,6 +295,7 @@ export function TaskChatThreadView({
   renderInteraction,
   renderBrief,
   renderMessageActions,
+  conversationMode,
   renderQueuedAction,
   onTryAgainNoLiveExecutionPath,
   tryAgainNoLiveExecutionPathPending = false,
@@ -352,6 +345,7 @@ export function TaskChatThreadView({
               attachments,
               onOpenSkill,
               onOpenBrowser,
+              conversationMode,
             ),
           }))
           .filter((entry) => entry.content !== null)
@@ -412,13 +406,14 @@ export function TaskChatThreadView({
                   attachments,
                   onOpenSkill,
                   onOpenBrowser,
+                  conversationMode,
                 )}
               </div>
             ))}
       </>
     );
   }, [
-    items, streamlined, onApprovalDecision, onRuntimeRequestDecision,
+    items, streamlined, conversationMode, onApprovalDecision, onRuntimeRequestDecision,
     renderInteraction, renderBrief, renderMessageActions, renderQueuedAction,
     onTryAgainNoLiveExecutionPath, tryAgainNoLiveExecutionPathPending,
     retryableMarkerId, onRetryFailedRun, retryFailedRunId, attachments, onOpenSkill, onOpenBrowser,

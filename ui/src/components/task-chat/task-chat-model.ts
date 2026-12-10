@@ -118,6 +118,7 @@ export interface TaskChatMessageItem {
   /** Transport attribution for an inbound human comment. */
   sourceChannel?: IssueCommentMetadata["sourceChannel"];
   timestamp?: string;
+  sentAt?: string;
   /** Show a streaming cursor and suppress collapse while true. */
   streaming?: boolean;
   /** Optimistic local echo state (matches IssueChatComment.clientStatus). */

@@ -557,11 +557,11 @@ describe("TaskChatBubble footer actions (PAP-413)", () => {
     container.remove();
   });
 
-  function render(item: TaskChatMessageItem, opts?: { attachedTurn?: ReactNode; actions?: ReactNode }) {
+  function render(item: TaskChatMessageItem, opts?: { attachedTurn?: ReactNode; actions?: ReactNode; conversationMode?: boolean }) {
     flushSync(() =>
       root!.render(
         <ThemeProvider>
-          <TaskChatBubble item={item} attachedTurn={opts?.attachedTurn} actions={opts?.actions} />
+          <TaskChatBubble item={item} attachedTurn={opts?.attachedTurn} actions={opts?.actions} conversationMode={opts?.conversationMode} />
         </ThemeProvider>,
       ),
     );
@@ -593,6 +593,18 @@ describe("TaskChatBubble footer actions (PAP-413)", () => {
     const actionNode = container.querySelector('[data-testid="fake-actions"]')!;
     expect(stamp!.compareDocumentPosition(actionNode) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
     expect(actionNode.parentElement?.className).toContain("justify-between");
+  });
+
+  it.each(["agent", "human"] as const)("gives the %s conversation bubble its own action row and full date", (author) => {
+    render(
+      { id: "m1", kind: "message", author, text: "Message", timestamp: "2:34 PM", sentAt: "2026-12-10T14:34:00Z" },
+      { actions, conversationMode: true },
+    );
+    const row = container.querySelector(".chat-message-actions")!;
+    expect(row.querySelector('[data-testid="fake-actions"]')).not.toBeNull();
+    expect(row.querySelector("[title]")?.getAttribute("title")).toContain("2026");
+    expect(row.classList.contains("flex-row-reverse")).toBe(author === "human");
+    expect(row.classList.contains("self-start")).toBe(author === "agent");
   });
 
   it("omits the actions row entirely when none are supplied (human bubble)", () => {

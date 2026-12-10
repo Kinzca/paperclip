@@ -10,7 +10,7 @@ import { useCallback, useContext, useState, type ReactNode } from "react";
 import { useEmailComment } from "@/components/EmailMessageCard";
 import type { IssueAttachment } from "@paperclipai/shared";
 import { IssueGalleryContext } from "@/context/IssueGalleryContext";
-import { cn } from "@/lib/utils";
+import { cn, formatDateTime } from "@/lib/utils";
 import { useStreamlinedTaskChatPresentation } from "./presentation-mode";
 import { MarkdownBody } from "@/components/MarkdownBody";
 import {
@@ -66,6 +66,7 @@ interface TaskChatBubbleProps {
    * so this bubble skips them. Human/system bubbles pass nothing.
    */
   actions?: ReactNode;
+  conversationMode?: boolean;
   attachments?: IssueAttachment[];
 }
 
@@ -142,6 +143,7 @@ function TaskChatBubbleContent({
   beforeTurn,
   hideAgentIdentity = false,
   actions,
+  conversationMode = false,
   attachments = [],
   onTryAgainNoLiveExecutionPath,
   tryAgainNoLiveExecutionPathPending,
@@ -225,6 +227,7 @@ function TaskChatBubbleContent({
     <div
       className={cn(
         "flex w-full flex-col gap-1",
+        conversationMode && "group/message",
         animateEntry && "tc-enter-bubble",
         isOwnMessage ? "items-end" : "items-start",
       )}
@@ -383,6 +386,21 @@ function TaskChatBubbleContent({
           </ul>
         </div>
       ) : null}
+      {conversationMode && !item.optimistic && !item.streaming && (actions || item.timestamp || sentFromIMessage) ? (
+        <div className={cn(
+          "chat-message-actions flex min-h-7 max-w-full items-center gap-1.5 px-1",
+          isHuman ? "flex-row-reverse self-end" : "self-start",
+        )}>
+          {actions}
+          {(item.timestamp || sentFromIMessage) && (
+            <span className="text-(length:--text-micro) text-muted-foreground" title={item.timestamp && item.sentAt ? formatDateTime(item.sentAt, { includeSeconds: true }) : undefined}>
+              {sentFromIMessage && uiText("Sent from iMessage")}
+              {sentFromIMessage && item.timestamp && " · "}
+              {item.timestamp}
+            </span>
+          )}
+        </div>
+      ) : null}
       {item.optimistic ? (
         <span className="flex items-center gap-1 px-1 text-(length:--text-micro) text-muted-foreground">
           <span>{item.optimistic === "queued" ? uiText("Queued") : uiText("Sending…")}</span>
@@ -400,7 +418,7 @@ function TaskChatBubbleContent({
         >
           {attachedTurn}
         </div>
-      ) : actions ? (
+      ) : conversationMode ? null : actions ? (
         streamlined ? (
           <div className="flex w-full items-center justify-between gap-2 px-1">
             {item.timestamp ? (

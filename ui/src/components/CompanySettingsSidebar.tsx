@@ -1,3 +1,4 @@
+import { PanelLeftClose } from "lucide-react";
 import { uiText, useUiLocale } from "@/i18n/ui";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -45,7 +46,7 @@ function isSandboxProviderOnly(plugin: PluginRecord): boolean {
   return drivers.every((d) => d.kind === "sandbox_provider");
 }
 
-export function CompanySettingsSidebar() {
+export function CompanySettingsSidebar({ onCollapse }: { onCollapse?: () => void }) {
   useUiLocale();
   const { selectedCompanyId } = useCompany();
   const { hidden: hiddenSettings } = useHiddenSettings();
@@ -96,11 +97,12 @@ export function CompanySettingsSidebar() {
     >
       <div
         data-slot="settings-sidebar-header"
-        className="flex h-(--sz-60px) shrink-0 items-center px-3"
+        className="flex h-(--sz-60px) shrink-0 items-center gap-1 px-3"
       >
         <div data-slot="settings-back-group" className={`${primarySidebarStyles.group} w-full`}>
           <SidebarNavItem to="/dashboard" label={uiText("Back to app")} icon={ArrowLeft} />
         </div>
+        {onCollapse && <button type="button" className="contextual-sidebar-toggle" aria-label={uiText("Collapse contextual drawer")} title={uiText("Collapse contextual drawer")} onClick={onCollapse}><PanelLeftClose className="size-4" /></button>}
       </div>
       <nav
         aria-label={uiText("Settings")}
