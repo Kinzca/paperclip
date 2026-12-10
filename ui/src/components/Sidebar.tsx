@@ -5,7 +5,6 @@ import { uiText, useUiLocale } from "@/i18n/ui";
 import {
   Inbox,
   Ellipsis,
-  Palette,
   ListChecks,
   CircleCheck,
   Target,
@@ -180,8 +179,6 @@ export function Sidebar({ children }: { children?: ReactNode }) {
         </Popover>
       </div>
     </nav>
-    <hr className="sidebar-rail-divider" />
-    <SidebarNavItem to="/company/settings/appearance" label={uiText("Appearance")} icon={Palette} />
   </aside>;
   return (
     <aside

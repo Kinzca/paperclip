@@ -3,30 +3,102 @@ import { act, useEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { CHAT_REFERENCE_TYPE } from "@/lib/chatReferences";
+import { issuesApi } from "@/api/issues";
 import { AgentChat } from "./AgentChat";
-const state = vi.hoisted(() => ({ chatId: undefined as string | undefined, get: vi.fn(), thread: vi.fn(), ensure: vi.fn(), navigate: vi.fn(), hasMessages: false }));
+const state = vi.hoisted(() => ({ chatId: undefined as string | undefined, search: "", get: vi.fn(), thread: vi.fn(), create: vi.fn(), send: vi.fn(), comments: vi.fn(), navigate: vi.fn(), hasMessages: false }));
 const agentId = "22222222-2222-4222-8222-222222222222";
 const chatId = "11111111-1111-4111-8111-111111111111";
 vi.mock("@/components/task-side-panel", () => ({ TaskSidePanel: () => null }));
 vi.mock("@/context/DialogContext", () => ({ useDialogActions: () => ({ openNewIssue: vi.fn() }) }));
 vi.mock("@/context/CompanyContext", () => ({ useCompany: () => ({ selectedCompanyId: "company" }) }));
 vi.mock("@/hooks/useAgentChatEnabled", () => ({ useAgentChatEnabled: () => ({ enabled: true, loaded: true }) }));
-vi.mock("@/lib/router", () => ({ useParams: () => ({ agentRef: "alice", chatId: state.chatId }), useNavigate: () => state.navigate }));
+vi.mock("@/lib/router", () => ({ useParams: () => ({ agentRef: "alice", chatId: state.chatId }), useNavigate: () => state.navigate, useLocation: () => ({ search: state.search }) }));
 vi.mock("@/api/agents", () => ({ agentsApi: { list: async () => [{ id: "22222222-2222-4222-8222-222222222222", companyId: "company", name: "Alice", urlKey: "alice" }] } }));
 vi.mock("@/api/auth", () => ({ authApi: { getSession: async () => ({ user: { id: "user" } }) } }));
-vi.mock("@/api/agentChats", () => ({ agentChatsApi: { get: state.get, getThread: state.thread, ensure: state.ensure } }));
+vi.mock("@/api/agentChats", () => ({ agentChatsApi: { get: state.get, getThread: state.thread, createThread: state.create } }));
+vi.mock("@/api/issues", () => ({ issuesApi: { addComment: state.send, listComments: state.comments } }));
 vi.mock("@/components/ChatHandoffTracker", () => ({ ChatHandoffTracker: ({ chatId, children }: { chatId?: string; children: (controls: ReactNode) => ReactNode }) => children(<div data-tracker={chatId ?? "draft"} />) }));
 vi.mock("./IssueDetail", () => ({
-  TaskDetailSurface: ({ conversation }: { conversation: { issue: { id: string } | null; ensureIssue: () => Promise<unknown>; onMessagePresenceChange: (present: boolean) => void } }) => {
+  TaskDetailSurface: ({ conversation }: { conversation: {
+    issue: { id: string } | null;
+    ensureIssue: (body: string) => Promise<{ id: string }>;
+    prepareMessage: (body: string) => Promise<string>;
+    onMessageSent: () => Promise<void>;
+    composerReferences: ReactNode;
+    onMessagePresenceChange: (present: boolean) => void;
+  } }) => {
     useEffect(() => conversation.onMessagePresenceChange(state.hasMessages), [conversation.onMessagePresenceChange]);
-    return <button data-chat={conversation.issue?.id ?? "draft"} onClick={() => void conversation.ensureIssue()}>Send</button>;
+    return <>{conversation.composerReferences}<button data-chat={conversation.issue?.id ?? "draft"} onClick={() => {
+      const body = "Clarify this goal";
+      void (async () => {
+        const message = await conversation.prepareMessage(body);
+        const issue = await conversation.ensureIssue(body);
+        await issuesApi.addComment(issue.id, message);
+        await conversation.onMessageSent();
+      })().catch(() => {});
+    }}>Send</button></>;
   },
 }));
 let root: Root; let host: HTMLDivElement; let client: QueryClient;
 async function render() { await act(async () => root.render(<QueryClientProvider client={client}><AgentChat /></QueryClientProvider>)); await vi.waitFor(() => expect(host.querySelector("[data-chat]") ?? host.textContent?.includes("not found")).toBeTruthy()); }
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); localStorage.clear(); vi.clearAllMocks(); state.chatId = undefined; state.hasMessages = false; state.get.mockResolvedValue(null); state.thread.mockResolvedValue({ id: chatId, title: "Topic", conversationAgentId: agentId }); state.ensure.mockResolvedValue({ id: chatId, title: "Topic", conversationAgentId: agentId }); client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); localStorage.clear(); vi.clearAllMocks(); state.chatId = undefined; state.search = ""; state.hasMessages = false; state.get.mockResolvedValue(null); state.thread.mockResolvedValue({ id: chatId, title: "Topic", conversationAgentId: agentId }); state.send.mockResolvedValue({}); state.comments.mockResolvedValue([{ body: "Latest reply" }]); state.create.mockResolvedValue({ id: chatId, title: "Topic", conversationAgentId: agentId }); client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
 afterEach(async () => { await act(async () => root.unmount()); client.clear(); host.remove(); vi.unstubAllGlobals(); });
-it("keeps the old agent deep link as an unsaved draft until first send", async () => { await render(); expect(host.querySelector('[data-chat="draft"]')).not.toBeNull(); expect(state.ensure).not.toHaveBeenCalled(); expect(state.thread).not.toHaveBeenCalled(); await act(async () => host.querySelector<HTMLButtonElement>("[data-chat]")!.click()); expect(state.ensure).toHaveBeenCalledWith("company", agentId); expect(state.navigate).toHaveBeenCalledWith(`/chats/alice/${chatId}`, { replace: true }); });
+it("keeps the old agent deep link as an unsaved draft until first send", async () => {
+  await render();
+  expect(host.querySelector('[data-chat="draft"]')).not.toBeNull();
+  expect(state.get).toHaveBeenCalledWith("company", agentId);
+  expect(state.create).not.toHaveBeenCalled();
+  expect(state.thread).not.toHaveBeenCalled();
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-chat]")!.click());
+  expect(state.create).toHaveBeenCalledWith("company", agentId, { title: "Clarify this goal" });
+  expect(state.send).toHaveBeenCalledWith(chatId, "Clarify this goal");
+  expect(state.navigate).toHaveBeenCalledWith(`/chats/alice/${chatId}`, { replace: true });
+});
+
+function dragReference(type: string, threadId = "33333333-3333-4333-8333-333333333333") {
+  const href = `/chats/alice/${threadId}`;
+  const payload = { threadId, href, agentRef: "alice", identifier: "PAP-42", title: "Previous conversation" };
+  const dataTransfer = { types: [CHAT_REFERENCE_TYPE], getData: () => JSON.stringify(payload) };
+  host.querySelector(".chat-conversation-body")!.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { dataTransfer }));
+}
+
+it("opens an explicit draft without loading the previous topic and retries a failed message on the same thread", async () => {
+  state.search = "?new=1";
+  state.send.mockRejectedValueOnce(new Error("First send failed"));
+  await render();
+  expect(state.get).not.toHaveBeenCalled();
+  expect(state.create).not.toHaveBeenCalled();
+  await act(async () => dragReference("dragenter"));
+  expect(host.textContent).toContain("Drop to quote conversation");
+  await act(async () => { dragReference("drop"); dragReference("drop"); });
+  expect(host.querySelectorAll('[aria-label="Remove quoted conversation"]')).toHaveLength(1);
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Remove quoted conversation"]')!.click());
+  expect(host.textContent).not.toContain("Previous conversation");
+  await act(async () => dragReference("drop"));
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-chat]")!.click());
+  expect(state.navigate).not.toHaveBeenCalled();
+  expect(host.textContent).toContain("Previous conversation");
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-chat]")!.click());
+  expect(state.create).toHaveBeenCalledOnce();
+  expect(state.send).toHaveBeenLastCalledWith(chatId, expect.stringMatching(/Previous conversation.*\n.*PAP-42.*\n.*Latest reply\n\nClarify this goal/));
+  expect(state.navigate).toHaveBeenCalledWith(`/chats/alice/${chatId}`, { replace: true });
+  expect(host.textContent).not.toContain("Previous conversation");
+});
+
+it("ignores self-references and clears other references when switching threads", async () => {
+  state.chatId = chatId;
+  await render();
+  await act(async () => dragReference("drop", chatId));
+  expect(host.textContent).not.toContain("Previous conversation");
+  await act(async () => dragReference("drop"));
+  expect(host.textContent).toContain("Previous conversation");
+  state.chatId = undefined;
+  state.search = "?new=1";
+  await render();
+  expect(host.textContent).not.toContain("Previous conversation");
+});
+
 it("resolves an explicit topic without invoking the legacy resolver", async () => { state.chatId = chatId; await render(); expect(state.thread).toHaveBeenCalledWith("company", chatId); expect(state.get).not.toHaveBeenCalled(); expect(host.querySelector(`[data-chat="${chatId}"]`)).not.toBeNull(); });
 it("rejects fake topic IDs before any thread request", async () => { state.chatId = "chat:alice"; await render(); expect(state.thread).not.toHaveBeenCalled(); expect(state.get).not.toHaveBeenCalled(); expect(host.textContent).toContain("Conversation not found."); });
 

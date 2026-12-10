@@ -123,6 +123,8 @@ describe("SidebarNavItem", () => {
     // transparent) so it still contributes its line-height — that keeps the row
     // exactly as tall as the expanded state, so the icon never shifts (PAP-10676).
     const label = Array.from(container.querySelectorAll("span")).find((el) => el.textContent === "Inbox");
+    expect(container.querySelector(".sidebar-rail-control")?.classList.contains("gap-0")).toBe(true);
+    expect(container.querySelector(".sidebar-rail-control")?.classList.contains("gap-2.5")).toBe(false);
     expect(label).toBeTruthy();
     expect(label?.className).not.toContain("sr-only");
     expect(classTokens(label)).toContain("w-0");

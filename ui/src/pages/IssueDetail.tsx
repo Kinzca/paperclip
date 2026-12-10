@@ -1298,8 +1298,8 @@ type IssueDetailChatTabProps = {
     runSettings?: ComposerRunSettings,
   ) => Promise<void>;
   onReviewConversation: () => Promise<void>;
-  onImageUpload: (file: File) => Promise<string>;
-  onAttachImage: (file: File) => Promise<IssueAttachment | void>;
+  onImageUpload?: (file: File) => Promise<string>;
+  onAttachImage?: (file: File) => Promise<IssueAttachment | void>;
   onInterruptQueued: (runId: string | null) => Promise<void>;
   onDeleteComment?: (commentId: string) => Promise<void> | void;
   onPauseWorkRun?: (runId: string, feedback?: "composer") => Promise<void>;
@@ -2978,7 +2978,10 @@ export function IssueDetail({ tasksTab }: { tasksTab?: TaskSidePanelProps["tasks
 
 /** One controller and surface for both task URLs and agent conversations. */
 export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskSidePanelProps["tasksTab"]; conversation?: {
-  agent: Agent; issue: Issue | null; ensureIssue: () => Promise<Issue>;
+  agent: Agent; issue: Issue | null; ensureIssue: (body?: string) => Promise<Issue>;
+  prepareMessage?: (body: string) => Promise<string>;
+  onMessageSent?: () => Promise<void>;
+  composerReferences?: ReactNode;
   onMessagePresenceChange?: (hasMessages: boolean) => void;
 } }) {
   useUiLocale();
@@ -3128,9 +3131,9 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
     if (issueId) void prefetchIssueThread(queryClient, issueId);
   }, [issueId, queryClient]);
   const issue = queriedIssue ?? conversation?.issue ?? draftIssue;
-  const resolveWritableIssueId = async () => {
+  const resolveWritableIssueId = async (body?: string) => {
     if (!conversation) return issueId!;
-    const resolved = await conversation.ensureIssue();
+    const resolved = await conversation.ensureIssue(body);
     const requestedMode = pendingDraftWorkMode.current;
     if (requestedMode !== null && requestedMode !== resolved.workMode) {
       await issuesApi.update(resolved.id, { workMode: requestedMode });
@@ -4683,11 +4686,34 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
   });
 
   const addComment = useMutation({
-    mutationFn: async ({ body, reopen, interrupt, attachmentIds, clientRequestId }: {
-      body: string; reopen?: boolean; interrupt?: boolean; attachmentIds?: string[]; clientRequestId?: string;
+    mutationFn: async ({ body, reopen, interrupt, attachmentIds, clientRequestId, titleSource, runSettings }: {
+      body: string;
+      reopen?: boolean;
+      interrupt?: boolean;
+      attachmentIds?: string[];
+      clientRequestId?: string;
+      titleSource?: string;
+      runSettings?: ComposerRunSettings;
     }) => {
       if (issue?.conversationAgentId) clearLegacyChatMessageRequests(`${issue.companyId}:${currentUserId}:${issue.conversationAgentId}`);
-      return issuesApi.addComment(await resolveWritableIssueId(), body, reopen, interrupt, attachmentIds, clientRequestId ?? crypto.randomUUID());
+      const writableId = await resolveWritableIssueId(titleSource ?? body);
+      if (conversation && runSettings) {
+        const updated = await issuesApi.update(writableId, {
+          assigneeAdapterOverrides: mergeComposerRunSettings(
+            issue?.assigneeAdapterOverrides, conversation.agent.adapterType, runSettings, false,
+          ),
+        });
+        queryClient.setQueryData(queryKeys.issues.detail(writableId), updated);
+      }
+      const requestId = clientRequestId ?? crypto.randomUUID();
+      const send = () => issuesApi.addComment(writableId, body, reopen, interrupt, attachmentIds, requestId);
+      if (!conversation || conversation.issue) return send();
+      // A draft has no loaded history to review a lost receipt. Reuse the
+      // server's comment request ID to recover it without sending twice.
+      return send().catch(error => {
+        if (error instanceof CommentSubmissionUnknownError) return send();
+        throw error;
+      });
     },
     onMutate: async ({ body, reopen, interrupt }) => {
       // Start cache cancellation immediately but do not put it in front of the
@@ -6430,6 +6456,9 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
     },
     [feedbackDataSharingPreference, feedbackVoteMutation],
   );
+  const conversationMode = Boolean(conversation);
+  const prepareMessage = conversation?.prepareMessage;
+  const onMessageSent = conversation?.onMessageSent;
   const handleChatAdd = useCallback(
     async (
       body: string,
@@ -6439,20 +6468,16 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
       clientRequestId?: string,
       runSettings?: ComposerRunSettings,
     ) => {
-      if (reassignment || runSettings) {
-        await addCommentAndReassign.mutateAsync({
-          body,
-          reopen,
-          reassignment,
-          attachmentIds,
-          clientRequestId,
-          runSettings,
-        });
-        return;
+      const message = prepareMessage ? await prepareMessage(body) : body;
+      const submission = { body: message, titleSource: body, reopen, attachmentIds, clientRequestId };
+      if (!conversationMode && (reassignment || runSettings)) {
+        await addCommentAndReassign.mutateAsync({ body: message, reopen, attachmentIds, clientRequestId, reassignment, runSettings });
+      } else {
+        await addComment.mutateAsync({ ...submission, runSettings });
       }
-      await addComment.mutateAsync({ body, reopen, attachmentIds, clientRequestId });
+      await onMessageSent?.();
     },
-    [addComment, addCommentAndReassign],
+    [addComment, addCommentAndReassign, conversationMode, prepareMessage, onMessageSent],
   );
   const handleCommentImageUpload = useCallback(
     async (file: File) => {
@@ -8056,7 +8081,17 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
                   onRefreshLatestComments={refetchLatestComments}
                   composerRef={commentComposerRef}
                   composerAccessory={
-                    conversation ? <div className="chat-composer-context flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"><span className="min-w-0 flex-1 truncate"><span className="font-medium text-foreground">{conversation.agent.name}</span> · {companies.find(company => company.id === issue.companyId)?.name}</span><span className="shrink-0">{uiText(issue.proxyAttention ? "Proxy handling" : "Agent hosted")}</span></div> : hasVisibleMonitorSurface(issue) ? (
+                    conversation ? (
+                      <>
+                        {conversation.composerReferences}
+                        <div className="chat-composer-context flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                          <span className="min-w-0 flex-1 truncate">
+                            <span className="font-medium text-foreground">{conversation.agent.name}</span> · {companies.find(company => company.id === issue.companyId)?.name}
+                          </span>
+                          <span className="shrink-0">{uiText(issue.proxyAttention ? "Proxy handling" : "Agent hosted")}</span>
+                        </div>
+                      </>
+                    ) : hasVisibleMonitorSurface(issue) ? (
                       <IssueMonitorComposerStrip
                         issue={issue}
                         workProducts={workProducts}
@@ -8113,8 +8148,8 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
                       ),
                     ]);
                   }}
-                  onImageUpload={handleCommentImageUpload}
-                  onAttachImage={handleCommentAttachImage}
+                  onImageUpload={conversation && !conversation.issue ? undefined : handleCommentImageUpload}
+                  onAttachImage={conversation && !conversation.issue ? undefined : handleCommentAttachImage}
                   onInterruptQueued={handleInterruptQueuedRun}
                   onDeleteComment={(commentId) =>
                     deleteComment

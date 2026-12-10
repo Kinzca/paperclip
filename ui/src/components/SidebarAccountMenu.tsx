@@ -174,14 +174,14 @@ export function SidebarAccountMenu({
 
   return (
     <div className={cn(rail ? "py-1" : "bg-border/50 px-3 py-2 dark:bg-muted")}>
-      <div className={cn("flex items-center gap-0.5", !rail && "px-2")}>
+      <div className={cn("flex items-center", rail ? "w-full justify-center" : "gap-0.5 px-2")}>
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <button
               type="button"
               className={cn(
-                "flex min-w-0 items-center gap-2.5 rounded-lg text-left text-(length:--text-compact) font-medium text-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                rail ? "sidebar-rail-control" : "flex-1 px-2 py-1.5",
+                "flex min-w-0 items-center rounded-lg text-left text-(length:--text-compact) font-medium text-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                rail ? "sidebar-rail-control" : "flex-1 gap-2.5 px-2 py-1.5",
               )}
               aria-label={uiText("Open account menu")}
             >
@@ -189,7 +189,7 @@ export function SidebarAccountMenu({
                 {session?.user.image ? <AvatarImage src={session.user.image} alt={displayName} /> : null}
                 <AvatarFallback>{initials}</AvatarFallback>
               </Avatar>
-              <span className={cn("min-w-0 flex-1 truncate", rail && SIDEBAR_RAIL_HIDDEN_LABEL)}>{displayName}</span>
+              <span className={rail ? SIDEBAR_RAIL_HIDDEN_LABEL : "min-w-0 flex-1 truncate"}>{displayName}</span>
             </button>
           </PopoverTrigger>
           <PopoverContent

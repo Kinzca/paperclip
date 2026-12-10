@@ -26,6 +26,8 @@ import { NavLink, useLocation } from "@/lib/router";
 import { INSTANCE_SETTINGS_PATH_PREFIX } from "@/lib/instance-settings";
 import { SIDEBAR_SCROLL_RESET_STATE } from "@/lib/navigation-scroll";
 import { queryKeys } from "@/lib/queryKeys";
+import { useAppearance } from "@/context/AppearanceContext";
+import { useSidebar } from "@/context/SidebarContext";
 import { useCompany } from "@/context/CompanyContext";
 import { useCloudInstance } from "@/hooks/useCloudInstance";
 import { useHiddenSettings } from "@/hooks/useHiddenSettings";
@@ -48,6 +50,9 @@ function isSandboxProviderOnly(plugin: PluginRecord): boolean {
 
 export function CompanySettingsSidebar({ onCollapse }: { onCollapse?: () => void }) {
   useUiLocale();
+  const { preferences } = useAppearance();
+  const { isMobile } = useSidebar();
+  const minimalDesktop = preferences.preset === "desktop-minimal" && !isMobile;
   const { selectedCompanyId } = useCompany();
   const { hidden: hiddenSettings } = useHiddenSettings();
   const { pathname } = useLocation();
@@ -99,10 +104,16 @@ export function CompanySettingsSidebar({ onCollapse }: { onCollapse?: () => void
         data-slot="settings-sidebar-header"
         className="flex h-(--sz-60px) shrink-0 items-center gap-1 px-3"
       >
-        <div data-slot="settings-back-group" className={`${primarySidebarStyles.group} w-full`}>
-          <SidebarNavItem to="/dashboard" label={uiText("Back to app")} icon={ArrowLeft} />
-        </div>
-        {onCollapse && <button type="button" className="contextual-sidebar-toggle" aria-label={uiText("Collapse contextual drawer")} title={uiText("Collapse contextual drawer")} onClick={onCollapse}><PanelLeftClose className="size-4" /></button>}
+        {minimalDesktop ? (
+          <h2 className="px-2 text-sm font-medium">{uiText("Settings")}</h2>
+        ) : (
+          <>
+            <div data-slot="settings-back-group" className={`${primarySidebarStyles.group} w-full`}>
+              <SidebarNavItem to="/dashboard" label={uiText("Back to app")} icon={ArrowLeft} />
+            </div>
+            {onCollapse && <button type="button" className="contextual-sidebar-toggle" aria-label={uiText("Collapse contextual drawer")} title={uiText("Collapse contextual drawer")} onClick={onCollapse}><PanelLeftClose className="size-4" /></button>}
+          </>
+        )}
       </div>
       <nav
         aria-label={uiText("Settings")}

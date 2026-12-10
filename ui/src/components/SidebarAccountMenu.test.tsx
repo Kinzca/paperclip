@@ -22,6 +22,7 @@ const mockInstanceSettingsApi = vi.hoisted(() => ({
 const mockHealthApi = vi.hoisted(() => ({ get: vi.fn() }));
 const mockGetCurrentBoardAccess = vi.hoisted(() => vi.fn());
 const mockToggleTheme = vi.hoisted(() => vi.fn());
+const sidebarMode = vi.hoisted(() => ({ collapsed: false }));
 const mockSetSidebarOpen = vi.hoisted(() => vi.fn());
 const mockNavigateTopLevel = vi.hoisted(() => vi.fn());
 
@@ -64,6 +65,7 @@ vi.mock("@/lib/router", () => ({
 vi.mock("../context/SidebarContext", () => ({
   useSidebar: () => ({
     isMobile: false,
+    collapsed: sidebarMode.collapsed,
     setSidebarOpen: mockSetSidebarOpen,
   }),
 }));
@@ -153,6 +155,27 @@ describe("SidebarAccountMenu", () => {
     document.body.innerHTML = "";
     vi.clearAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it("centers the rail account trigger without a growing hidden label", async () => {
+    sidebarMode.collapsed = true;
+    const root = createRoot(container);
+    const client = new QueryClient();
+    try {
+      await act(() => root.render(<QueryClientProvider client={client}>
+        <SidebarAccountMenu deploymentMode="authenticated" />
+      </QueryClientProvider>));
+      const trigger = container.querySelector('[aria-label="Open account menu"]')!;
+      expect(trigger.classList.contains("sidebar-rail-control")).toBe(true);
+      expect(trigger.parentElement?.classList.contains("justify-center")).toBe(true);
+      const label = trigger.querySelector(".w-0");
+      expect(label).not.toBeNull();
+      expect(label?.classList.contains("flex-1")).toBe(false);
+    } finally {
+      await act(() => root.unmount());
+      client.clear();
+      sidebarMode.collapsed = false;
+    }
   });
 
   describe.each([SidebarAccountMenu, ProductionSidebarAccountMenu])("staging commit (%#)", (AccountMenu) => {

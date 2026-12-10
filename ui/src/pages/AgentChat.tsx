@@ -1,10 +1,10 @@
 import { TaskSidePanel } from "@/components/task-side-panel";
-import { Folder } from "lucide-react";
+import { Folder, MessageSquareQuote, X } from "lucide-react";
 import { ChatHandoffTracker } from "@/components/ChatHandoffTracker";
 import { issuesApi } from "@/api/issues";
 import { Input } from "@/components/ui/input";
 import { uiText, useUiLocale } from "@/i18n/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentChatsApi } from "@/api/agentChats";
 import { agentsApi } from "@/api/agents";
@@ -13,21 +13,48 @@ import { useCompany } from "@/context/CompanyContext";
 import { useAgentChatEnabled } from "@/hooks/useAgentChatEnabled";
 import { recordAgentChatVisit } from "@/lib/recent-agent-chats";
 import { queryKeys } from "@/lib/queryKeys";
-import { useParams, useNavigate } from "@/lib/router";
+import { useLocation, useParams, useNavigate } from "@/lib/router";
+import { CHAT_REFERENCE_TYPE, formatChatReference, readChatReference, type ChatReference } from "@/lib/chatReferences";
 import { agentRouteRef } from "@/lib/utils";
 import { TaskDetailSurface } from "./IssueDetail";
 import { isUuidLike, type Issue } from "@paperclipai/shared";
 
 export function AgentChat() {
-  useUiLocale();
   const { agentRef = "", chatId } = useParams<{ agentRef: string; chatId: string }>();
+  const { search } = useLocation();
+  const { selectedCompanyId, selectedCompany } = useCompany();
+  const draft = !chatId && new URLSearchParams(search).get("new") === "1";
+  const session = useQuery({
+    queryKey: queryKeys.auth.session,
+    queryFn: () => authApi.getSession(),
+  });
+  const userId = session.data?.user?.id ?? session.data?.session?.userId ?? null;
+  const scope = JSON.stringify([selectedCompanyId, userId, agentRef, chatId, draft]);
+  return <AgentChatWorkspace key={scope} agentRef={agentRef} chatId={chatId} draft={draft}
+    companyId={selectedCompanyId} companyPrefix={selectedCompany?.issuePrefix} userId={userId}
+    sessionPending={session.isPending} sessionReady={session.isSuccess} />;
+}
+
+function AgentChatWorkspace({ agentRef, chatId, draft, companyId: selectedCompanyId, companyPrefix, userId, sessionPending, sessionReady }: {
+  agentRef: string;
+  chatId?: string;
+  draft: boolean;
+  companyId: string | null;
+  companyPrefix?: string;
+  userId: string | null;
+  sessionPending: boolean;
+  sessionReady: boolean;
+}) {
+  useUiLocale();
   const navigate = useNavigate();
+  const [quotedThreads, setQuotedThreads] = useState<ChatReference[]>([]);
+  const [overChat, setOverChat] = useState(false);
+  const dragDepth = useRef(0);
+
   const [messageChatId, setMessageChatId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
   const [titleError, setTitleError] = useState<string | null>(null);
-  useEffect(() => { setEditing(false); setTitleError(null); }, [agentRef, chatId]);
-  const { selectedCompanyId } = useCompany();
   const { enabled, loaded } = useAgentChatEnabled();
   const client = useQueryClient();
   const agents = useQuery({
@@ -35,12 +62,6 @@ export function AgentChat() {
     queryFn: () => agentsApi.list(selectedCompanyId!),
     enabled: !!selectedCompanyId,
   });
-  const session = useQuery({
-    queryKey: queryKeys.auth.session,
-    queryFn: () => authApi.getSession(),
-  });
-  const userId =
-    session.data?.user?.id ?? session.data?.session?.userId ?? null;
   const rosterAgent = agents.data?.find(
     (item) => item.id === agentRef || agentRouteRef(item) === agentRef,
   );
@@ -52,42 +73,77 @@ export function AgentChat() {
   const agent = rosterAgent ?? (historyAgent.data?.companyId === selectedCompanyId ? historyAgent.data : undefined);
   const chatKey = chatId ? ["agent-chat-thread", selectedCompanyId, userId, chatId] : queryKeys.agentChats.detail(selectedCompanyId, userId, agent?.id);
   const chat = useQuery({
-    queryKey: chatKey,
+    queryKey: draft ? ["agent-chat-draft", selectedCompanyId, userId, agent?.id] : chatKey,
     queryFn: () => chatId ? agentChatsApi.getThread(selectedCompanyId!, chatId) : agentChatsApi.get(selectedCompanyId!, agent!.id),
-    enabled: enabled && !!agent && session.isFetched && (!chatId || isUuidLike(chatId)),
+    enabled: !draft && enabled && !!agent && !sessionPending && (!chatId || isUuidLike(chatId)),
   });
   const currentChatId = chat.data?.id ?? null;
   const onMessagePresenceChange = useCallback((hasMessages: boolean) => {
     setMessageChatId(hasMessages ? currentChatId : null);
   }, [currentChatId]);
   const creating = useRef<Promise<Issue> | null>(null);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   useEffect(() => {
-    creating.current = null;
-  }, [selectedCompanyId, userId, agent?.id, chatId]);
-  useEffect(() => {
-    if (enabled && agent && session.isSuccess && chat.isSuccess)
+    if (enabled && agent && sessionReady && chat.isSuccess)
       recordAgentChatVisit(agent.companyId, userId, agent.id, chat.data?.id ?? null);
-  }, [enabled, agent?.id, agent?.companyId, userId, session.isSuccess, chat.isSuccess, chat.data?.id]);
-  const ensureIssue = useCallback(async () => {
+  }, [enabled, agent?.id, agent?.companyId, userId, sessionReady, chat.isSuccess, chat.data?.id]);
+  async function ensureIssue(body?: string) {
     if (!agent || !selectedCompanyId) throw new Error("Agent not found");
     if (chat.data) return chat.data;
-    const promise = (creating.current ??= agentChatsApi.ensure(
-      selectedCompanyId,
-      agent.id,
-    ));
-    try {
-      const issue = await promise;
-      client.setQueryData(queryKeys.issues.detail(issue.id), issue);
-      client.setQueryData(chatKey, issue);
-      navigate(`/chats/${encodeURIComponent(agentRouteRef(agent))}/${issue.id}`, { replace: true });
-      void client.invalidateQueries({ queryKey: queryKeys.agentChats.list(selectedCompanyId, userId) });
+    if (!body?.trim()) throw new Error(uiText("Send a message before attaching files."));
+    const title = body.trim().replace(/\s+/g, " ").slice(0, 80).trim();
+    creating.current ??= agentChatsApi.createThread(selectedCompanyId, agent.id, { title }).then(issue => {
+      client.setQueryData<string[]>(queryKeys.agentChats.pending(selectedCompanyId, userId),
+        current => [...(current ?? []), issue.id]);
       return issue;
-    } catch (error) {
+    }, error => {
       creating.current = null;
       throw error;
-    }
-  }, [agent, selectedCompanyId, chat.data, client, userId, chatKey, navigate]);
-  if (!loaded || agents.isPending || session.isPending || historyAgent.isFetching && !agent)
+    });
+    return creating.current;
+  }
+  async function prepareMessage(body: string) {
+    if (!quotedThreads.length) return body;
+    const references = await Promise.all(quotedThreads.map(async ref => {
+      const comments = await issuesApi.listComments(ref.threadId, { order: "desc", limit: 1 }).catch(() => []);
+      return formatChatReference(ref, comments[0]?.body);
+    }));
+    return [...references, body].join("\n\n");
+  }
+  async function onMessageSent() {
+    const sent = new Set(quotedThreads.map(ref => ref.threadId));
+    setQuotedThreads(current => current.filter(ref => !sent.has(ref.threadId)));
+    if (chat.data || !creating.current || !agent || !selectedCompanyId) return;
+    const issue = await creating.current;
+    const listKey = queryKeys.agentChats.list(selectedCompanyId, userId);
+    const pendingKey = queryKeys.agentChats.pending(selectedCompanyId, userId);
+    const detailKey = queryKeys.issues.detail(issue.id);
+    const latestIssue = client.getQueryData<Issue>(detailKey) ?? issue;
+    client.setQueryData(detailKey, latestIssue);
+    client.setQueryData(["agent-chat-thread", selectedCompanyId, userId, issue.id], latestIssue);
+    void client.invalidateQueries({ queryKey: queryKeys.agentChats.detail(selectedCompanyId, userId, agent.id) });
+    client.setQueryData<string[]>(pendingKey, current => current?.filter(id => id !== issue.id));
+    void client.invalidateQueries({ queryKey: listKey });
+    if (mounted.current) navigate(`/chats/${encodeURIComponent(agentRouteRef(agent))}/${issue.id}`, { replace: true });
+  }
+  function acceptsReference(event: DragEvent) {
+    return event.dataTransfer.types.includes(CHAT_REFERENCE_TYPE);
+  }
+  function dropReference(event: DragEvent) {
+    if (!acceptsReference(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dragDepth.current = 0;
+    setOverChat(false);
+    const reference = readChatReference(event.dataTransfer.getData(CHAT_REFERENCE_TYPE), companyPrefix);
+    if (!reference || reference.threadId === currentChatId) return;
+    setQuotedThreads(current => current.some(item => item.threadId === reference.threadId) ? current : [...current, reference]);
+  }
+  if (!loaded || agents.isPending || sessionPending || historyAgent.isFetching && !agent)
     return (
       <p className="text-sm text-muted-foreground">{uiText("Loading conversation…")}</p>
     );
@@ -104,7 +160,7 @@ export function AgentChat() {
   if (!agent)
     return <p className="text-sm text-destructive">{uiText("Agent not found.")}</p>;
   if (chatId && !isUuidLike(chatId)) return <p className="text-sm text-destructive">{uiText("Conversation not found.")}</p>;
-  if (chat.isPending)
+  if (!draft && chat.isPending)
     return (
       <p className="text-sm text-muted-foreground">{uiText("Loading conversation…")}</p>
     );
@@ -148,10 +204,52 @@ export function AgentChat() {
             {titleError && <p role="alert" className="text-sm text-destructive">{titleError}</p>}
             {controls}
           </div>
-          <div className="chat-conversation-body min-h-0 flex-1">
+          <div
+            className="chat-conversation-body relative min-h-0 flex-1"
+            onDragEnterCapture={event => {
+              if (!acceptsReference(event)) return;
+              event.preventDefault();
+              dragDepth.current += 1;
+              setOverChat(true);
+            }}
+            onDragOverCapture={event => {
+              if (!acceptsReference(event)) return;
+              event.preventDefault();
+              event.stopPropagation();
+              event.dataTransfer.dropEffect = "copy";
+            }}
+            onDragLeaveCapture={event => {
+              if (!acceptsReference(event)) return;
+              dragDepth.current = Math.max(0, dragDepth.current - 1);
+              if (!dragDepth.current) setOverChat(false);
+            }}
+            onDropCapture={dropReference}
+          >
+            {overChat && <div className="pointer-events-none absolute inset-2 z-30 flex items-end justify-center rounded-xl border-2 border-dashed border-primary bg-primary/5 p-4">
+              <span className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground">{uiText("Drop to quote conversation")}</span>
+            </div>}
             <TaskDetailSurface
               key={`${agent.id}:${userId}:${chat.data?.id ?? "draft"}`}
-              conversation={{ agent, issue: chat.data ?? null, ensureIssue, onMessagePresenceChange }}
+              conversation={{
+                agent, issue: chat.data ?? null, ensureIssue, onMessagePresenceChange,
+                prepareMessage, onMessageSent,
+                composerReferences: quotedThreads.length > 0 && (
+                  <div className="mx-4 flex flex-wrap gap-2 pb-2">
+                    {quotedThreads.map(ref => (
+                      <div key={ref.threadId} className="flex min-w-0 max-w-full items-center gap-2 rounded-lg border border-border bg-card px-2 py-1">
+                        <MessageSquareQuote className="size-4 shrink-0 text-muted-foreground" />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium" title={ref.title}>{ref.title}</p>
+                          <p className="truncate text-xs text-muted-foreground">{uiText("Referenced chat")}{ref.identifier && ` · ${ref.identifier}`}</p>
+                        </div>
+                        <button type="button" className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={uiText("Remove quoted conversation")} onClick={() => setQuotedThreads(current => current.filter(item => item.threadId !== ref.threadId))}>
+                          <X className="size-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ),
+              }}
             />
           </div>
         </>

@@ -5,8 +5,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryKeys } from "@/lib/queryKeys";
 import { CompanySettingsSidebar } from "./CompanySettingsSidebar";
+import { AppearanceProvider } from "@/context/AppearanceContext";
+import { APPEARANCE_STORAGE_KEY } from "@/lib/appearance";
 import { primarySidebarStyles } from "./primary-sidebar-styles";
 
+const sidebarMode = vi.hoisted(() => ({ mobile: false }));
 const sidebarNavItemMock = vi.hoisted(() => vi.fn());
 const mockSidebarBadgesApi = vi.hoisted(() => ({
   get: vi.fn(),
@@ -50,7 +53,7 @@ vi.mock("@/context/CompanyContext", () => ({
 
 vi.mock("@/context/SidebarContext", () => ({
   useSidebar: () => ({
-    isMobile: false,
+    isMobile: sidebarMode.mobile,
     setSidebarOpen: vi.fn(),
   }),
 }));
@@ -124,6 +127,30 @@ describe("CompanySettingsSidebar", () => {
     container.remove();
     document.body.innerHTML = "";
     vi.clearAllMocks();
+  });
+
+  it.each([
+    ["desktop-minimal", false, false],
+    ["classic-studio", false, true],
+    ["desktop-minimal", true, true],
+  ] as const)("shows settings navigation controls in %s (mobile %s)", async (preset, mobile, visible) => {
+    sidebarMode.mobile = mobile;
+    localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify({ preset }));
+    const root = createRoot(container);
+    const client = new QueryClient();
+    try {
+      await act(() => root.render(<AppearanceProvider><QueryClientProvider client={client}>
+        <CompanySettingsSidebar onCollapse={() => {}} />
+      </QueryClientProvider></AppearanceProvider>));
+      expect(container.textContent?.includes("Back to app")).toBe(visible);
+      expect(Boolean(container.querySelector('[aria-label="Collapse contextual drawer"]'))).toBe(visible);
+      expect(container.querySelector('nav[aria-label="Settings"]')?.textContent).toContain("Appearance");
+    } finally {
+      await act(() => root.unmount());
+      client.clear();
+      sidebarMode.mobile = false;
+      localStorage.removeItem(APPEARANCE_STORAGE_KEY);
+    }
   });
 
   it("renders a primary-style settings takeover with a back-to-app link", async () => {

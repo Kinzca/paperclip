@@ -138,7 +138,7 @@ export function SidebarNavItem({
           // the icon breathing room inside the pill. Rows with hover menus
           // (agents/projects) reserve extra right padding via className.
           sidebarNavRowClassName(active ?? isActive),
-          rail && "sidebar-rail-control",
+          rail && "sidebar-rail-control gap-0",
           className,
         )
       }

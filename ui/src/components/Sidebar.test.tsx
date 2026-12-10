@@ -174,7 +174,7 @@ describe("Sidebar", () => {
     mockSidebar.collapsed = true;
     const root = await renderSidebar();
     expect(container.querySelector('[aria-label="Toggle contextual drawer"]')).toBeNull();
-    expect(container.querySelector('a[href="/company/settings/appearance"]')).not.toBeNull();
+    expect(container.querySelector('a[href="/company/settings/appearance"]')).toBeNull();
 
     flushSync(() => container.querySelector<HTMLButtonElement>('[aria-label="More features"]')?.click());
     const menu = document.querySelector('[role="dialog"][aria-label="More features"]');

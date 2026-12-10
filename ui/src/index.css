@@ -3696,6 +3696,7 @@ span.paperclip-mention-chip[data-mention-kind="external-object"] {
   flex: none;
   align-items: center;
   justify-content: center;
+  gap: 0;
   width: calc(var(--spacing) * 9);
   height: calc(var(--spacing) * 9);
   margin-inline: auto;

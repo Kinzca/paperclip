@@ -1,3 +1,4 @@
+import { CommentSubmissionUnknownError } from "@/lib/comment-submit-result";
 import { workflowsApi } from "../api/workflows";
 import { AgentAvatar } from "../components/AgentAvatar";
 import { TaskChatPausedTakeover, type TaskComposerPause } from "../components/task-chat/TaskChatPausedTakeover";
@@ -1547,16 +1548,18 @@ describe("IssueDetail", () => {
 
   });
 
-  it.each(["message", "attachment"])("creates an unused conversation only for the first %s and updates its canonical cache", async (kind) => {
+  it("creates an unused conversation on the first message and updates its canonical cache", async () => {
     mockIssuesApi.markRead.mockClear();
     const agent = createAgent();
     const canonical = createIssue({ id: "11111111-1111-4111-8111-111111111111", conversationAgentId: agent.id, conversationUserId: "user-1", conversationState: "waiting", status: "in_review" });
     const ensureIssue = vi.fn().mockResolvedValue(canonical);
+    const prepareMessage = vi.fn(async (body: string) => `> Referenced chat\n\n${body}`);
+    const onMessageSent = vi.fn(async () => {});
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-    mockIssuesApi.addComment.mockResolvedValue(createIssueComment({ body: "Clarify this goal", issueId: canonical.id }));
-    mockIssuesApi.uploadAttachment.mockResolvedValue(createAttachment({ id: "first-upload", issueId: canonical.id }));
+    mockIssuesApi.addComment.mockRejectedValueOnce(new CommentSubmissionUnknownError())
+      .mockResolvedValue(createIssueComment({ body: "Clarify this goal", issueId: canonical.id }));
     await act(async () => {
-      root.render(<QueryClientProvider client={queryClient}><TaskDetailSurface conversation={{ agent, issue: null, ensureIssue }} /></QueryClientProvider>);
+      root.render(<QueryClientProvider client={queryClient}><TaskDetailSurface conversation={{ agent, issue: null, ensureIssue, prepareMessage, onMessageSent }} /></QueryClientProvider>);
     });
     await flushReact();
     expect(ensureIssue).not.toHaveBeenCalled();
@@ -1568,18 +1571,14 @@ describe("IssueDetail", () => {
       onAdd: (body: string) => Promise<void>;
       onAttachImage: (file: File) => Promise<IssueAttachment>;
     };
-    if (kind === "message") {
-      await act(async () => { await props.onAdd("Clarify this goal"); });
-      expect(mockIssuesApi.addComment).toHaveBeenCalledWith(canonical.id, "Clarify this goal", undefined, undefined, undefined, expect.any(String));
-      expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.issues.comments(canonical.id) });
-    } else {
-      const file = new File(["image"], "first.png", { type: "image/png" });
-      await act(async () => { await props.onAttachImage(file); });
-      expect(mockIssuesApi.uploadAttachment).toHaveBeenCalledWith(canonical.companyId, canonical.id, file);
-      expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.issues.attachments(canonical.id) });
-      expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.issues.detail(canonical.id) });
-    }
-    expect(ensureIssue).toHaveBeenCalledTimes(1);
+    expect(props.onAttachImage).toBeUndefined();
+    await act(async () => { await props.onAdd("Clarify this goal"); });
+    expect(mockIssuesApi.addComment).toHaveBeenCalledWith(canonical.id, "> Referenced chat\n\nClarify this goal", undefined, undefined, undefined, expect.any(String));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.issues.comments(canonical.id) });
+    expect(ensureIssue).toHaveBeenCalledExactlyOnceWith("Clarify this goal");
+    expect(mockIssuesApi.addComment.mock.calls.at(-1)).toEqual(mockIssuesApi.addComment.mock.calls.at(-2));
+    expect(onMessageSent).toHaveBeenCalledOnce();
+    expect(mockIssuesApi.addComment.mock.invocationCallOrder.at(-1)!).toBeLessThan(onMessageSent.mock.invocationCallOrder[0]!);
   });
 
   it("retries the chosen initial chat mode after creation succeeded but mode persistence failed", async () => {

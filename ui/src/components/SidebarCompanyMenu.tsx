@@ -271,7 +271,7 @@ function BuiltinCompanyMenu({ open: controlledOpen, onOpenChange }: SidebarCompa
               : uiText("Open {{value0}} switcher", { value0: String(switcherNoun) })
           }
         >
-          <span className={cn("flex min-w-0 items-center gap-2", !rail && "flex-1")}>
+          <span className={cn("flex min-w-0 items-center", !rail && "flex-1 gap-2")}>
             {selectedCompany ? <WorkspaceIcon company={selectedCompany} rail={rail} /> : rail ? <Building2 className="size-(--sidebar-rail-icon-size)" /> : null}
             {/* The header has room for ~110px of name beside the collapse
                 control (~142px on mobile, which hides it) — search moved to

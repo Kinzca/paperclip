@@ -5,6 +5,8 @@ export const queryKeys = {
     repositories: (companyId: string) => ["skill-source-repositories", companyId] as const,
   },
   agentChats: {
+    pending: (companyId: string | null, userId: string | null) =>
+      ["pending-agent-chat-threads", companyId, userId] as const,
     list: (companyId: string | null, userId?: string | null) =>
       ["agent-chats", companyId, userId] as const,
     detail: (companyId: string | null, userId: string | null, agentId: string | undefined) =>
