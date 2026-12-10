@@ -455,7 +455,7 @@ export class CharacterRenderer {
       this.gl.render(this.scene, this.camera)
       if (this.options.action && detail === 'full') {
         this.actionProps ??= new ActionProps3D()
-        this.actionProps.update(this.options.action, this.options.reducedMotion ? 0 : this.options.actionTime ?? 0, character, height, this.root)
+        this.actionProps.update(this.options.action, this.options.reducedMotion ? 0 : this.options.actionTime ?? 0, character, height, this.root, this.body.geometry)
         this.gl.clearDepth()
         this.gl.render(this.actionProps.scene, this.camera)
       }

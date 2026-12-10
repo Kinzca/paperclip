@@ -29,6 +29,11 @@ export class ActionProps3D {
   private readingPaws: THREE.Mesh[] = []
   private steam: THREE.Mesh<THREE.SphereGeometry, THREE.MeshStandardMaterial>[] = []
 
+  readonly bodyOccluder = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true }))
+  private boltAnchor = new THREE.Group()
+  private wrenchPivot = new THREE.Group()
+  private wrenchSlide = new THREE.Group()
+  private boltNut = new THREE.Group()
   private pencil = new THREE.Group()
   private confetti: THREE.Mesh[] = []
   private bulbMaterial = this.material('#ffda65', .22)
@@ -38,6 +43,13 @@ export class ActionProps3D {
 
   constructor() {
     this.groups = { reading: new THREE.Group(), typing: new THREE.Group(), inspecting: new THREE.Group(), coffee: new THREE.Group(), dispatching: new THREE.Group(), debugging: new THREE.Group(), awaiting_boss: new THREE.Group(), celebrating: new THREE.Group(), brainstorming: new THREE.Group(), headphones: new THREE.Group() }
+    this.bodyOccluder.name = 'bodyOccluder'
+    this.bodyOccluder.scale.setScalar(.985)
+    this.bodyOccluder.renderOrder = -1
+    this.bodyOccluder.visible = false
+    this.geometries.add(this.bodyOccluder.geometry)
+    this.materials.add(this.bodyOccluder.material)
+    this.root.add(this.bodyOccluder)
     this.scene.add(new THREE.AmbientLight('#eef4ff', 2), this.root)
     const key = new THREE.DirectionalLight('#fff0d6', 3); key.position.set(-3, 4, 5)
     const rim = new THREE.DirectionalLight('#c4dcff', 2); rim.position.set(3, 2, -3)
@@ -118,31 +130,58 @@ export class ActionProps3D {
   }
   private buildDispatching() {
     const board = this.groups.dispatching
-    board.rotation.set(.24, 0, -.08)
+    board.rotation.set(.22, -.46, .06)
     const dark = this.material('#354252'), silver = this.material('#d5dce2', .24, .78)
-    this.box(board, [.42, .50, .032], this.material('#9c7653'))
-    this.box(board, [.37, .43, .008], this.material('#fff3d7'), 0, -.015, .022)
-    this.box(board, [.16, .055, .025], silver, 0, .23, .04)
-    this.box(board, [.19, .018, .025], silver, 0, .20, .05)
-    for (let i = 0; i < 3; i++) this.box(board, [.23, .014, .008], dark, .025, .11 - i * .105, .032)
+    this.box(board, [.42, .50, .032], this.material('#9c7653'), 0, 0, .018).name = 'boardBack'
+    this.box(board, [.426, .48, .008], this.material('#fff3d7'), .006, .014, -.016).name = 'paper'
+    const grain = this.material('#896343')
+    for (const x of [-.18, .18]) this.box(board, [.006, .46, .003], grain, x, 0, .036)
+    // A bridge across the top joins the clamp's front and back plates.
+    this.box(board, [.16, .025, .060], silver, 0, .23, .005)
+    for (const z of [-.025, .035]) this.box(board, [.16, .055, .012], silver, 0, .21, z)
+    for (let i = 0; i < 3; i++) this.box(board, [.23, .014, .004], dark, .025, .11 - i * .105, -.022)
     const green = this.material('#52b787')
     for (let i = 0; i < 2; i++) {
-      this.box(board, [.035, .013, .01], green, -.14, .11 - i * .105, .034).rotation.z = -.65
-      this.box(board, [.055, .013, .01], green, -.115, .12 - i * .105, .034).rotation.z = .85
+      this.box(board, [.035, .013, .004], green, -.14, .11 - i * .105, -.024).rotation.z = -.65
+      this.box(board, [.055, .013, .004], green, -.115, .12 - i * .105, -.024).rotation.z = .85
     }
-    this.paw(board, -.23, -.06, .06)
-    board.add(this.pencil); this.pencil.position.set(.18, -.04, .12); this.pencil.rotation.z = -.7
-    this.paw(this.pencil, 0, 0, 0).scale.multiplyScalar(.8)
-    this.mesh(this.pencil, new THREE.CylinderGeometry(.018, .018, .27, 12), this.material('#efbe48'), 0, .09, .055)
-    this.mesh(this.pencil, new THREE.ConeGeometry(.018, .06, 12), dark, 0, -.075, .055).rotation.z = Math.PI
+    this.paw(board, -.22, -.05, .03)
+    board.add(this.pencil); this.pencil.name = 'pencil'
+    // Local origin is the graphite contact point; the shaft extends up-right.
+    this.pencil.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(.65, .72, -.24).normalize())
+    this.paw(this.pencil, 0, .19, .03).scale.multiplyScalar(.8)
+    this.mesh(this.pencil, new THREE.CylinderGeometry(.018, .018, .27, 12), this.material('#efbe48'), 0, .195)
+    this.mesh(this.pencil, new THREE.ConeGeometry(.018, .06, 12), dark, 0, .03).rotation.z = Math.PI
+    this.mesh(this.pencil, new THREE.CylinderGeometry(.019, .019, .035, 12), this.material('#dd9298'), 0, .3475)
   }
   private buildDebugging() {
-    const wrench = this.groups.debugging, metal = this.material('#c7d4de', .24, .78)
-    this.box(wrench, [.065, .30, .04], metal)
-    this.mesh(wrench, new THREE.TorusGeometry(.095, .032, 12, 32, Math.PI * 1.5), metal, 0, .22).rotation.z = -.25 * Math.PI
-    this.mesh(wrench, new THREE.CylinderGeometry(.055, .055, .04, 20), metal, 0, .12).rotation.x = Math.PI / 2
-    this.mesh(wrench, new THREE.CylinderGeometry(.045, .045, .045, 6), metal, .13, -.13).rotation.x = Math.PI / 2
-    this.paw(wrench, 0, -.10, .045)
+    const metal = this.material('#c7d4de', .24, .78), steel = this.material('#485767', .35, .8)
+    this.groups.debugging.add(this.boltAnchor, this.wrenchPivot)
+    this.boltAnchor.name = 'boltAnchor'; this.wrenchPivot.name = 'wrenchPivot'
+    this.wrenchPivot.add(this.wrenchSlide); this.wrenchSlide.name = 'wrenchSlide'
+    this.mesh(this.boltAnchor, new THREE.CylinderGeometry(.095, .095, .022, 24), steel, 0, 0, -.02).rotation.x = Math.PI / 2
+    this.boltAnchor.add(this.boltNut); this.boltNut.name = 'boltNut'
+    this.mesh(this.boltNut, new THREE.CylinderGeometry(.068, .068, .055, 6), metal, 0, 0, .01).rotation.set(Math.PI / 2, Math.PI / 6, 0)
+    this.mesh(this.boltAnchor, new THREE.CylinderGeometry(.026, .026, .008, 24), steel, 0, 0, .04).rotation.x = Math.PI / 2
+    // One continuous open contour: parallel jaw flats surround the bolt,
+    // with a rounded head flowing into the tapered handle and box-end tail.
+    const shape = new THREE.Shape()
+    shape.moveTo(-.115, .074)
+    shape.quadraticCurveTo(-.07, .155, .045, .12)
+    shape.quadraticCurveTo(.10, .105, .13, .045)
+    shape.lineTo(.41, .036)
+    shape.bezierCurveTo(.53, .105, .56, -.105, .41, -.036)
+    shape.lineTo(.13, -.045)
+    shape.quadraticCurveTo(.10, -.105, .045, -.12)
+    shape.quadraticCurveTo(-.07, -.155, -.115, -.074)
+    shape.lineTo(.045, -.074); shape.lineTo(.070, -.045)
+    shape.lineTo(.070, .045); shape.lineTo(.045, .074)
+    shape.closePath()
+    const hole = new THREE.Path(); hole.absarc(.46, 0, .027, 0, Math.PI * 2, true); shape.holes.push(hole)
+    const geometry = new THREE.ExtrudeGeometry(shape, { depth: .032, bevelEnabled: true, bevelSize: .006, bevelThickness: .006, bevelSegments: 2, steps: 1 })
+    geometry.translate(0, 0, -.006)
+    this.mesh(this.wrenchSlide, geometry, metal).name = 'wrench'
+    this.paw(this.wrenchSlide, .32, 0, .03)
   }
   private buildApproval() {
     const sign = this.groups.awaiting_boss, gold = this.material('#e6ad3e', .38, .3), dark = this.material('#594326')
@@ -188,16 +227,18 @@ export class ActionProps3D {
   }
   private buildHeadphones() {
     const headphones = this.groups.headphones, slate = this.material('#344354', .7), cushion = this.material('#202d3b', .9)
-    this.mesh(headphones, new THREE.TorusGeometry(.54, .048, 12, 48, Math.PI), slate, 0, .04, .0)
+    this.mesh(headphones, new THREE.TorusGeometry(.535, .046, 16, 48, Math.PI), slate, 0, .01, 0)
     this.headphoneAccent.emissive.set('#597bff')
     for (const side of [-1, 1]) {
-      const cup = new THREE.Group(); cup.position.set(side * .53, .02, .04); cup.rotation.z = Math.PI / 2; headphones.add(cup)
+      const cup = new THREE.Group(); cup.position.set(side * .52, 0, 0); cup.rotation.z = Math.PI / 2; headphones.add(cup)
       this.mesh(cup, new THREE.CylinderGeometry(.135, .135, .095, 24), cushion)
       this.mesh(cup, new THREE.CylinderGeometry(.12, .12, .065, 24), slate, 0, -side * .065)
       this.mesh(cup, new THREE.TorusGeometry(.095, .012, 12, 32), this.headphoneAccent, 0, -side * .10).rotation.x = Math.PI / 2
     }
   }
-  update(action: CharacterActionId, elapsed: number, character: Pick<Character, 'color' | 'color2'>, bodyHeight: number, characterRoot: THREE.Object3D) {
+  update(action: CharacterActionId, elapsed: number, character: Pick<Character, 'color' | 'color2'>, bodyHeight: number, characterRoot: THREE.Object3D, bodyGeometry: THREE.BufferGeometry) {
+    this.bodyOccluder.geometry = bodyGeometry
+    this.bodyOccluder.visible = true
     characterRoot.updateWorldMatrix(true, false)
     characterRoot.matrixWorld.decompose(this.root.position, this.root.quaternion, this.root.scale)
     this.pawMaterial.color.set(character.color).lerp(new THREE.Color(character.color2), .3)
@@ -223,11 +264,18 @@ export class ActionProps3D {
       puff.position.set(Math.sin(t * 2 + i) * .035, .18 + life * .32, 0)
       puff.scale.setScalar(.6 + life * 1.3); puff.material.opacity = Math.sin(life * Math.PI) * .24
     })
-    const board = this.groups.dispatching; board.position.set(0, -.40 + offset, .56)
-    this.pencil.position.set(.13 + Math.sin(t * 5) * .055, -.025 + Math.sin(t * 10) * .025, .12)
-    this.pencil.rotation.z = -.7 + Math.sin(t * 5) * .14
-    const wrench = this.groups.debugging; wrench.position.set(.12 + Math.sin(t * 6) * .012, -.34 + offset, .58)
-    wrench.rotation.z = -.3 + Math.sin(t * 6) * .38
+    const board = this.groups.dispatching; board.position.set(-.12, -.38 + offset, .56)
+    this.pencil.position.set(.10 + Math.sin(t * 5) * .035, -.10 + Math.sin(t * 10) * .018, -.026)
+    this.boltAnchor.position.set(-.12, -.36 + offset, .57)
+    this.wrenchPivot.position.copy(this.boltAnchor.position)
+    const cycle = (t % 1.8) / 1.8, turns = Math.floor(t / 1.8)
+    const pull = THREE.MathUtils.smoothstep(cycle, 0, .55)
+    const reset = THREE.MathUtils.smoothstep(cycle, .65, .90)
+    const angle = cycle <= .55 ? .62 - pull : -.38 + reset
+    this.wrenchPivot.rotation.z = angle
+    this.wrenchSlide.position.x = .075 * (THREE.MathUtils.smoothstep(cycle, .55, .65) - THREE.MathUtils.smoothstep(cycle, .90, 1))
+    // The nut retains each completed turn while the open jaw resets.
+    this.boltNut.rotation.z = .62 - turns - (cycle <= .55 ? pull : 1)
     const sign = this.groups.awaiting_boss; sign.position.set(.26, -.22 + offset + Math.sin(t * 3) * .018, .58); sign.rotation.z = Math.sin(t * 2.5) * .10
     const trophy = this.groups.celebrating; trophy.position.set(.24, -.24 + offset + Math.sin(t * 5) * .025, .58)
     trophy.rotation.z = Math.sin(t * 4) * .05
@@ -240,8 +288,8 @@ export class ActionProps3D {
     this.bulbMaterial.emissiveIntensity = .5 + .35 * Math.sin(t * 3)
     this.rays.forEach((ray, i) => ray.scale.setScalar(.85 + .15 * Math.sin(t * 3 + i)))
     this.thoughtfulPaw.position.y = -.34 + Math.sin(t * 2) * .012
-    this.groups.headphones.rotation.z = Math.sin(t * 2.6) * .025
-    this.groups.headphones.position.y = offset
+    this.groups.headphones.rotation.set(0, 0, 0)
+    this.groups.headphones.position.set(0, (bodyHeight - 1) * .5, 0)
     this.headphoneAccent.emissiveIntensity = .35 + .25 * Math.sin(t * 4)
     this.scene.updateMatrixWorld(true)
   }
