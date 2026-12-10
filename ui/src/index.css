@@ -3881,3 +3881,34 @@ span.paperclip-mention-chip[data-mention-kind="external-object"] {
 :root[data-theme-skin] .inbox-action-card { box-shadow: var(--surface-specular); }
 .chat-handoff-state[data-state="done"]:not(.bg-current) { background: color-mix(in srgb, currentColor 8%, transparent); }
 .chat-handoff-state[data-state="live"]:not(.bg-current) { background: var(--studio-accent-soft); }
+
+/* The compact handoff reserves space below the full-width conversation header. */
+.chat-floating-slot {
+  width: 0;
+  min-width: 0;
+  overflow: clip;
+  transition: width var(--motion-duration-base) var(--motion-ease-out-expo);
+}
+.chat-floating-slot[data-open="true"] { width: var(--chat-floating-width); }
+.chat-floating-card { max-width: none; }
+.chat-companion-face, .chat-companion-button { overflow: visible; }
+.pet-page { transform-origin: 56px 90px; animation: pet-page-flip 3.6s ease-in-out infinite; }
+.pet-keys { animation: pet-key-glow 1.2s ease-in-out infinite alternate; }
+.pet-paw-left { animation: pet-paw-left .65s ease-in-out infinite; }
+.pet-paw-right { animation: pet-paw-right .65s ease-in-out infinite; }
+.pet-cursor { animation: pet-key-glow 1s ease-in-out infinite alternate; }
+.pet-magnifier { transform-origin: 72px 94px; animation: pet-magnifier-sweep 3s ease-in-out infinite; }
+.pet-steam { animation: pet-steam-rise 2.8s ease-out infinite; }
+.pet-steam-second { animation-delay: 1.4s; }
+.pet-mug { animation: pet-coffee-bob 3s ease-in-out infinite; }
+@keyframes pet-page-flip { 0%, 65%, 100% { transform: scaleX(1); } 82% { transform: scaleX(-.8); } }
+@keyframes pet-key-glow { from { opacity: .4; } to { opacity: 1; } }
+@keyframes pet-paw-left { 0%, 100% { transform: translateY(-2px); } 50% { transform: translateY(2px); } }
+@keyframes pet-paw-right { 0%, 100% { transform: translateY(2px); } 50% { transform: translateY(-2px); } }
+@keyframes pet-magnifier-sweep { 0%, 100% { transform: translateX(-6px) rotate(-12deg); } 50% { transform: translateX(4px) rotate(9deg); } }
+@keyframes pet-steam-rise { from { opacity: 0; transform: translateY(4px); } 30% { opacity: .65; } to { opacity: 0; transform: translateY(-9px); } }
+@keyframes pet-coffee-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) {
+  .pet-action * { animation-play-state: paused; }
+  .chat-floating-slot { transition: none; }
+}

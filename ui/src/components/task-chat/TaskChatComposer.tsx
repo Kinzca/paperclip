@@ -144,7 +144,6 @@ interface TaskChatComposerProps {
     { label: string; image: string | null }
   > | null;
   currentAssigneeValue?: string;
-  onModelSwitch?: () => void;
   onPendingAssigneeChange?: (value: string | null) => void;
   issueStatus?: string;
   /** Mobile document-flow host: 16px editor text so iOS doesn't zoom on focus. */
@@ -404,7 +403,6 @@ export function TaskChatComposer({
   userProfileMap,
   currentAssigneeValue = "",
   onPendingAssigneeChange,
-  onModelSwitch,
   issueStatus,
   mobile = false,
   draftKey,
@@ -1502,7 +1500,6 @@ export function TaskChatComposer({
                 overrides={assigneeAdapterOverrides}
                 settings={runSettings}
                 onSettingsChange={setRunSettings}
-                onModelSwitch={onModelSwitch}
                 onAssigneeChange={updatePendingAssignee}
                 renderAssigneeIdentity={(value, label, placement) => (
                   <AssigneeIdentityAvatar

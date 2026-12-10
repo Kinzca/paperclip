@@ -18,7 +18,7 @@ type TrackerActions = {
   openWorkbench: (id?: string) => void;
 };
 
-export function ChatHandoffTracker({ chatId, freshChatAt, companyId, userId, children, details }: { chatId?: string; freshChatAt?: number; companyId: string; userId: string | null; details?: ReactNode; children?: (controls: ReactNode, actions: TrackerActions) => ReactNode }) {
+export function ChatHandoffTracker({ chatId, freshChatAt, companyId, userId, children, details }: { chatId?: string; freshChatAt?: number; companyId: string; userId: string | null; details?: ReactNode; children?: (controls: ReactNode, actions: TrackerActions, floatingSlot: ReactNode) => ReactNode }) {
   useUiLocale();
   const [panel, setPanel] = useState<"closed" | "floating" | "workbench">("closed");
   const [chatActive, setChatActive] = useState(false);
@@ -160,13 +160,8 @@ export function ChatHandoffTracker({ chatId, freshChatAt, companyId, userId, chi
       <Button ref={workbenchToggle} variant="ghost" size="icon-sm" title={uiText(open ? "Close handoff tracker" : "Open handoff tracker")} aria-label={uiText(open ? "Close handoff tracker" : "Open handoff tracker")} aria-expanded={open} onClick={() => setPanel(open ? "closed" : "workbench")}><PanelsTopLeft className="size-4" /></Button>
     </div>
   );
-  return <div className="agent-chat-desktop relative flex h-full min-h-0 min-w-0" data-workbench={open ? wide ? "wide" : "normal" : "closed"}
-    onKeyDown={event => {
-      if (floating && event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing
-        && !(event.target instanceof Element && event.target.closest('[role="dialog"], [role="listbox"]'))) closeFloating();
-    }}>
-    <div className="chat-conversation-content flex min-h-0 min-w-0 flex-1 flex-col">{children ? children(controls, { tasks, setChatActive, openWorkbench }) : controls}</div>
-    {floating && <aside aria-label={uiText("Task handoffs")} className="chat-floating-card appearance-elevated absolute right-4 top-14 z-20 flex w-(--chat-floating-width) flex-col gap-3 rounded-2xl border border-border/50 p-3.5 text-xs shadow-lg">
+  const floatingSlot = (<div className="chat-floating-slot flex shrink-0" data-open={floating}>
+{floating && <aside aria-label={uiText("Task handoffs")} className="chat-floating-card appearance-elevated self-start mx-2 mt-2 flex min-w-0 flex-1 flex-col gap-3 rounded-2xl border border-border/50 p-3.5 text-xs shadow-lg">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-xs font-medium text-muted-foreground">{uiText("Task handoffs")}</h2>
         {activeTasks.length > 0 && <span title={summary} className="mr-auto text-muted-foreground tabular-nums">{visibleTasks.length}/{activeTasks.length}</span>}
@@ -209,6 +204,13 @@ export function ChatHandoffTracker({ chatId, freshChatAt, companyId, userId, chi
       {archived.error && <p role="alert" className="text-destructive">{archived.error.message}</p>}
       {accept.error && <p role="alert" className="text-destructive">{accept.error.message}</p>}
     </aside>}
+</div>);
+  return <div className="agent-chat-desktop relative flex h-full min-h-0 min-w-0" data-workbench={open ? wide ? "wide" : "normal" : "closed"}
+    onKeyDown={event => {
+      if (floating && event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing
+        && !(event.target instanceof Element && event.target.closest('[role="dialog"], [role="listbox"]'))) closeFloating();
+    }}>
+    <div className="chat-conversation-content flex min-h-0 min-w-0 flex-1 flex-col">{children ? children(controls, { tasks, setChatActive, openWorkbench }, floatingSlot) : <><div className="chat-conversation-header">{controls}</div><div className="flex min-h-0 min-w-0 flex-1">{floatingSlot}</div></>}</div>
     <div className="chat-handoff-column min-h-0 min-w-0 overflow-hidden" inert={!open}>
       <aside
         aria-label={uiText("Topic handoffs and worktrees")}

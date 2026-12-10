@@ -1,3 +1,4 @@
+import { AgentCharacterActionOverlay, type CharacterActionId } from "./AgentCharacterActionOverlay";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { resolveAgentAppearance, type CharacterState } from "@paperclipai/shared";
 import { cn } from "@/lib/utils";
@@ -9,6 +10,7 @@ type Player = ReturnType<typeof createCharacter>;
 export interface AgentCharacterProps extends Omit<AgentAvatarProps, "pose" | "size"> {
   size?: AgentAvatarProps["size"] | 44 | 112;
   state?: CharacterState | "error";
+  action?: CharacterActionId | null;
   animationOverride?: string | null;
   animationReplay?: number;
   motion?: "auto" | "still";
@@ -17,8 +19,8 @@ export interface AgentCharacterProps extends Omit<AgentAvatarProps, "pose" | "si
   followCursor?: boolean;
   followRotation?: boolean;
 }
-export function AgentCharacter({ agent, appearance, size = 256, state = "idle", muted = false, motion = "auto", animationOverride, animationReplay, trackingRegion, trackingScope = "region", followCursor = true, followRotation = true, className, label, name }: AgentCharacterProps) {
-  const pose = state === "error" ? "confused" : state;
+export function AgentCharacter({ agent, appearance, size = 256, state = "idle", muted = false, motion = "auto", action, animationOverride, animationReplay, trackingRegion, trackingScope = "region", followCursor = true, followRotation = true, className, label, name }: AgentCharacterProps) {
+  const pose = action && !animationOverride ? action === "coffee" ? "idle" : "working" : state === "error" ? "confused" : state;
   const identity = useMemo(() => resolveAgentAppearance(appearance ?? agent?.appearance, agent?.id), [appearance, agent?.appearance, agent?.id]);
   const root = useRef<HTMLSpanElement>(null), host = useRef<HTMLSpanElement>(null), player = useRef<Player | null>(null);
   const slotId = useRef(Symbol("agent-character"));
@@ -68,5 +70,6 @@ export function AgentCharacter({ agent, appearance, size = 256, state = "idle", 
     className={cn("relative inline-block shrink-0", size === 112 ? "size-28" : size === 44 ? "size-11" : avatarSizeClasses[size], className)}>
     <AgentAvatar agent={agent} appearance={identity} size={size === 512 ? 512 : 256} name={name} pose={pose} muted={muted} className={cn("size-full", ready && !identity.customAvatarAssetId && "invisible")} />
     <span ref={host} className="absolute inset-0" />
+    {!identity.customAvatarAssetId && <AgentCharacterActionOverlay action={action} paletteId={muted ? "muted-dream" : identity.paletteId} size={size} />}
   </span>;
 }

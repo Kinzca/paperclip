@@ -309,7 +309,6 @@ it.each(["?new=1", "existing"])("sends model choices without agent reassignment 
     type === "gemini_local" ? [{ id: "gemini-3-pro-preview", label: "Gemini Pro" }] : []);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   const onAdd = vi.fn().mockResolvedValue(undefined);
-  const onModelSwitch = vi.fn();
   const agent = { id: "alice", name: "Alice", adapterType: "codex_local", adapterConfig: { model: "gpt-6.2-astra" }, runtimeConfig: {} } as unknown as Agent;
   const click = async (label: string) => {
     const button = [...document.querySelectorAll("button")].find(node =>
@@ -321,22 +320,18 @@ it.each(["?new=1", "existing"])("sends model choices without agent reassignment 
     render(<QueryClientProvider client={client}>
       <TaskChatComposer conversationMode enableReassign currentAssigneeValue="agent:alice" companyId="company"
         modelAgents={new Map([[agent.id, agent]])} reassignOptions={[{ id: "agent:bob", label: "Bob" }]}
-        draftKey={scope} workMode="standard" onAdd={onAdd} onModelSwitch={onModelSwitch} />
+        draftKey={scope} workMode="standard" onAdd={onAdd} />
     </QueryClientProvider>);
     expect(container.querySelector('[aria-label="Select assignee"]')).toBeNull();
     await click("Select model and effort");
     expect(document.querySelector('[aria-label="Choose assignee"]')).toBeNull();
     await click("Choose exact model");
     await vi.waitFor(() => expect(document.body.textContent).toContain("Gemini CLI"));
-    expect(onModelSwitch).not.toHaveBeenCalled();
     await click("Gemini CLI");
-    expect(onModelSwitch).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(document.body.textContent).toContain("Gemini Pro"));
     await act(async () => document.querySelector<HTMLButtonElement>('[role="option"][aria-selected="false"]:last-of-type')!.click());
     expect(container.querySelector('[data-testid="task-chat-composer-model-label"]')?.textContent).toContain("Gemini CLI · Gemini Pro");
-    expect(onModelSwitch).toHaveBeenCalledTimes(2);
     await click("Reset to agent default");
-    expect(onModelSwitch).toHaveBeenCalledTimes(3);
     expect(container.querySelector('[data-testid="task-chat-composer-model-label"]')?.textContent).toBe("gpt-6.2-astra");
     await click("Choose exact model");
     await click("Gemini CLI");

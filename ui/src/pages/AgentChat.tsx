@@ -206,7 +206,7 @@ function AgentChatWorkspace({ agentRef, chatId, draft, freshChatAt, companyId: s
         <p className="p-4 text-sm text-muted-foreground">{uiText("Send your first message and delegate work to track tasks and worktrees here.")}</p>
       )}
     >
-      {(controls, tracker) => (
+      {(controls, tracker, floatingSlot) => (
         <>
           <div className="chat-conversation-header flex h-14 w-full shrink-0 items-center gap-2 px-4">
             {chat.data && messageChatId === chat.data.id && <div className="flex min-w-0 items-center gap-2">
@@ -228,8 +228,9 @@ function AgentChatWorkspace({ agentRef, chatId, draft, freshChatAt, companyId: s
             {titleError && <p role="alert" className="text-sm text-destructive">{titleError}</p>}
             {controls}
           </div>
+          <div className="flex min-h-0 min-w-0 flex-1">
           <div
-            className="chat-conversation-body relative min-h-0 flex-1"
+            className="chat-conversation-body relative min-h-0 min-w-0 flex-1"
             onDragEnterCapture={event => {
               if (!acceptsReference(event)) return;
               event.preventDefault();
@@ -282,6 +283,8 @@ function AgentChatWorkspace({ agentRef, chatId, draft, freshChatAt, companyId: s
                 ),
               }}
             />
+          </div>
+          {floatingSlot}
           </div>
         </>
       )}

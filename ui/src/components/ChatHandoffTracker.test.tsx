@@ -11,7 +11,7 @@ vi.mock("@/api/agentChats", () => ({ agentChatsApi: { listHandoffs: state.list }
 vi.mock("@/api/issues", () => ({ issuesApi: { markRead: state.read, archiveFromInbox: state.archive, listAllArchivedChats: state.archived } }));
 vi.mock("@/lib/router", () => ({ Link: ({ children, to, ...props }: ComponentProps<"a"> & { to: string }) => <a href={to} {...props}>{children}</a> }));
 let root: Root; let container: HTMLDivElement; let client: QueryClient;
-async function render(chatId?: string, freshChatAt?: number) { await act(async () => root.render(<QueryClientProvider client={client}><ChatHandoffTracker chatId={chatId} freshChatAt={freshChatAt} companyId="company" userId="user" /></QueryClientProvider>)); }
+async function render(chatId?: string, freshChatAt?: number) { await act(async () => root.render(<QueryClientProvider client={client}><ChatHandoffTracker chatId={chatId} freshChatAt={freshChatAt} companyId="company" userId="user">{(controls, _actions, slot) => <><div className="chat-conversation-header flex w-full">{controls}</div><div className="flex min-h-0 min-w-0 flex-1"><div className="chat-conversation-body min-w-0 flex-1" />{slot}</div></>}</ChatHandoffTracker></QueryClientProvider>)); }
 async function click(text: string) { await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === text || button.getAttribute("aria-label") === text)!.click()); }
 const chatId = "11111111-1111-4111-8111-111111111111";
 const queryKey = ["chat-handoffs", "company", "user", chatId];
@@ -54,7 +54,7 @@ it("switches from a compact floating summary to the workbench", async () => {
   await render("11111111-1111-4111-8111-111111111111");
   await click("Task handoffs");
   expect(container.querySelector('[data-workbench="closed"] > .chat-conversation-content')).not.toBeNull();
-  expect(container.querySelector('[data-workbench="closed"] > .chat-floating-card.appearance-elevated')).not.toBeNull();
+  expect(container.querySelector('[data-workbench="closed"] .chat-floating-slot[data-open="true"] > .chat-floating-card.appearance-elevated')).not.toBeNull();
   expect(container.querySelector(".chat-workbench[data-collapsed=true]")).not.toBeNull();
   await click("View all");
   expect(container.querySelector(".chat-floating-card")).toBeNull();
@@ -133,7 +133,13 @@ it("caps and prioritizes single-line tasks and sources without scrolling", async
   await loadHistory();
   await click("Task handoffs");
   const card = floatingCard()!;
-  expect(card.classList.contains("absolute")).toBe(true);
+  expect(card.classList.contains("absolute")).toBe(false);
+  const header = container.querySelector(".chat-conversation-header")!;
+  const body = container.querySelector(".chat-conversation-body")!;
+  expect(header.contains(card)).toBe(false);
+  expect(body.nextElementSibling).toBe(card.closest(".chat-floating-slot"));
+  expect(header.parentElement).toBe(body.parentElement?.parentElement);
+  expect(card.closest(".chat-floating-slot")?.parentElement?.className).toContain("flex-1");
   expect(card.querySelector('[class*="overflow-y-auto"], [class*="max-h-72"], [class*="line-clamp"]')).toBeNull();
   const links = [...card.querySelectorAll('a[href^="/issues/"]')];
   expect(links.map(link => link.getAttribute("href"))).toEqual(["/issues/live", "/issues/blocked", "/issues/done"]);

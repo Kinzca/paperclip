@@ -103,13 +103,13 @@ export function TaskChatSystemNotice({
 
   return (
     <div
-      className={cn("tc-enter-bubble flex flex-col items-start", streamlined ? "py-0.5" : "py-1")}
+      className={cn("tc-enter-bubble flex w-full flex-col", streamlined ? "py-0.5" : "py-1")}
       data-testid="task-chat-system-notice"
       data-tone={streamlined ? tone : undefined}
       role={streamlined ? "group" : undefined}
       aria-label={streamlined ? uiText("System update: {{value0}}", { value0: displayTitle }) : undefined}
     >
-      <div className="flex max-w-(--pct-85) items-center gap-1.5">
+      <div className="flex w-full items-center gap-1.5">
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
@@ -147,7 +147,7 @@ export function TaskChatSystemNotice({
         <div
           id={detailsId}
           data-testid="task-chat-system-notice-details"
-          className="mt-1 w-full max-w-(--pct-85) overflow-hidden rounded-lg border border-border bg-muted/25 text-left text-sm dark:bg-muted/15"
+          className="mt-1 w-full overflow-hidden rounded-lg border border-border bg-muted/25 text-left text-sm dark:bg-muted/15"
         >
           {showBody ? (
             <div className="px-3 py-2.5 text-foreground/90">

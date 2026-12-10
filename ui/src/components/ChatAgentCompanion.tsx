@@ -1,3 +1,4 @@
+import type { CharacterActionId } from "./AgentCharacterActionOverlay";
 import { useEffect, useRef, useState } from "react";
 import type { Agent } from "@paperclipai/shared";
 import { AgentCharacter, type AgentCharacterProps } from "./AgentCharacter";
@@ -16,6 +17,7 @@ export function resolveCompanionState({ running, queued, live, blocked, delivere
   typing?: boolean;
 }): CompanionState {
   if (blocked) return "blocked";
+  if (typing) return "listening";
   if (running) return "working";
   if (queued) return "thinking";
   if (live) return "supervising";
@@ -52,40 +54,35 @@ export type CompanionHandoffs = {
   setChatActive?: (active: boolean) => void;
 };
 
-export function ChatAgentCompanion({ agent, state, startedAt, live = 0, onOpenWorkbench, welcome, modelSwitchNonce }: {
+export function companionActivityAction(kind?: string): CharacterActionId | null {
+  if (/read|grep|glob|search|web|fetch|list|cat|view|inspect|\bls\b/i.test(kind ?? "")) return "reading";
+  if (/reason|think/i.test(kind ?? "")) return null;
+  return "typing";
+}
+
+export function ChatAgentCompanion({ agent, state, startedAt, live = 0, onOpenWorkbench, welcome, activityKind }: {
   agent?: Agent;
   state: CompanionState;
   startedAt?: number | null;
   live?: number;
   onOpenWorkbench?: () => void;
   welcome?: boolean;
-  modelSwitchNonce?: number;
+  activityKind?: string;
 }) {
   useUiLocale();
   const { preferences: { companionEasterEggs } } = useAppearance();
   const [now, setNow] = useState(Date.now);
-  const [reaction, setReaction] = useState<{ text: string; id: number; animation: "dizzy" | "playful" | "modelSwitch" } | null>(null);
-  const [sleepy, setSleepy] = useState(false);
-  const [waking, setWaking] = useState(false);
-  const [awakeListening, setAwakeListening] = useState(false);
-  const wakeTimer = useRef<number | undefined>(undefined);
-  const wasSleepy = useRef(false);
-  function wake() {
-    if (!wasSleepy.current) return;
-    wasSleepy.current = false;
-    setSleepy(false);
-    setWaking(true);
-    setAwakeListening(true);
-    window.clearTimeout(wakeTimer.current);
-    wakeTimer.current = window.setTimeout(() => setWaking(false), 1200);
-  }
+  const [reaction, setReaction] = useState<{ text: string; id: number; animation: "playful" } | null>(null);
+  const [quiet, setQuiet] = useState<"awake" | "coffee" | "sleepy">("awake");
+  function wake() { setQuiet("awake"); }
   useEffect(() => {
-    if (state !== "idle") { wake(); setSleepy(false); setAwakeListening(false); return; }
-    const timer = window.setTimeout(() => { setSleepy(true); wasSleepy.current = true; setAwakeListening(false); }, 45000);
-    return () => window.clearTimeout(timer);
-  }, [state, awakeListening]);
-  useEffect(() => () => window.clearTimeout(wakeTimer.current), []);
-  const pokes = useRef<number[]>([]);
+    setQuiet("awake");
+    setReaction(null);
+    if (state !== "idle" || live > 0) return;
+    const coffee = window.setTimeout(() => setQuiet("coffee"), 45000);
+    const sleepy = window.setTimeout(() => setQuiet("sleepy"), 120000);
+    return () => { window.clearTimeout(coffee); window.clearTimeout(sleepy); };
+  }, [state, live]);
   const reactionId = useRef(0);
   const reactionTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(reactionTimer.current), []);
@@ -98,19 +95,8 @@ export function ChatAgentCompanion({ agent, state, startedAt, live = 0, onOpenWo
   useEffect(() => {
     if (companionEasterEggs) return;
     window.clearTimeout(reactionTimer.current);
-    pokes.current = [];
     setReaction(null);
   }, [companionEasterEggs]);
-
-  const previousModelSwitch = useRef(modelSwitchNonce);
-  useEffect(() => {
-    if (previousModelSwitch.current === modelSwitchNonce) return;
-    previousModelSwitch.current = modelSwitchNonce;
-    if (!companionEasterEggs) return;
-    setReaction({ text: "Switched model!", id: ++reactionId.current, animation: "modelSwitch" });
-    window.clearTimeout(reactionTimer.current);
-    reactionTimer.current = window.setTimeout(() => setReaction(null), 1400);
-  }, [modelSwitchNonce, companionEasterEggs]);
 
   const label = state === "working" && startedAt
     ? uiText("Working · {{elapsed}}", { elapsed: formatDurationMs(now - startedAt) })
@@ -118,22 +104,22 @@ export function ChatAgentCompanion({ agent, state, startedAt, live = 0, onOpenWo
   const opensWorkbench = (state === "supervising" || state === "blocked") && Boolean(onOpenWorkbench);
   const activeReaction = companionEasterEggs ? reaction : null;
   function poke() {
-    if (wasSleepy.current) { wake(); return; }
+    if (quiet !== "awake") wake();
     if (opensWorkbench) onOpenWorkbench?.();
     if (!companionEasterEggs) return;
-    const at = Date.now();
-    pokes.current = [...pokes.current.filter(time => at - time <= 2500), at];
-    const dizzy = pokes.current.length >= 5;
-    if (dizzy) pokes.current = [];
-    setReaction({ text: dizzy ? "Whoa, getting dizzy!" : pokeLabels[state], id: ++reactionId.current, animation: dizzy ? "dizzy" : "playful" });
+    setReaction({ text: pokeLabels[state], id: ++reactionId.current, animation: "playful" });
     window.clearTimeout(reactionTimer.current);
-    reactionTimer.current = window.setTimeout(() => setReaction(null), dizzy ? 2400 : 2000);
+    reactionTimer.current = window.setTimeout(() => setReaction(null), 2000);
   }
-  const visualState = state === "idle" && awakeListening ? "listening" : state;
-  const animation = activeReaction ? activeReaction.animation
-    : waking ? "wake" : sleepy && state === "idle" ? "sleepy"
-    : visualState === "blocked" ? "confused" : visualState === "success" ? "happy" : visualState;
-  const displayLabel = sleepy && state === "idle" ? uiText("Dozing…") : waking || awakeListening && state === "idle" ? uiText("Listening…") : label;
+  const visualState = state === "working" && /reason|think/i.test(activityKind ?? "") ? "thinking" : state;
+  const action: CharacterActionId | null = activeReaction ? null : state === "working" ? companionActivityAction(activityKind)
+    : state === "supervising" || state === "idle" && live > 0 ? "inspecting"
+    : state === "idle" && quiet === "coffee" ? "coffee" : null;
+  const animation = activeReaction?.animation ?? (state === "idle" && quiet === "sleepy" ? "sleepy"
+    : state === "blocked" ? "confused" : state === "success" ? "happy" : state === "supervising" ? "working" : visualState);
+  const displayLabel = action === "reading" ? uiText("Reading…") : action === "typing" ? uiText("Typing…")
+    : action === "inspecting" ? uiText("Inspecting · {{count}}", { count: live })
+    : action === "coffee" ? uiText("Coffee break…") : state === "idle" && quiet === "sleepy" ? uiText("Dozing…") : label;
   return (
     <div className="chat-companion relative inline-flex shrink-0 items-center gap-1.5" data-state={visualState} data-welcome={welcome || undefined} data-perched={!welcome || undefined}>
       <button type="button" className="chat-companion-button relative inline-flex cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -145,7 +131,7 @@ export function ChatAgentCompanion({ agent, state, startedAt, live = 0, onOpenWo
         <span className="chat-companion-glow" aria-hidden />
         <span className="chat-companion-face" data-reaction={activeReaction?.animation}>
           <AgentCharacter agent={agent} size={welcome ? 112 : 48}
-            state={characterStates[visualState]} animationOverride={animation} animationReplay={activeReaction?.id}
+            action={action} state={characterStates[visualState]} animationOverride={animation} animationReplay={activeReaction?.id}
             trackingScope="page" />
         </span>
       </button>

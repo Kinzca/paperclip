@@ -9,7 +9,7 @@ import type { ChatHandoffTaskSummary } from "@paperclipai/shared";
 import { ChatAgentCompanion, resolveCompanionState } from "./ChatAgentCompanion";
 
 vi.mock("./AgentCharacter", () => ({
-  AgentCharacter: ({ state, size, animationOverride }: { state: string; size: number; animationOverride: string }) => <span data-character={state} data-size={size} data-animation={animationOverride} />,
+  AgentCharacter: ({ state, size, animationOverride, action }: { state: string; size: number; animationOverride: string; action?: string }) => <span data-character={state} data-size={size} data-animation={animationOverride} data-action={action} />,
 }));
 
 let container: HTMLDivElement;
@@ -39,7 +39,7 @@ afterEach(async () => {
 });
 
 it.each([
-  [{ running: true, typing: true }, "working", "working"],
+  [{ running: true, typing: true }, "listening", "listening"],
   [{ queued: true, live: 2 }, "thinking", "thinking"],
   [{ live: 2 }, "supervising", "working"],
   [{ blocked: true, running: true }, "blocked", "error"],
@@ -54,9 +54,9 @@ it.each([
 
 it("updates the working timer and keeps the 112-pixel welcome character interactive", async () => {
   await render({ state: "working", startedAt: Date.now() - 84_000 });
-  expect(container.textContent).toContain("Working · 1m 24s");
+  expect(container.textContent).toContain("Typing…");
   await act(async () => vi.advanceTimersByTime(1000));
-  expect(container.textContent).toContain("Working · 1m 25s");
+  expect(container.textContent).toContain("Typing…");
   await render({ state: "idle", welcome: true });
   expect(container.querySelector('[data-size="112"]')).not.toBeNull();
   await click();
@@ -66,12 +66,12 @@ it("updates the working timer and keeps the 112-pixel welcome character interact
 it("opens the workbench and shows and dismisses the five-poke reaction", async () => {
   const onOpenWorkbench = vi.fn();
   await render({ state: "supervising", live: 2, onOpenWorkbench });
-  expect(container.textContent).toContain("Supervising · 2 live");
+  expect(container.textContent).toContain("Inspecting · 2");
   await click();
   expect(onOpenWorkbench).toHaveBeenCalledTimes(1);
   expect(container.querySelector('[role="status"]')?.textContent).toBe("Keeping an eye on the team!");
   await click(4);
-  expect(container.textContent).toContain("Whoa, getting dizzy!");
+  expect(container.querySelector('[data-animation="playful"]')).not.toBeNull();
   await act(async () => vi.advanceTimersByTime(2400));
   expect(container.querySelector('[role="status"]')).toBeNull();
 });
@@ -85,23 +85,22 @@ it.each(["supervising", "blocked"] as const)("keeps the %s shortcut with Easter 
   expect(container.querySelector('[role="status"], [data-dizzy]')).toBeNull();
 });
 
-it.each([ ["working", "working"], ["thinking", "thinking"], ["supervising", "supervising"], ["blocked", "confused"], ["success", "happy"], ["listening", "listening"] ] as const)("uses native %s expression %s", async (state, animation) => {
+it.each([ ["working", "working"], ["thinking", "thinking"], ["supervising", "working"], ["blocked", "confused"], ["success", "happy"], ["listening", "listening"] ] as const)("uses native %s expression %s", async (state, animation) => {
   await render({ state });
   expect(container.querySelector(`[data-animation="${animation}"]`)).not.toBeNull();
   expect(container.querySelector(".chat-companion-ring, .chat-companion-badge")).toBeNull();
 });
-it("dozes, wakes, listens, plays and gets dizzy natively", async () => {
+it("takes a coffee break, dozes, and clears actions when typing starts", async () => {
   await render({ state: "idle" });
   await act(async () => vi.advanceTimersByTime(45001));
+  expect(container.querySelector('[data-action="coffee"]')).not.toBeNull();
+  await act(async () => vi.advanceTimersByTime(75000));
   expect(container.querySelector('[data-animation="sleepy"]')).not.toBeNull();
-  await click();
-  expect(container.querySelector('[data-animation="wake"]')).not.toBeNull();
-  await act(async () => vi.advanceTimersByTime(1200));
+  expect(container.querySelector('[data-action]')).toBeNull();
+  await render({ state: "listening" });
   expect(container.querySelector('[data-animation="listening"]')).not.toBeNull();
-  await click();
+  await click(5);
   expect(container.querySelector('[data-animation="playful"]')).not.toBeNull();
-  await click(4);
-  expect(container.querySelector('[data-animation="dizzy"]')).not.toBeNull();
 });
 
 it.each(["done", "cancelled"] as const)("does not show attention for terminal %s handoffs", async status => {
@@ -112,21 +111,24 @@ it.each(["done", "cancelled"] as const)("does not show attention for terminal %s
   expect(container.textContent).not.toContain("Attention needed");
 });
 
-it("perches the 48px companion and reacts only after a model switch", async () => {
-  await render({ state: "idle", modelSwitchNonce: 0 });
-  expect(container.querySelector('[data-perched] [data-size="48"][data-animation="idle"]')).not.toBeNull();
-  expect(container.querySelector('[role="status"]')).toBeNull();
-  await render({ state: "idle", modelSwitchNonce: 1 });
-  expect(container.querySelector('[data-animation="modelSwitch"]')).not.toBeNull();
-  expect(container.querySelector('[role="status"]')?.textContent).toBe("Switched model!");
-  await act(async () => vi.advanceTimersByTime(1400));
-  expect(container.querySelector('[data-animation="idle"]')).not.toBeNull();
+it.each([
+  ["working", "Read", "reading"], ["working", "grep", "reading"],
+  ["working", "exec_command", "typing"], ["working", undefined, "typing"],
+  ["supervising", undefined, "inspecting"], ["blocked", "Read", null],
+  ["success", "Edit", null], ["listening", "Read", null], ["thinking", undefined, null], ["working", "thinking", null],
+] as const)("binds %s activity %s to %s", async (state, activityKind, action) => {
+  await render({ state, activityKind, live: 2 });
+  const character = container.querySelector('[data-size="48"]')!;
+  expect(character.getAttribute("data-action")).toBe(action);
 });
 
-it("suppresses model-switch reactions when Easter eggs are off", async () => {
-  localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify({ companionEasterEggs: false }));
-  await render({ state: "idle", modelSwitchNonce: 0 });
-  await render({ state: "idle", modelSwitchNonce: 1 });
-  expect(container.querySelector('[data-animation="idle"]')).not.toBeNull();
-  expect(container.querySelector('[role="status"]')).toBeNull();
+it("clears an active prop when work is blocked or delivered", async () => {
+  await render({ state: "working", activityKind: "Read" });
+  expect(container.querySelector('[data-action="reading"]')).not.toBeNull();
+  await render({ state: "blocked" });
+  expect(container.querySelector('[data-action]')).toBeNull();
+  expect(container.querySelector('[data-animation="confused"]')).not.toBeNull();
+  await render({ state: "success" });
+  expect(container.querySelector('[data-action]')).toBeNull();
+  expect(container.querySelector('[data-animation="happy"]')).not.toBeNull();
 });

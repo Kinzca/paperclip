@@ -2646,15 +2646,16 @@ export function TaskChatThread(props: TaskChatThreadProps) {
     const timeout = window.setTimeout(() => setRecentDelivery(false), 3000);
     return () => window.clearTimeout(timeout);
   }, [recentDelivery]);
-  const [modelSwitchNonce, setModelSwitchNonce] = useState(0);
   const setChatActive = props.companionHandoffs?.setChatActive;
   const chatActive = Boolean(liveRun || conversationSending || runnerSubmissionPending);
   useEffect(() => {
     setChatActive?.(chatActive);
   }, [setChatActive, chatActive]);
 
+  const latestCompanionActivity = [...tailEntries].reverse().find(entry => entry.kind === "tool_call" || entry.kind === "thinking");
+  const companionActivityKind = latestCompanionActivity?.kind === "tool_call" ? latestCompanionActivity.name : latestCompanionActivity?.kind;
   function renderCompanion(welcome: boolean) {
-    return <ChatAgentCompanion agent={conversationAgent} state={companionState} welcome={welcome} modelSwitchNonce={modelSwitchNonce}
+    return <ChatAgentCompanion agent={conversationAgent} state={companionState} welcome={welcome} activityKind={tailRunId === liveRun?.id ? companionActivityKind : undefined}
       startedAt={liveRun ? toMs(liveRun.startedAt ?? liveRun.createdAt) : null}
       live={props.companionHandoffs?.live} onOpenWorkbench={props.companionHandoffs?.openWorkbench} />;
   }
@@ -3324,7 +3325,6 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                       companyId={companyId}
                       assigneeAdapterOverrides={assigneeAdapterOverrides}
                       onPendingAssigneeChange={setPendingComposerAssignee}
-                      onModelSwitch={conversationMode ? () => setModelSwitchNonce(value => value + 1) : undefined}
                       issueStatus={issueStatus}
                       mobile={isMobile}
                       draftKey={draftKey}

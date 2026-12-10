@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { AgentCharacterActionOverlay } from "@/components/AgentCharacterActionOverlay";
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -7,11 +8,13 @@ import { AppearanceProvider } from "@/context/AppearanceContext";
 import { ThemeProvider } from "@/context/ThemeContext";
 import { APPEARANCE_STORAGE_KEY } from "@/lib/appearance";
 import { CLIPLAB_PREVIEW_ANIMATIONS } from "@paperclipai/shared";
+const setBreadcrumbs = vi.hoisted(() => vi.fn());
+vi.mock("@/context/BreadcrumbContext", () => ({ useBreadcrumbs: () => ({ setBreadcrumbs }) }));
 import { AppearanceSettings } from "./AppearanceSettings";
 
 vi.mock("@/components/AgentCharacter", () => ({
-  AgentCharacter: ({ size, animationOverride, appearance }: { size: number; animationOverride: string; appearance: { paletteId: string } }) =>
-    <span data-size={size} data-animation={animationOverride} data-palette={appearance.paletteId} />,
+  AgentCharacter: ({ size, animationOverride, appearance, action }: { size: number; animationOverride: string; appearance: { paletteId: string }; action?: "reading" | "typing" | "inspecting" | "coffee" }) =>
+    <span data-size={size} data-animation={animationOverride} data-palette={appearance.paletteId}><AgentCharacterActionOverlay action={action} size={size} /></span>,
 }));
 
 let host: HTMLDivElement;
@@ -94,7 +97,7 @@ it("can return from an explicit theme to the system preference", () => {
   expect(document.documentElement.classList.contains("dark")).toBe(true);
 });
 
-it("previews all 13 native animation states, palettes, and pokes", () => {
+it("previews all nine native animation states, palettes, and pokes", () => {
   render();
   const savedAppearance = localStorage.getItem(APPEARANCE_STORAGE_KEY);
   const stage = host.querySelector('[data-size="112"]')!;
@@ -112,4 +115,17 @@ it("previews all 13 native animation states, palettes, and pokes", () => {
   expect(localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBe(savedAppearance);
   act(() => [...host.querySelectorAll("button")].find(button => button.textContent === "Poke test")!.click());
   expect(stage.getAttribute("data-animation")).toBe("playful");
+});
+
+it("replaces stale chat breadcrumbs and previews four foreground actions", () => {
+  render();
+  expect(setBreadcrumbs).toHaveBeenLastCalledWith([{ label: "Settings", href: "/company/settings" }, { label: "Appearance" }]);
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Actions"] button')];
+  expect(buttons.map(button => button.textContent)).toEqual(["Reading", "Typing", "Inspecting", "Coffee break"]);
+  for (const [index, action] of ["reading", "typing", "inspecting", "coffee"].entries()) {
+    act(() => buttons[index].click());
+    expect(host.querySelector(`[data-size="112"] [data-character-action="${action}"][data-action-size="112"]`)).not.toBeNull();
+    act(() => buttons[index].click());
+    expect(host.querySelector("[data-character-action]")).toBeNull();
+  }
 });

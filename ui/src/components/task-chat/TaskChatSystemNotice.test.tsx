@@ -83,6 +83,8 @@ describe("TaskChatSystemNotice (PAP-443)", () => {
     expect(toggleButton().getAttribute("aria-expanded")).toBe("true");
     const details = container.querySelector('[data-testid="task-chat-system-notice-details"]');
     expect(details).not.toBeNull();
+    expect(details!.classList.contains("w-full")).toBe(true);
+    expect(details!.classList.contains("max-w-(--pct-85)")).toBe(false);
     expect(details!.textContent).toContain("required secret/env bindings are missing");
     expect(details!.textContent).toContain("Failure");
     expect(details!.textContent).toContain("configuration_incomplete");
@@ -164,7 +166,7 @@ describe("TaskChatSystemNotice (PAP-443)", () => {
 
     expect(toggleButton().getAttribute("aria-expanded")).toBe("false");
     expect(container.querySelector('[data-testid="task-chat-system-notice"]')?.className).toContain(
-      "items-start",
+      "w-full",
     );
     expect(toggleButton().textContent).toContain(
       "Workspace ready · fix/workspace-ready-notice",
@@ -209,7 +211,7 @@ describe("TaskChatSystemNotice (PAP-443)", () => {
       container
         .querySelector('[data-testid="task-chat-system-notice"]')
         ?.classList.contains("items-start"),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("moves Try again into the expanded notice footer", () => {
