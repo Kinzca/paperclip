@@ -1,4 +1,4 @@
-import { AgentCharacter } from "@/components/AgentCharacter";
+import { ChatAgentCompanion, resolveCompanionState, type CompanionHandoffs } from "@/components/ChatAgentCompanion";
 import type { Agent } from "@paperclipai/shared";
 import { getUiLocale } from "@/i18n/ui";
 import { uiText, useUiLocale } from "@/i18n/ui";
@@ -24,6 +24,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ReactNode,
 } from "react";
 import {
   IssueAssigneePausedNotice,
@@ -422,46 +423,15 @@ function resolvedWithoutUserFacingResponse(value: unknown): boolean {
 export type TaskChatThreadProps = ComponentProps<typeof IssueChatThread> & {
   conversationMode?: boolean;
   conversationAgent?: Agent;
+  companionHandoffs?: CompanionHandoffs;
+  conversationBlocked?: boolean;
+  renderConversationContext?: (companion: ReactNode) => ReactNode;
   creationActivity?: ActivityEvent[];
   initialHistoryPending?: boolean;
   initialHistoryError?: boolean;
   onRetryInitialHistory?: () => void;
   onOpenSkill?: (skillId: string, name: string) => void;
 };
-
-function ConversationWelcomeAvatar({ agent, activity }: { agent?: Agent; activity?: "thinking" | "working" }) {
-  const [listening, setListening] = useState(false);
-  const [greeting, setGreeting] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-
-  const label = uiText("Say hello to {{agentName}}", { agentName: agent?.name ?? uiText("your agent") });
-  return (
-    <button
-      type="button"
-      className="cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      aria-label={label}
-      title={label}
-      onPointerEnter={(event) => { if (event.pointerType === "mouse") setListening(true); }}
-      onPointerLeave={() => setListening(false)}
-      onClick={() => {
-        window.clearTimeout(timer.current);
-        setListening(false);
-        setGreeting(true);
-        timer.current = window.setTimeout(() => setGreeting(false), 1400);
-      }}
-    >
-      <AgentCharacter
-        agent={agent}
-        size={112}
-        state={activity ?? (greeting ? "success" : listening ? "listening" : "idle")}
-        trackingScope="page"
-        followCursor
-        followRotation
-      />
-    </button>
-  );
-}
 
 type PendingComposerInput =
   | {
@@ -2637,10 +2607,49 @@ export function TaskChatThread(props: TaskChatThreadProps) {
     agentMap?.get(issueAssigneeAgentId)?.adapterType === "paperclip_runner",
   );
   const [conversationSending, setConversationSending] = useState(false);
-  const conversationActivity = liveRun?.status === "running"
-    ? "working"
-    : conversationSending || liveRun?.status === "queued" ? "thinking" : undefined;
   const [runnerSubmissionPending, setRunnerSubmissionPending] = useState(false);
+  const [composerFocused, setComposerFocused] = useState(false);
+  const [recentDelivery, setRecentDelivery] = useState(false);
+  const conversationRunning = liveRun?.status === "running" && liveRun.execution?.phase !== "queued";
+  const companionState = resolveCompanionState({
+    running: conversationRunning,
+    queued: conversationSending || runnerSubmissionPending || Boolean(liveRun && !conversationRunning),
+    live: props.companionHandoffs?.live,
+    blocked: props.conversationBlocked || issueStatus === "blocked" || props.companionHandoffs?.blocked,
+    delivered: recentDelivery,
+    typing: composerFocused,
+  });
+  const companionWork = useRef<{ runId?: string; supervised: boolean } | null>(null);
+  const allHandoffsDone = props.companionHandoffs?.allDone ?? true;
+  useEffect(() => {
+    if (!conversationMode) return;
+    if (companionState === "working") {
+      companionWork.current = { runId: liveRun?.id, supervised: false };
+      setRecentDelivery(false);
+    } else if (companionState === "supervising") {
+      companionWork.current = { supervised: true };
+      setRecentDelivery(false);
+    } else if (companionState === "blocked") {
+      companionWork.current = null;
+      setRecentDelivery(false);
+    } else if (companionState !== "thinking" && allHandoffsDone && companionWork.current) {
+      const { runId, supervised } = companionWork.current;
+      const status = runId ? linkedRunMetaById.get(runId)?.status : undefined;
+      if (!supervised && (!status || status === "running" || status === "queued" || status === "scheduled_retry")) return;
+      companionWork.current = null;
+      if (supervised || status === "succeeded") setRecentDelivery(true);
+    }
+  }, [companionState, allHandoffsDone, liveRun?.id, conversationMode, linkedRunMetaById]);
+  useEffect(() => {
+    if (!recentDelivery) return;
+    const timeout = window.setTimeout(() => setRecentDelivery(false), 3000);
+    return () => window.clearTimeout(timeout);
+  }, [recentDelivery]);
+  function renderCompanion(welcome: boolean) {
+    return <ChatAgentCompanion agent={conversationAgent} state={companionState} welcome={welcome}
+      startedAt={liveRun ? toMs(liveRun.startedAt ?? liveRun.createdAt) : null}
+      live={props.companionHandoffs?.live} onOpenWorkbench={props.companionHandoffs?.openWorkbench} />;
+  }
   useEffect(() => {
     if (tailRunId) setRunnerSubmissionPending(false);
   }, [tailRunId]);
@@ -2949,6 +2958,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
   // latest viewport substantially. Wait for the initial comment window's run
   // history and plan before revealing; older runs outside that window do not
   // delay it, and the latch below keeps subsequent refreshes visible.
+  const showWelcome = conversationMode && items.length === 0 && !tailRunId;
   const historyPending = initialHistoryPending || planLoading || transcriptHistoryPending;
   const historyError =
     initialHistoryError ||
@@ -3076,7 +3086,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                     ) : null}
                     {conversationMode ? (
                       <div className="chat-welcome mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center gap-6 px-6 py-10 text-center">
-                        <ConversationWelcomeAvatar key={conversationAgent?.id} agent={conversationAgent} activity={conversationActivity} />
+                        {renderCompanion(true)}
                         <h2 className="text-2xl font-medium tracking-tight">{uiText("What would you like {{agentName}} to move forward today?", { agentName: conversationAgent?.name ?? uiText("your agent") })}</h2>
                         <p className="text-sm text-muted-foreground">{uiText("Share a goal, explore an idea, or delegate the next step.")}</p>
                       </div>
@@ -3123,14 +3133,8 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                     tail={
                       tailRunId ||
                       optimisticRunnerStartup ||
-                      (conversationAgent && conversationActivity) ||
                       bottomBlockerLinks ? (
                         <>
-                          {conversationAgent && conversationActivity && (
-                            <div className="mb-2" aria-hidden="true">
-                              <AgentCharacter agent={conversationAgent} size={40} state={conversationActivity} followCursor={false} followRotation={false} />
-                            </div>
-                          )}
                           {tailRunId || optimisticRunnerStartup ? (
                             <div data-testid="task-chat-live-transcript">
                               {paperclipRunnerTail ||
@@ -3270,8 +3274,15 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                       }}
                     />
                   ) : null}
-                  <div className="relative z-10">
+                  <div className="relative z-10"
+                    onFocusCapture={conversationMode ? event => {
+                      if (event.target instanceof HTMLElement && event.target.closest('[data-testid="task-chat-composer-input"]')) setComposerFocused(true);
+                    } : undefined}
+                    onBlurCapture={conversationMode ? event => {
+                      if (!(event.relatedTarget instanceof HTMLElement && event.relatedTarget.closest('[data-testid="task-chat-composer-input"]'))) setComposerFocused(false);
+                    } : undefined}>
                     {conversationMode && composerAccessory}
+                    {conversationMode && props.renderConversationContext?.(!showWelcome && historyRevealed ? renderCompanion(false) : null)}
                     <TaskChatComposer
                       onAdd={handleThreadAdd}
                       confirmedSubmissionIds={new Set(comments.filter((comment) =>

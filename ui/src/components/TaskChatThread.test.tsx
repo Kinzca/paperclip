@@ -153,6 +153,25 @@ function render(ui: ReactElement) {
   );
 }
 
+it("keeps explicit resets readable and displays generation-tagged system comments as notices", () => {
+  const reset = { companyId: "company", issueId: "issue", authorType: "user" as const, authorUserId: "board",
+    authorAgentId: null, body: "/new", createdAt: new Date(), updatedAt: new Date(), conversationSessionGeneration: 1,
+    presentation: null, metadata: null };
+  const notice = { ...reset, id: "system", body: "A delegated task finished.", authorType: "system" as const,
+    authorUserId: "system:chat-lifecycle", clientRequestId: "chat-completion-fallback:delivery", presentation: { kind: "system_notice" as const, tone: "success" as const,
+      title: "Task completed", detailsDefaultOpen: true } };
+  render(<TaskChatThread conversationMode onAdd={async () => {}} comments={[
+    { ...reset, id: "reset" }, notice, { ...reset, id: "empty-reset", conversationSessionGeneration: 2 },
+  ]} />);
+  expect(container.textContent?.match(/Earlier messages and files are still available\./g)).toHaveLength(1);
+  expect(container.textContent).toContain("A delegated task finished.");
+
+  render(<TaskChatThread conversationMode onAdd={async () => {}} comments={[
+    { ...notice, id: "system-first" }, { ...notice, id: "system-second" },
+  ]} />);
+  expect(container.textContent).not.toContain("Earlier messages and files are still available.");
+});
+
 describe.each(["legacy", "native"] as const)("historical %s system status", (runtimeMode) => {
   const run = (id: string, status: string, minute: number) => ({
     runId: id, status, runtimeMode, agentId: "agent", agentName: "Assistant",
@@ -184,7 +203,7 @@ describe.each(["legacy", "native"] as const)("historical %s system status", (run
         { ...comment("notice", "The previous execution needs to be checked.", "failed"), authorType: "system" as const,
           presentation: { kind: "system_notice" as const, tone: "warning" as const, title: "Recovery pending", detailsDefaultOpen: true } },
         { ...comment("human", "Please keep this message."), authorType: "user" as const, authorAgentId: null, authorUserId: "board" },
-        { ...comment("session", "/new"), conversationSessionGeneration: 1 },
+        { ...comment("session", "/new"), authorType: "user" as const, authorAgentId: null, authorUserId: "board", conversationSessionGeneration: 1 },
       ],
       linkedRuns: [run("failed", "failed", 0), run("stopped", "cancelled", 1),
         { ...run("wait", "cancelled", 2), startedAt: null, errorCode: "execution_reconciliation_required" },

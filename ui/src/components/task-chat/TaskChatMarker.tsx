@@ -154,7 +154,7 @@ export function TaskChatMarker({
     <div
       className="tc-enter-marker flex items-center gap-2 py-1 text-xs text-muted-foreground"
       role={streamlined ? "separator" : undefined}
-      aria-label={streamlined ? item.label : undefined}
+      aria-label={streamlined ? uiText(item.label) : undefined}
     >
       <span
         className={cn(
@@ -171,9 +171,9 @@ export function TaskChatMarker({
         )}
       >
         <Icon className="h-3.5 w-3.5" />
-        <span className="font-medium">{item.label}</span>
+        <span className="font-medium">{item.variant === "session_start" ? uiText(item.label) : item.label}</span>
         {item.detail ? (
-          <span className="text-muted-foreground">· {item.detail}</span>
+          <span className="text-muted-foreground">· {item.variant === "session_start" ? uiText(item.detail) : item.detail}</span>
         ) : null}
         {onTryAgain ? (
           <Button

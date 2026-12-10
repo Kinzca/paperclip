@@ -1,3 +1,4 @@
+import { ChatHandoffStrip, handoffIsBlocked, handoffLiveCount } from "@/components/ChatHandoffStrip";
 import { TaskSidePanel } from "@/components/task-side-panel";
 import { Folder, MessageSquareQuote, X } from "lucide-react";
 import { ChatHandoffTracker } from "@/components/ChatHandoffTracker";
@@ -204,7 +205,7 @@ function AgentChatWorkspace({ agentRef, chatId, draft, companyId: selectedCompan
         <p className="p-4 text-sm text-muted-foreground">{uiText("Send your first message and delegate work to track tasks and worktrees here.")}</p>
       )}
     >
-      {controls => (
+      {(controls, tracker) => (
         <>
           <div className="chat-conversation-header flex h-14 shrink-0 items-center gap-2 px-4">
             {chat.data && messageChatId === chat.data.id && <div className="flex min-w-0 items-center gap-2">
@@ -226,6 +227,8 @@ function AgentChatWorkspace({ agentRef, chatId, draft, companyId: selectedCompan
             {titleError && <p role="alert" className="text-sm text-destructive">{titleError}</p>}
             {controls}
           </div>
+          {tracker && <ChatHandoffStrip handoffs={tracker.tasks} archivableIds={tracker.archivableIds}
+            accepting={tracker.accepting} error={tracker.error} onAccept={tracker.acceptAll} onOpen={tracker.openWorkbench} />}
           <div
             className="chat-conversation-body relative min-h-0 flex-1"
             onDragEnterCapture={event => {
@@ -255,6 +258,12 @@ function AgentChatWorkspace({ agentRef, chatId, draft, companyId: selectedCompan
               conversation={{
                 agent, issue: chat.data ?? null, ensureIssue, onMessagePresenceChange,
                 prepareMessage, onMessageSent,
+                companionHandoffs: tracker ? {
+                  live: tracker.tasks.reduce((count, task) => count + handoffLiveCount(task), 0),
+                  blocked: tracker.tasks.some(handoffIsBlocked),
+                  allDone: tracker.tasks.every(task => task.status === "done"),
+                  openWorkbench: tracker.openWorkbench,
+                } : undefined,
                 composerReferences: quotedThreads.length > 0 && (
                   <div className="mx-4 flex flex-wrap gap-2 pb-2">
                     {quotedThreads.map(ref => (

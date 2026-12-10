@@ -14,6 +14,7 @@ import { buildLowTrustSourceTrust } from "../services/source-trust.js";
 import { documentService } from "../services/documents.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { chatCompletionDeliveryService, isCompletedOnboardingHandoffWake, prepareChatCompletionTurn, recordChatCompletion, recordChatHandoff, listChatHandoffs, recordChatEscalation } from "../services/chat-completion-delivery.js";
+import { undeliveredConversationComments } from "../services/agent-conversations.js";
 import { heartbeatService, shouldQueueFollowupForRunningIssueWake } from "../services/heartbeat.js";
 
 const support = await getEmbeddedPostgresTestSupport();
@@ -25,7 +26,7 @@ const support = await getEmbeddedPostgresTestSupport();
     await instanceSettingsService(db).updateExperimental({ enableAgentChat: true });
   }, 30_000);
   afterAll(async () => { await temporary?.cleanup(); });
-  beforeEach(async () => { await db.update(deliveries).set({ status: "exhausted" }); });
+  beforeEach(async () => { await db.update(deliveries).set({ status: "superseded" }); });
   async function seed() {
     const companyId = randomUUID(), agentId = randomUUID(), sourceId = randomUUID(), runId = randomUUID();
     await db.insert(companies).values({ id: companyId, name: "Completion", issuePrefix: companyId.slice(0, 8) });
@@ -332,7 +333,38 @@ const support = await getEmbeddedPostgresTestSupport();
     f.wakeup.mockResolvedValue(null as never);
     for (let i = 0; i < 6; i++) { await f.due(); await f.service.deliver(delivery.id); }
     expect(f.wakeup).toHaveBeenCalledTimes(5);
-    expect(await f.rows()).toMatchObject([{ status: "exhausted", attempts: 5 }]);
+    expect(await f.rows()).toMatchObject([{ status: "delivered", attempts: 5, error: null }]);
+  });
+  it("publishes one structured fallback after the last silent run, using the Execute task report", async () => {
+    const f = await seed();
+    const [child] = await db.insert(issues).values({ companyId: f.companyId, parentId: f.task.id,
+      title: "Execute task", status: "done", assigneeAgentId: f.agentId, completedAt: new Date() }).returning();
+    await db.insert(issueComments).values({ companyId: f.companyId, issueId: child.id, authorType: "agent",
+      authorAgentId: f.agentId, body: "Published the requested report." });
+    await f.finish();
+    const run = await f.run();
+    await db.update(heartbeatRuns).set({ status: "succeeded" }).where(eq(heartbeatRuns.id, run.id));
+    const [delivery] = await f.rows();
+    await db.update(deliveries).set({ attempts: 4 }).where(eq(deliveries.id, delivery.id));
+    await f.due();
+    await Promise.all([f.service.deliver(delivery.id), f.service.deliver(delivery.id)]);
+    // A replay after a crash or a legacy exhausted row reuses the stored card.
+    await db.update(deliveries).set({ status: "exhausted", responseCommentId: null }).where(eq(deliveries.id, delivery.id));
+    await f.due();
+    await f.service.sweepPending({ companyId: f.companyId, taskId: f.task.id });
+    const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, f.sourceId));
+    expect(comments).toMatchObject([{ authorType: "system", clientRequestId: `chat-completion-fallback:${delivery.id}`,
+      presentation: { kind: "system_notice", detailsDefaultOpen: true } }]);
+    expect(comments[0].body).toContain(`(/issues/${f.task.id})`);
+    expect(comments[0].body).toContain(f.task.title);
+    expect(comments[0].body).toContain("**Status:** Done");
+    expect(comments[0].body).toContain("**Assignee:** Lead");
+    expect(comments[0].body).toContain("**Completed:**");
+    expect(comments[0].body).toContain("**Subtasks completed:** 1/1");
+    expect(comments[0].body).toContain("> Published the requested report.");
+    expect(await f.rows()).toMatchObject([{ status: "delivered", attempts: 5, responseCommentId: comments[0].id, error: null }]);
+    expect(f.wakeup).toHaveBeenCalledTimes(1);
+    expect(await undeliveredConversationComments(db, f.companyId, f.sourceId)).toEqual([]);
   });
   it("scopes the post-commit fast path to its task and company", async () => {
     const a = await seed(), b = await seed(); await a.finish(); await b.finish();

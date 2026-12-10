@@ -1,3 +1,4 @@
+import type { CompanionHandoffs } from "@/components/ChatAgentCompanion";
 import { isExecutiveProxyActive } from "@paperclipai/shared";
 import { isUuidLike } from "@paperclipai/shared";
 import { InboxArchiveButton } from "@/components/IssueRow";
@@ -1251,6 +1252,9 @@ type IssueDetailChatTabProps = {
   composerRef: Ref<IssueChatComposerHandle>;
   /** Optional node rendered inline directly above the reply composer (e.g. the monitor strip). */
   composerAccessory?: ReactNode;
+  companionHandoffs?: CompanionHandoffs;
+  conversationBlocked?: boolean;
+  renderConversationContext?: (companion: ReactNode) => ReactNode;
   /**
    * Issue header (title row, badges, plugin toolbars) that the chat-style
    * thread renders inside its scroll viewport so it scrolls away with the
@@ -1397,6 +1401,9 @@ const IssueDetailChatTab = memo(function IssueDetailChatTab({
   onWorkModeChange,
   composerRef,
   composerAccessory,
+  companionHandoffs,
+  conversationBlocked,
+  renderConversationContext,
   threadHeader,
   issueBrief,
   footer,
@@ -2469,6 +2476,9 @@ const IssueDetailChatTab = memo(function IssueDetailChatTab({
             }}
             composerRef={composerRef}
             composerAccessory={composerAccessory}
+            companionHandoffs={companionHandoffs}
+            conversationBlocked={conversationBlocked}
+            renderConversationContext={renderConversationContext}
             threadHeader={
               !classicTaskInterfaceEnabled &&
               (threadHeader || loadOlderButton) ? (
@@ -2983,6 +2993,7 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
   prepareMessage?: (body: string) => Promise<string>;
   onMessageSent?: () => Promise<void>;
   composerReferences?: ReactNode;
+  companionHandoffs?: CompanionHandoffs;
   onMessagePresenceChange?: (hasMessages: boolean) => void;
 } }) {
   useUiLocale();
@@ -8096,18 +8107,19 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
                   onLoadOlderComments={loadOlderComments}
                   onRefreshLatestComments={refetchLatestComments}
                   composerRef={commentComposerRef}
+                  companionHandoffs={conversation?.companionHandoffs}
+                  conversationBlocked={Boolean(issue.executionBlocker)}
+                  renderConversationContext={conversationAgent ? companion => (
+                    <div className="chat-composer-context flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                      {companion}
+                      <span className="min-w-0 flex-1 truncate">
+                        <span className="font-medium text-foreground">{conversationAgent.name}</span> · {currentCompany?.name}
+                      </span>
+                      <span className="shrink-0">{uiText(issue.proxyAttention ? "Proxy handling" : isActiveProxyAgent ? "Executive proxy" : "Direct chat")}</span>
+                    </div>
+                  ) : undefined}
                   composerAccessory={
-                    conversation ? (
-                      <>
-                        {conversation.composerReferences}
-                        <div className="chat-composer-context flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                          <span className="min-w-0 flex-1 truncate">
-                            <span className="font-medium text-foreground">{conversation.agent.name}</span> · {currentCompany?.name}
-                          </span>
-                          <span className="shrink-0">{uiText(issue.proxyAttention ? "Proxy handling" : isActiveProxyAgent ? "Executive proxy" : "Direct chat")}</span>
-                        </div>
-                      </>
-                    ) : hasVisibleMonitorSurface(issue) ? (
+                    conversation ? conversation.composerReferences : hasVisibleMonitorSurface(issue) ? (
                       <IssueMonitorComposerStrip
                         issue={issue}
                         workProducts={workProducts}

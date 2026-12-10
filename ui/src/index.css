@@ -3758,3 +3758,163 @@ span.paperclip-mention-chip[data-mention-kind="external-object"] {
   border-radius: var(--appearance-cap-radius) var(--appearance-cap-radius) 0 0;
   background: var(--surface-context-cap);
 }
+
+.chat-handoff-state,
+.chat-companion {
+  color: var(--muted-foreground);
+}
+
+.chat-handoff-state[data-state="live"],
+.chat-companion:is([data-state="working"], [data-state="thinking"], [data-state="supervising"]) {
+  color: var(--status-task-icon-in_progress);
+}
+
+.chat-handoff-state[data-state="done"],
+.chat-companion[data-state="success"] {
+  color: var(--status-task-icon-done);
+}
+
+.chat-handoff-state[data-state="blocked"],
+.chat-companion[data-state="blocked"] {
+  color: var(--status-task-icon-todo);
+}
+
+.chat-handoff-progress {
+  background: var(--status-task-icon-done);
+  transition: transform var(--motion-duration-slow) var(--motion-ease-out);
+}
+
+.chat-companion-speech {
+  position: absolute;
+  z-index: 1;
+  inset-inline-start: 0;
+  bottom: calc(100% + var(--spacing) * 2);
+  max-inline-size: calc(var(--spacing) * 56);
+  inline-size: max-content;
+  pointer-events: none;
+}
+
+.chat-companion[data-welcome] .chat-companion-speech {
+  inset-inline-start: 50%;
+  translate: -50% 0;
+}
+
+.chat-companion-status {
+  max-inline-size: calc(var(--spacing) * 32);
+}
+
+.chat-companion-ring,
+.chat-companion-reaction {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.chat-companion-face {
+  display: inline-flex;
+  position: relative;
+}
+
+.chat-companion:is([data-state="working"], [data-state="thinking"], [data-state="supervising"], [data-state="blocked"]) .chat-companion-ring {
+  box-shadow: 0 0 0 calc(var(--spacing) / 2) color-mix(in srgb, currentColor 50%, transparent);
+}
+
+.chat-companion[data-state="working"] .chat-companion-ring::before,
+.chat-companion[data-state="working"] .chat-companion-ring::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 50%;
+  inset-block-start: 0;
+  inline-size: var(--spacing);
+  block-size: var(--spacing);
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 calc(var(--spacing) * 2) currentColor;
+}
+
+.chat-companion[data-state="working"] .chat-companion-ring::after {
+  inset-block: auto 0;
+}
+
+.chat-companion-badge {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: 0;
+  border-radius: 9999px;
+  padding-inline: var(--spacing);
+  background: var(--background);
+  color: inherit;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  font-weight: var(--font-weight-semibold);
+}
+
+.chat-companion-reaction {
+  border: 1px solid currentColor;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-companion[data-state="working"] .chat-companion-ring {
+    animation: chat-companion-orbit 2.5s linear infinite;
+  }
+  .chat-companion:is([data-state="thinking"], [data-state="blocked"]) .chat-companion-ring {
+    animation: chat-companion-breathe 2s ease-in-out infinite;
+  }
+  .chat-companion[data-state="supervising"] .chat-companion-ring {
+    animation: chat-companion-radar 1.8s ease-out infinite;
+  }
+  .chat-companion[data-state="thinking"] .chat-companion-badge {
+    animation: chat-companion-hop 1.5s ease-in-out infinite;
+  }
+  .chat-companion[data-state="blocked"] .chat-companion-face {
+    animation: chat-companion-wiggle 2.2s ease-in-out infinite;
+  }
+  .chat-companion[data-state="success"] :is(.chat-companion-face, .chat-companion-badge) {
+    animation: chat-companion-hop 600ms ease-out 2;
+  }
+  .chat-companion[data-state="listening"] .chat-companion-face {
+    transform: rotate(-6deg) scale(1.04);
+    transition: transform 200ms ease-out;
+  }
+  .chat-companion[data-state="idle"] .chat-companion-face {
+    animation: chat-companion-breathe 3s ease-in-out infinite;
+  }
+  .chat-companion[data-state] .chat-companion-face[data-reaction="poke"] {
+    animation: chat-companion-hop 480ms ease-out;
+  }
+  .chat-companion[data-state] .chat-companion-face[data-reaction="dizzy"] {
+    animation: chat-companion-orbit 550ms ease-in-out;
+  }
+  .chat-companion-reaction {
+    animation: chat-companion-radar 450ms ease-out both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-handoff-progress { transition: none; }
+  .chat-companion-reaction { display: none; }
+}
+
+@keyframes chat-companion-orbit {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes chat-companion-breathe {
+  50% { opacity: .78; transform: scale(1.06); }
+}
+
+@keyframes chat-companion-radar {
+  from { opacity: .9; transform: scale(1); }
+  to { opacity: 0; transform: scale(1.3); }
+}
+
+@keyframes chat-companion-hop {
+  45% { transform: translateY(calc(var(--spacing) * -1.5)) scale(1.08); }
+}
+
+@keyframes chat-companion-wiggle {
+  15% { transform: rotate(-6deg); }
+  30% { transform: rotate(6deg); }
+  45% { transform: rotate(0); }
+}

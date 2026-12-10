@@ -1547,8 +1547,9 @@ describe("IssueDetail", () => {
         root.render(<QueryClientProvider client={queryClient}><TaskDetailSurface conversation={{ agent, issue, ensureIssue: async () => issue }} /></QueryClientProvider>);
       });
       await waitForAssertion(() => {
-        const accessory = mockIssueChatThreadRender.mock.calls.at(-1)?.[0]?.composerAccessory;
-        expect(renderToStaticMarkup(accessory)).toContain(label);
+        const props = mockIssueChatThreadRender.mock.calls.at(-1)?.[0];
+        const context = props?.renderConversationContext?.(null);
+        expect(renderToStaticMarkup(context)).toContain(label);
       });
     } finally {
       await act(async () => { await setUiLocale("en"); });

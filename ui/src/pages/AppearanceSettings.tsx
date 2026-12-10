@@ -1,3 +1,4 @@
+import { ToggleSwitch } from "@/components/ui/toggle-switch";
 import { Check } from "lucide-react";
 import { SelectField } from "@/components/ui/select-field";
 import { useAppearance } from "@/context/AppearanceContext";
@@ -66,6 +67,11 @@ export function AppearanceSettings() {
             {Object.entries(APPEARANCE_OPTIONS.density).map(([value, label]) => <option key={value} value={value}>{uiText(label)}</option>)}
           </SelectField>
         </label>
+        <div className="flex items-center gap-2 text-sm font-medium">
+          <ToggleSwitch aria-label={uiText("Companion Easter eggs")} checked={preferences.companionEasterEggs}
+            onCheckedChange={companionEasterEggs => updateAppearance({ companionEasterEggs })} />
+          {uiText("Companion Easter eggs")}
+        </div>
       </section>
     </div>
   );

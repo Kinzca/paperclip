@@ -76,6 +76,12 @@ export function TaskChatSystemNotice({
     item.presentation.title?.trim().toLowerCase().startsWith("workspace ready") === true &&
     sections.some((section) => section.title?.trim().toLowerCase() === "workspace");
   const showBody = !isStructuredWorkspaceReadyNotice;
+  const displayTitle = item.completionFallback ? uiText(title) : title;
+  const body = item.completionFallback ? item.text
+    .replace(/^\[Open task\]/m, () => `[${uiText("Open task")}]`)
+    .replace(/^- \*\*Status:\*\* (Done|Cancelled)$/m, (_line, status: string) => `- **${uiText("Status")}:** ${uiText(status)}`)
+    .replace(/^- \*\*(Assignee|Completed|Cancelled at|Git branch|Subtasks completed):\*\*/gm, (_label, label: string) => `- **${uiText(label)}:**`)
+    : item.text;
   const ToneIcon = TONE_ICON[tone];
   const relative = item.createdAtIso ? timeAgo(item.createdAtIso) : undefined;
   const showTryAgain =
@@ -101,7 +107,7 @@ export function TaskChatSystemNotice({
       data-testid="task-chat-system-notice"
       data-tone={streamlined ? tone : undefined}
       role={streamlined ? "group" : undefined}
-      aria-label={streamlined ? uiText("System update: {{value0}}", { value0: title }) : undefined}
+      aria-label={streamlined ? uiText("System update: {{value0}}", { value0: displayTitle }) : undefined}
     >
       <div className="flex max-w-(--pct-85) items-center gap-1.5">
         <button
@@ -116,7 +122,7 @@ export function TaskChatSystemNotice({
           )}
         >
           <ToneIcon className={cn("h-3.5 w-3.5 shrink-0", TONE_ICON_CLASS[tone])} aria-hidden />
-          <span className="truncate font-medium">{title}</span>
+          <span className="truncate font-medium">{displayTitle}</span>
           {detail ? <span className="hidden truncate sm:inline">· {detail}</span> : null}
           {relative ? <span className="shrink-0 text-muted-foreground/70">· {relative}</span> : null}
           <ChevronDown
@@ -146,7 +152,7 @@ export function TaskChatSystemNotice({
           {showBody ? (
             <div className="px-3 py-2.5 text-foreground/90">
               <MarkdownBody softBreaks linkIssueReferences>
-                {item.text}
+                {body}
               </MarkdownBody>
             </div>
           ) : null}

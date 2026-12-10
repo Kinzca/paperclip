@@ -22,6 +22,7 @@ export type AppearancePreferences = {
   preset: keyof typeof APPEARANCE_PRESETS;
   radiusScale: keyof typeof APPEARANCE_OPTIONS.radiusScale;
   density: keyof typeof APPEARANCE_OPTIONS.density;
+  companionEasterEggs: boolean;
 };
 
 export const APPEARANCE_STORAGE_KEY = "paperclip.appearance";
@@ -29,6 +30,7 @@ export const DEFAULT_APPEARANCE: AppearancePreferences = {
   preset: "classic-studio",
   radiusScale: "rounded",
   density: "comfortable",
+  companionEasterEggs: true,
 };
 
 function readOption<T extends string>(options: Record<T, unknown>, value: unknown, fallback: T): T {
@@ -42,6 +44,7 @@ export function readAppearance(): AppearancePreferences {
       preset: readOption(APPEARANCE_PRESETS, saved?.preset, DEFAULT_APPEARANCE.preset),
       radiusScale: readOption(APPEARANCE_OPTIONS.radiusScale, saved?.radiusScale, DEFAULT_APPEARANCE.radiusScale),
       density: readOption(APPEARANCE_OPTIONS.density, saved?.density, DEFAULT_APPEARANCE.density),
+      companionEasterEggs: typeof saved?.companionEasterEggs === "boolean" ? saved.companionEasterEggs : DEFAULT_APPEARANCE.companionEasterEggs,
     };
   } catch {
     return DEFAULT_APPEARANCE;

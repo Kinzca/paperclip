@@ -70,14 +70,18 @@ export function commentsToTaskChatItems(
   ctx: TaskChatAdapterContext = {},
 ): TaskChatItem[] {
   const items: TaskChatItem[] = [];
+  let hasSessionBoundary = false;
   for (const comment of comments) {
     if (comment.deletedAt) continue;
-    if (comment.conversationSessionGeneration != null) {
+    const kind = authorKind(comment);
+    if (comment.conversationSessionGeneration != null && kind !== "system" && comment.authorUserId && !comment.authorAgentId && comment.body.trim() === "/new") {
+      if (hasSessionBoundary) continue;
+      hasSessionBoundary = true;
       items.push({ id: comment.id, kind: "marker", variant: "session_start", label: "New session",
         detail: "Earlier messages and files are still available.", createdAtIso: new Date(comment.createdAt).toISOString() });
       continue;
     }
-    const kind = authorKind(comment);
+    if (kind !== "system") hasSessionBoundary = false;
     let authorName: string | undefined;
     let agentIcon: string | null | undefined;
     let onBehalfOfUserName: string | undefined;
@@ -148,6 +152,8 @@ export function commentsToTaskChatItems(
       onBehalfOfUserName,
       // System notices carry their structured hints through to the render
       // layer (PAP-443); other authors keep the item lean.
+      completionFallback: kind === "system" && comment.authorUserId === "system:chat-lifecycle" &&
+        comment.clientRequestId?.startsWith("chat-completion-fallback:"),
       presentation: kind === "system" ? comment.presentation ?? null : undefined,
       metadata: kind === "system" ? comment.metadata ?? null : undefined,
       runAgentId: kind === "system" ? comment.runAgentId ?? null : undefined,

@@ -484,6 +484,7 @@ export async function undeliveredConversationComments(
         eq(issueComments.issueId, issueId),
         isNull(issueComments.deletedAt),
         sql`${issueComments.clientRequestId} is not null`,
+        sql`${issueComments.authorType} is distinct from 'system'`,
         sql`not exists (select 1 from ${agentWakeupRequests} where ${agentWakeupRequests.companyId} = ${companyId}
       and ${agentWakeupRequests.idempotencyKey} = 'conversation-comment:' || ${issueComments.id}::text)`,
       ),

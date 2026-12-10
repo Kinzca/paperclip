@@ -7,8 +7,8 @@ import type { createCharacter } from "@paperclipai/shared/cliplab/runtime";
 
 type Player = ReturnType<typeof createCharacter>;
 export interface AgentCharacterProps extends Omit<AgentAvatarProps, "pose" | "size"> {
-  size?: AgentAvatarProps["size"] | 112;
-  state?: CharacterState;
+  size?: AgentAvatarProps["size"] | 44 | 112;
+  state?: CharacterState | "error";
   motion?: "auto" | "still";
   trackingRegion?: RefObject<HTMLElement | null>;
   trackingScope?: "region" | "page";
@@ -16,6 +16,7 @@ export interface AgentCharacterProps extends Omit<AgentAvatarProps, "pose" | "si
   followRotation?: boolean;
 }
 export function AgentCharacter({ agent, appearance, size = 256, state = "idle", muted = false, motion = "auto", trackingRegion, trackingScope = "region", followCursor = true, followRotation = true, className, label, name }: AgentCharacterProps) {
+  const pose = state === "error" ? "confused" : state;
   const identity = useMemo(() => resolveAgentAppearance(appearance ?? agent?.appearance, agent?.id), [appearance, agent?.appearance, agent?.id]);
   const root = useRef<HTMLSpanElement>(null), host = useRef<HTMLSpanElement>(null), player = useRef<Player | null>(null);
   const slotId = useRef(Symbol("agent-character"));
@@ -42,7 +43,7 @@ export function AgentCharacter({ agent, appearance, size = 256, state = "idle", 
     void Promise.all([import("@paperclipai/shared/cliplab/runtime"), import("@paperclipai/shared/cliplab/definition")]).then(([runtime, library]) => {
       if (disposed || !host.current) return;
       player.current = runtime.createCharacter(host.current, library.characterDefinition(identity, muted), {
-        animation: library.animationId(state), trackingRegion: trackingRegion?.current ?? root.current ?? undefined,
+        animation: library.animationId(pose), trackingRegion: trackingRegion?.current ?? root.current ?? undefined,
         followCursor, followRotation, trackingScope, displaySize: size, onError: () => setFailed(true),
       });
       setReady(true);
@@ -53,12 +54,12 @@ export function AgentCharacter({ agent, appearance, size = 256, state = "idle", 
     if (!player.current) return;
     void import("@paperclipai/shared/cliplab/definition").then(library => {
       player.current?.setDefinition(library.characterDefinition(identity, muted));
-      player.current?.setAnimation(library.animationId(state));
+      player.current?.setAnimation(library.animationId(pose));
     });
-  }, [identity, muted, state, ready]);
+  }, [identity, muted, pose, ready]);
   return <span ref={root} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}
-    className={cn("relative inline-block shrink-0", size === 112 ? "size-28" : avatarSizeClasses[size], className)}>
-    <AgentAvatar agent={agent} appearance={identity} size={size === 512 ? 512 : 256} name={name} pose={state} muted={muted} className={cn("size-full", ready && !identity.customAvatarAssetId && "invisible")} />
+    className={cn("relative inline-block shrink-0", size === 112 ? "size-28" : size === 44 ? "size-11" : avatarSizeClasses[size], className)}>
+    <AgentAvatar agent={agent} appearance={identity} size={size === 512 ? 512 : 256} name={name} pose={pose} muted={muted} className={cn("size-full", ready && !identity.customAvatarAssetId && "invisible")} />
     <span ref={host} className="absolute inset-0" />
   </span>;
 }
