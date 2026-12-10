@@ -551,3 +551,20 @@ describe("directed responder retry boundaries", () => {
       .toMatchObject({ allowed: false, errorCode: "issue_cancelled" });
   });
 });
+
+
+describe("executive proxy queued authorization", () => {
+  it("allows active proxy triage while the employee still owns a blocked issue", () => {
+    expect(decideQueuedRunStaleness({ ...baseStalenessFacts(), issueAssigneeAgentId: "employee",
+      issueStatus: "blocked", executiveProxyAuthorized: true }, NOW)).toEqual({ stale: false });
+  });
+  it("cancels revoked proxy authority", () => {
+    expect(decideQueuedRunStaleness({ ...baseStalenessFacts(), executiveProxyAuthorized: false }, NOW))
+      .toMatchObject({ stale: true, errorCode: "issue_assignee_changed" });
+  });
+  it.each(["done", "cancelled"])("cancels proxy triage on %s even with a wake comment", issueStatus => {
+    expect(decideQueuedRunStaleness({ ...baseStalenessFacts(), issueStatus,
+      executiveProxyAuthorized: true, wakeCommentIdPresent: true }, NOW))
+      .toMatchObject({ stale: true, errorCode: "issue_terminal_status" });
+  });
+});

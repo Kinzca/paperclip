@@ -1030,6 +1030,27 @@ describeEmbeddedPostgres("run-dispatch postgres adapter", () => {
       15_000,
     );
   });
+  it.each(["active", "resolved", "escalated", "other_owner", "not_proxy", "closed"])(
+    "revalidates executive proxy queued authority: %s", async state => {
+      const { companyId, agentId: proxyId } = await seedCompanyAndAgent();
+      const employeeId = randomUUID(), issueId = randomUUID();
+      await seedAgent({ id: employeeId, companyId, name: "Employee" });
+      await seedIssue({ companyId, issueId, status: state === "closed" ? "done" : "blocked", assigneeAgentId: employeeId });
+      const [action] = await db.insert(issueRecoveryActions).values({ companyId, sourceIssueId: issueId,
+        kind: "issue_graph_liveness", cause: "blocked", fingerprint: randomUUID(),
+        ownerType: state === "escalated" ? "board" : "agent",
+        ownerAgentId: state === "escalated" ? null : state === "other_owner" ? employeeId : proxyId,
+        status: state === "resolved" ? "resolved" : state === "escalated" ? "escalated" : "active",
+        evidence: { executiveProxy: state !== "not_proxy" }, nextAction: "Diagnose blocked task" }).returning();
+      const runId = await seedRun({ companyId, agentId: proxyId,
+        contextSnapshot: { issueId, wakeReason: "executive_proxy_recovery", recoveryActionId: action!.id, executiveProxy: true } });
+      const outcome = await createPostgresRunDispatchAdapter(db).cancelStaleQueuedRun({ companyId, runId,
+        expectedStatus: "queued", now: new Date() });
+      expect(outcome).toMatchObject(state === "active" ? { outcome: "not_stale" }
+        : { outcome: "cancelled", errorCode: state === "closed" ? "issue_terminal_status" : "issue_assignee_changed" });
+    },
+  );
+
   it.each(["active", "resolved"])("blocks a generic retry after %s no-replay disposition", async status => {
     const { companyId, agentId } = await seedCompanyAndAgent();
     const issueId = randomUUID(), runId = randomUUID();

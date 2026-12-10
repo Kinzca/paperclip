@@ -134,6 +134,8 @@ export type StalenessDecision =
     };
 
 export type QueuedRunFacts = {
+  /** Undefined for ordinary wakes; proxy authority is rechecked from the active action. */
+  executiveProxyAuthorized?: boolean;
   /** Undefined for ordinary work; pending responder wakes must be revalidated from current storage. */
   verifiedPendingInteraction?: boolean;
   pendingResponse?: "interaction" | "approval" | null;
@@ -523,6 +525,17 @@ export function decideQueuedRunStaleness(
     };
   }
 
+  if (facts.executiveProxyAuthorized === false) {
+    return { stale: true, errorCode: "issue_assignee_changed",
+      reason: "Cancelled because executive proxy recovery is no longer active or owned by this agent",
+      details: { issueId: facts.issueId } };
+  }
+  if (facts.executiveProxyAuthorized === true && ["done", "cancelled"].includes(facts.issueStatus ?? "")) {
+    return { stale: true, errorCode: "issue_terminal_status",
+      reason: "Cancelled because executive proxy task is closed",
+      details: { issueId: facts.issueId, currentStatus: facts.issueStatus } };
+  }
+
   if (facts.verifiedPendingInteraction === false) {
     return { stale: true, errorCode: "issue_interaction_unavailable",
       reason: "Cancelled because the pending interaction is no longer addressed or permitted",
@@ -552,6 +565,7 @@ export function decideQueuedRunStaleness(
       runAgentId: facts.runAgentId,
       issueAssigneeAgentId: facts.issueAssigneeAgentId,
       isNonAssigneeWorkspaceBusyRetry: false,
+      isAuthorizedSourceScopedRecovery: facts.executiveProxyAuthorized,
     });
     if (earlyOwnership === "reassigned") {
       return {
@@ -598,7 +612,7 @@ export function decideQueuedRunStaleness(
       facts.reviewParticipant.isInReview &&
       facts.reviewParticipant.participantIsAgent &&
       facts.reviewParticipant.participantAgentId === facts.runAgentId,
-    isAuthorizedSourceScopedRecovery: facts.isAuthorizedSourceScopedRecovery,
+    isAuthorizedSourceScopedRecovery: facts.isAuthorizedSourceScopedRecovery || facts.executiveProxyAuthorized,
   });
   if (ownership === "reassigned") {
     return {

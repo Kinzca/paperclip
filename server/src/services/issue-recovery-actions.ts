@@ -622,6 +622,10 @@ export function issueRecoveryActionService(db: Db) {
       && current.evidence.sourceEventId !== input.eventId) return current;
     if (input.event === "closed" || input.event === "succeeded") {
       if (current?.evidence?.executiveProxy === true && (input.event === "closed" || current.returnOwnerAgentId === input.agentId)) {
+        if (input.event === "succeeded") {
+          const [issue] = await db.select().from(issues).where(and(eq(issues.id, input.issueId), eq(issues.companyId, input.companyId)));
+          if (issue?.status === "blocked") return current;
+        }
         return resolveActiveForIssue({ companyId: input.companyId, sourceIssueId: input.issueId, actionId: current.id,
           status: "resolved", outcome: "restored", resolutionNote: "Original employee succeeded or task closed" });
       }
@@ -725,7 +729,7 @@ function proxyWake(action: IssueRecoveryAction): WakeupOptions {
   return { source: "automation", triggerDetail: "system", reason: "executive_proxy_recovery",
     idempotencyKey: `executive-proxy:${action.id}:${action.attemptCount}`,
     payload: { issueId: action.sourceIssueId, recoveryActionId: action.id }, requestedByActorType: "system",
-    contextSnapshot: { issueId: action.sourceIssueId, recoveryActionId: action.id, executiveProxy: true,
+    contextSnapshot: { issueId: action.sourceIssueId, recoveryActionId: action.id, executiveProxyActionId: action.id, executiveProxy: true,
       recoveryIntent: "diagnose", sourceAgentId: action.returnOwnerAgentId, allowDeliverableWork: false } };
 }
 

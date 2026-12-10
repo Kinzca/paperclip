@@ -5,8 +5,8 @@ import { resolveArchivedChatCleanupSelection } from "@paperclipai/shared";
 import { buildArchiveCleanupPlan } from "./archive-cleanup-files.js";
 import { archiveCleanupJobs } from "@paperclipai/db";
 import { notifyChatPublicationWork } from "./chat-work-notifications.js";
-import { prepareWorkflowAdmission, persistWorkflowAdmission } from "./workflows/admission.js";
-import { workflowRuns, workflowNodeAttempts } from "@paperclipai/db";
+import { prepareWorkflowAdmission, persistWorkflowAdmission, WORKFLOW_QUEUE } from "./workflows/admission.js";
+import { workflowRuns, workflowNodeAttempts, signalDatabaseWork } from "@paperclipai/db";
 import type { WorkflowPolicy } from "@paperclipai/shared";
 import { recordChatHandoff, recordChatCompletion, existingChatCompletionReply, acknowledgeChatCompletionReply } from "./chat-completion-delivery.js";
 import { mirrorSlackBoardComment, slackBoardReplyBindings } from "./slack-board-messages.js";
@@ -11967,6 +11967,16 @@ export function issueService(db: Db) {
               issueId: updated.id, agentId: updated.assigneeAgentId,
               event: updated.status === "blocked" ? "blocked" : "closed", eventId: `${updated.id}:${updated.statusVersion}`, occurredAt: updated.updatedAt });
           }
+        }
+        if (updated.status === "done" && receiptExisting.status !== "done") {
+          // Wake dependent roots transactionally, including completions made by the engine.
+          // Reconcile checks all blockers and native workspace finalization before starting.
+          await signalDatabaseWork(tx, WORKFLOW_QUEUE);
+          await tx.update(workflowRuns).set({ needsReconcile: true })
+            .where(and(eq(workflowRuns.companyId, updated.companyId), eq(workflowRuns.status, "pending"),
+              sql`exists (select 1 from ${issueRelations} where ${issueRelations.companyId} = ${updated.companyId}
+                and ${issueRelations.type} = 'blocks' and ${issueRelations.issueId} = ${updated.id}
+                and ${issueRelations.relatedIssueId} = ${workflowRuns.issueId})`));
         }
         if (workflowAdmission) await persistWorkflowAdmission(tx, updated, workflowAdmission);
         if (issueData.description !== undefined) await attachOwnedDraftImages(tx, updated, updated.description,

@@ -28,6 +28,7 @@ import {
   type WorkflowControl,
   type WorkflowReviewReport,
 } from "@paperclipai/shared";
+import { logger } from "../../middleware/logger.js";
 import { conflict, forbidden, notFound, unprocessable } from "../../errors.js";
 import { assertAgentRunWriteAllowed } from "../../agent-run-cancellation.js";
 import {
@@ -709,6 +710,14 @@ export function workflowEngine(db: Db, effects: Effects) {
         return;
       }
       if (!run.startedAt) {
+        const readiness = (await issueService(tx as unknown as Db).listDependencyReadiness(
+          run.companyId, [parent.id],
+        )).get(parent.id);
+        if (readiness && !readiness.isDependencyReady) {
+          await tx.update(workflowRuns).set({ needsReconcile: false })
+            .where(eq(workflowRuns.id, run.id));
+          return;
+        }
         run.startedAt = new Date();
         const minutes = effectiveWorkflowLimits(
           run.snapshot,
@@ -1521,11 +1530,15 @@ export function workflowEngine(db: Db, effects: Effects) {
             sql`jsonb_array_length(${workflowRuns.cancelRunIds}) > 0 or jsonb_array_length(${workflowRuns.cancelCheckIds}) > 0`,
           ),
         )
-        .orderBy(asc(workflowRuns.updatedAt))
+        .orderBy(sql`case when ${workflowRuns.status} = 'pending' then 1 else 0 end`, asc(workflowRuns.updatedAt))
         .limit(100);
       for (const candidate of candidates) {
         if (signal?.aborted) break;
-        await reconcile(candidate.id, signal);
+        try {
+          await reconcile(candidate.id, signal);
+        } catch (err) {
+          logger.error({ err, workflowRunId: candidate.id }, "Workflow reconciliation failed");
+        }
       }
       const [next] = await db
         .select({

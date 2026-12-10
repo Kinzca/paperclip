@@ -67,7 +67,7 @@ describe("executive proxy shared contract", () => {
   it("preserves the disabled governance wire shape and resolves safe defaults", () => {
     expect(interactionResolverGovernanceSchema.parse({})).toEqual({});
     expect(resolveExecutiveProxyConfig()).toEqual({ enabled: false, proxyAgentId: null, maxProxyAttempts: 2,
-      autoHandleFailures: true, autoHandleBlocked: true, autoRouteL1Interactions: true, filterNonTopLevelUpdates: true });
+      autoHandleFailures: true, autoHandleBlocked: true, autoRouteL1Interactions: true, filterNonTopLevelUpdates: true, autoArchiveStaleBlockedRoutines: true });
     expect(executiveProxyConfigSchema.parse({})).toEqual({});
   });
   it.each([0, 6, 1.5, -1, NaN])("rejects invalid attempt budget %s", maxProxyAttempts => {
@@ -194,6 +194,12 @@ describe("executive proxy recovery lifecycle", () => {
     const f = database([[company], [proxy], [action()]], [[action({ status: "resolved" })]]); const wake = vi.fn();
     const result = await issueRecoveryActionService(f.db).handleProxyEvent({ ...event, event: kind }, wake);
     expect(result?.status).toBe("resolved"); expect(wake).not.toHaveBeenCalled();
+  });
+  it("does not close blocked recovery when the employee exits successfully", async () => {
+    const f = database([[company], [proxy], [action({ cause: "blocked" })], [{ status: "blocked" }]]);
+    const result = await issueRecoveryActionService(f.db).handleProxyEvent({ ...event, event: "succeeded" }, vi.fn());
+    expect(result?.status).toBe("active");
+    expect(f.update).not.toHaveBeenCalled();
   });
   it("does not close employee recovery merely because the proxy finished running", async () => {
     const f = database([[company], [proxy], [action()]]);

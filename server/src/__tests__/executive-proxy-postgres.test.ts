@@ -53,6 +53,22 @@ postgres("executive proxy PostgreSQL contract", () => {
     await expect(companyService(db).update(f.companyId, { interactionResolverGovernance: { executiveProxy: { enabled: true,
       ...(kind !== "missing" ? { proxyAgentId: proxyId } : {}) } } })).rejects.toMatchObject({ status: 400 });
   });
+  it("keeps blocked recovery active when the employee process succeeds, then resolves after progress", async () => {
+    const f = await fixture();
+    const service = issueRecoveryActionService(db);
+    const wake = vi.fn();
+    await db.update(issues).set({ status: "blocked" }).where(eq(issues.id, f.issueId));
+    const action = await service.handleProxyEvent({ companyId: f.companyId, issueId: f.issueId,
+      agentId: f.employeeId, event: "blocked", eventId: "blocked-event" }, wake);
+    expect(action?.status).toBe("active");
+    await service.handleProxyEvent({ companyId: f.companyId, issueId: f.issueId,
+      agentId: f.employeeId, event: "succeeded", eventId: f.runId }, wake);
+    expect((await service.getActiveForIssue(f.companyId, f.issueId))?.id).toBe(action?.id);
+    await db.update(issues).set({ status: "in_progress" }).where(eq(issues.id, f.issueId));
+    await service.handleProxyEvent({ companyId: f.companyId, issueId: f.issueId,
+      agentId: f.employeeId, event: "succeeded", eventId: f.runId }, wake);
+    expect(await service.getActiveForIssue(f.companyId, f.issueId)).toBeNull();
+  });
   it("routes L1 employee questions and preserves idempotency", async () => {
     const f = await fixture(); const service = issueThreadInteractionService(db);
     const input = { ...question(f.runId), idempotencyKey: "same-question" };

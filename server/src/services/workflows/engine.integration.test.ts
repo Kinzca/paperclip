@@ -8,6 +8,7 @@ import {
   createDb,
   heartbeatRuns,
   issues,
+  issueRelations,
   workflowRuns,
   workflowNodeAttempts,
   costEvents,
@@ -34,6 +35,7 @@ import { assertWorkflowIssueExecutionAllowed } from "./execution-gate.js";
 import { workflowRoutes } from "../../routes/workflows.js";
 import { errorHandler } from "../../middleware/error-handler.js";
 import { runWorkflowCheck } from "./checks.js";
+import { subscribeDeliveryWork, DELIVERY_QUEUES } from "../delivery-work-notifications.js";
 import { WORKFLOW_SETTINGS_KEY } from "./admission.js";
 
 const support = await getEmbeddedPostgresTestSupport();
@@ -128,6 +130,76 @@ suite("native workflow execution", () => {
       cancelRun,
     };
   }
+
+  it("wakes quiet workflow roots and schedules work after ordinary issue completion", async () => {
+    const context = await setup();
+    const blockerId = randomUUID();
+    await db.insert(issues).values({ id: blockerId, companyId: context.companyId,
+      title: "External prerequisite", status: "todo" });
+    await db.insert(issueRelations).values({ companyId: context.companyId, issueId: blockerId,
+      relatedIssueId: context.parent.id, type: "blocks" });
+    await context.engine.sweepPending();
+    expect(await context.read()).toMatchObject({ status: "pending", needsReconcile: false });
+    const schedule = vi.fn();
+    const unsubscribe = subscribeDeliveryWork(db, DELIVERY_QUEUES.workflows, schedule);
+    try {
+      await issueService(db).update(blockerId, { status: "done", companyGuard: context.companyId });
+      expect(schedule).toHaveBeenCalled();
+      expect(await context.read()).toMatchObject({ status: "pending", needsReconcile: true });
+    } finally { unsubscribe(); }
+    await context.engine.sweepPending();
+    expect(await context.read()).toMatchObject({ status: "running" });
+  });
+
+  it.each([false, true])("isolates errors and wakes dependent roots (already selected: %s)", async selected => {
+    const upstream = await setup();
+    const first = await upstream.read();
+    // Keep this fixture to a single execute node so child completion finishes the root.
+    const snapshot = structuredClone(first.snapshot);
+    snapshot.definition.nodes = snapshot.definition.nodes.filter(node => node.id === "execute");
+    await db.update(workflowRuns).set({ snapshot, nodes: { execute: first.nodes.execute } })
+      .where(eq(workflowRuns.id, first.id));
+    await upstream.engine.sweepPending();
+    const running = await upstream.read();
+    const downstream = await issueService(db).create(upstream.companyId, {
+      title: "Dependent root", status: "todo", assigneeAgentId: upstream.executor,
+      createdByUserId: upstream.userId, workflow: { templateKey: "standard" },
+    });
+    await db.insert(issueRelations).values({ companyId: upstream.companyId,
+      issueId: upstream.parent.id, relatedIssueId: downstream.id, type: "blocks" });
+    const readDownstream = async () => (await db.select().from(workflowRuns)
+      .where(eq(workflowRuns.issueId, downstream.id)))[0]!;
+    await upstream.engine.sweepPending();
+    expect(await readDownstream()).toMatchObject({ status: "pending", needsReconcile: false, startedAt: null });
+
+    // Another old, runnable root throws unexpectedly during its preflight.
+    const broken = await setup();
+    const brokenRun = await broken.read();
+    brokenRun.snapshot.definition.nodes.find(node => node.id === "execute")!.requiredTools = [{ applicationKey: "fixture-editor", toolName: "inspect" }];
+    await db.update(workflowRuns).set({ snapshot: brokenRun.snapshot, updatedAt: new Date(0) })
+      .where(eq(workflowRuns.id, brokenRun.id));
+    const healthy = await setup();
+    if (selected) await db.update(workflowRuns).set({ needsReconcile: true, updatedAt: new Date(0) })
+      .where(eq(workflowRuns.issueId, downstream.id));
+    const preflight = vi.spyOn(toolReadiness, "workflowToolReadiness").mockRejectedValue(new Error("preflight unavailable"));
+    try {
+      await db.update(issues).set({ status: "done", completedAt: new Date() })
+        .where(eq(issues.id, running.nodes.execute.issueId!));
+      await db.insert(heartbeatRuns).values({ companyId: upstream.companyId, agentId: upstream.executor,
+        issueId: running.nodes.execute.issueId!, invocationSource: "assignment", status: "succeeded",
+        exitCode: 0, startedAt: new Date(), finishedAt: new Date() });
+      await upstream.store.markIssueChanged(upstream.companyId, running.nodes.execute.issueId!);
+      // Quiet roots are awakened for the next sweep; selected roots start in this sweep.
+      await expect(upstream.engine.sweepPending()).resolves.toBeUndefined();
+      expect(await upstream.read()).toMatchObject({ status: "succeeded" });
+      expect(await readDownstream()).toMatchObject(selected ? { status: "running" } : { status: "pending", needsReconcile: true });
+      expect(await healthy.read()).toMatchObject({ status: "running" });
+      expect((await issueService(db).getById(upstream.parent.id))?.status).toBe("done");
+      expect(preflight).toHaveBeenCalled();
+    } finally { preflight.mockRestore(); }
+    await upstream.engine.sweepPending();
+    expect(await readDownstream()).toMatchObject({ status: "running" });
+  });
 
   it("reads historical workflow task attempts without exposing their replacements or accepting an unproven link", async () => {
     const context = await setup();

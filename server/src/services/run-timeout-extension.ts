@@ -121,6 +121,40 @@ function hasQuota(handle: ActiveRunTimeoutHandle, snapshot: RunDeadlineSnapshot)
     handle.grantsBeforeAttach + snapshot.extensionsGranted < handle.policy.maxExtensions;
 }
 
+/** Adapter stdout can be NDJSON, including a tail beginning or ending mid-event. */
+export function readableTimeoutProgress(output: string): string {
+  function readable(value: unknown): string {
+    if (typeof value === "string") return value;
+    if (Array.isArray(value)) return value.map(readable).filter(Boolean).join(" ");
+    if (!value || typeof value !== "object") return "";
+    const event = value as Record<string, unknown>;
+    if (typeof event.command === "string") return `Running command: ${event.command}`;
+    for (const key of ["text", "message", "content", "item", "delta", "output"]) {
+      const text = readable(event[key]);
+      if (text) return text;
+    }
+    return "";
+  }
+  return output.split(/\r?\n/).flatMap(line => {
+    const trimmed = line.trim();
+    if (!trimmed) return [];
+    try {
+      return [readable(JSON.parse(trimmed))];
+    } catch {
+      // Parse known string fields even when a bounded stdout tail cuts the event.
+      if (/^[{[\]}]|"[\w.-]+"\s*:/.test(trimmed)) {
+        const field = /"(command|text|message)"\s*:\s*"((?:[^"\\]|\\.)*)("|$)/.exec(trimmed);
+        if (!field) return [];
+        let text: string;
+        try { text = JSON.parse(`"${field[2]}"`) as string; }
+        catch { return []; }
+        return [field[1] === "command" ? `Running command: ${text}` : text];
+      }
+      return [trimmed];
+    }
+  }).filter(Boolean).join("\n");
+}
+
 export function createRunTimeoutExtensionSession(deps: SessionDeps) {
   const { db, run, agent, issueRef } = deps;
   const policy = resolveAdapterTimeoutExtensionPolicy(deps.adapterConfig);
@@ -148,7 +182,7 @@ export function createRunTimeoutExtensionSession(deps: SessionDeps) {
     const agentName = agent.name.slice(0, 120);
     const used = handle.grantsBeforeAttach + snapshot.extensionsGranted;
     cycle = Math.max(cycle + 1, used + 1);
-    const excerpt = redactSensitiveText(progressExcerpt).slice(-1200)
+    const excerpt = redactSensitiveText(readableTimeoutProgress(progressExcerpt)).slice(-1200)
       .replace(/[\u0000-\u001F\u007F]/g, " ").trim()
       .replace(/[\\`*_[\]<>]/g, "\\$&");
     const interaction = await issueThreadInteractionService(db).create(

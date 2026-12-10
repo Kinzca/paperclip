@@ -3,6 +3,7 @@ import type { Db } from "@paperclipai/db";
 import type { AskUserQuestionsInteraction, CreateIssueThreadInteractionInput } from "@paperclipai/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  readableTimeoutProgress,
   applyRunTimeoutExtensionDecision,
   createRunTimeoutExtensionSession,
   handleTimeoutExtensionInteractionResponse,
@@ -245,5 +246,19 @@ describe("live run timeout extension", () => {
       decidedBy: { actorType: "agent", actorId: "unrelated" },
     })).rejects.toMatchObject({ status: 403 });
     expect(controller.snapshot().unlimited).toBe(false);
+  });
+});
+
+
+describe("timeout escalation readable output", () => {
+  it.each([
+    ['{"type":"item.started","item":{"type":"command_execution","command":"curl -sS https://example.com"}}', 'Running command: curl -sS https://example.com'],
+    ['78","type":"command_execution","command":"/usr/bin/zsh -lc \'curl -sS', "Running command: /usr/bin/zsh -lc 'curl -sS"],
+    ['{"type":"message","text":"Checking progress"}\n{"type":"message","message":"Almost done"}', 'Checking progress\nAlmost done'],
+    ['{"type":"command_execution","id":"78', ''],
+    ['Still working', 'Still working'],
+    ['{"message":"First\\nSecond"}', 'First\nSecond'],
+  ])("cleans %s", (raw, expected) => {
+    expect(readableTimeoutProgress(raw)).toBe(expected);
   });
 });

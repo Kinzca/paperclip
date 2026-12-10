@@ -573,6 +573,19 @@ export function createPostgresRunDispatchAdapter(
       continuationParksExecutor = continuationSummaryParksExecutor(continuationSummaryBody);
     }
 
+    const proxyActionId = readNonEmptyString(context.executiveProxyActionId) ?? readNonEmptyString(context.recoveryActionId);
+    const isProxyWake = Boolean(context.executiveProxyActionId) || context.executiveProxy === true ||
+      wakeReason === "executive_proxy_triage" || wakeReason === "executive_proxy_recovery";
+    const executiveProxyAuthorized = isProxyWake
+      ? Boolean(issue && (await dbOrTx.select({ id: issueRecoveryActions.id }).from(issueRecoveryActions)
+          .where(and(eq(issueRecoveryActions.companyId, input.companyId),
+            eq(issueRecoveryActions.sourceIssueId, issue.id),
+            ...(proxyActionId ? [eq(issueRecoveryActions.id, proxyActionId)] : []),
+            eq(issueRecoveryActions.ownerType, "agent"), eq(issueRecoveryActions.ownerAgentId, input.agentId),
+            eq(issueRecoveryActions.status, "active"),
+            sql`${issueRecoveryActions.evidence}->>'executiveProxy' = 'true'`))
+          .limit(1)).length)
+      : undefined;
     const recoveryActionId = readNonEmptyString(context.recoveryActionId);
     const isAuthorizedSourceScopedRecovery =
       issue && wakeReason === "source_scoped_recovery_action" && recoveryActionId
@@ -621,6 +634,7 @@ export function createPostgresRunDispatchAdapter(
       isInteractionWake,
       verifiedPendingInteraction,
       isAuthorizedSourceScopedRecovery,
+      executiveProxyAuthorized,
       isNonAssigneeWorkspaceBusyRetry: isNonAssigneeWorkspaceBusyRetry(retryReason, context),
       resumeIntent,
       wakeCommentIdPresent: Boolean(wakeCommentId),
