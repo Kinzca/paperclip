@@ -8,6 +8,7 @@ export interface InboxArchiveResult {
   archivedAt: string;
   archivedIssueIds?: string[];
   skippedActiveCount?: number;
+  closedIssueIds?: string[];
   undo?: InboxArchiveUndo;
 }
 
@@ -15,6 +16,7 @@ export interface BulkArchiveFilters {
   projectId?: string;
   status?: "done" | "cancelled";
   includeArchived?: boolean;
+  closeUnfinished?: "cancelled";
 }
 
 export interface BulkArchiveGroup {

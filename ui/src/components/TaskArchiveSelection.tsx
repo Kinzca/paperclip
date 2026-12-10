@@ -129,7 +129,15 @@ export function useTaskArchiveSelection(companyId: string | null, currentIssues:
     ...ids.map((id) => client.invalidateQueries({ queryKey: queryKeys.issues.detail(id) })),
   ]);
   const archive = useMutation({
-    mutationFn: async ({ tasks, plans }: { tasks: PreviewTask[]; plans: StopPlan[] }) => {
+    mutationFn: async ({ tasks, plans, closeUnfinished }: { tasks: PreviewTask[]; plans: StopPlan[]; closeUnfinished?: "cancelled" }) => {
+      if (closeUnfinished) {
+        const roots = new Map(tasks.map(({ id, parentId }) => [id, parentId]));
+        const members = await issuesApi.previewArchiveSelection(companyId!, [...roots.keys()], true, closeUnfinished);
+        tasks = members.filter(({ reason }) => reason !== "archived").map((task) => ({
+          ...task, parentId: roots.has(task.id) ? roots.get(task.id)! : task.parentId, depth: 0,
+        }));
+        setPreview(tasks);
+      }
       const stopped = new Set<string>();
       const failures = new Map<string, string>();
       const holds: string[] = [];
@@ -143,13 +151,13 @@ export function useTaskArchiveSelection(companyId: string | null, currentIssues:
           for (const id of plan.taskIds) failures.set(id, message);
         }
       }
-      const eligible = tasks.filter((task) => !failures.has(task.id) && (!task.reason || stopped.has(task.id)));
+      const eligible = tasks.filter((task) => !failures.has(task.id) && (closeUnfinished || !task.reason || stopped.has(task.id)));
       let outcome = { archivedIssueIds: [] as string[], skippedIssueIds: [] as string[], undo: null as InboxArchiveUndo | null };
       let archiveError: string | null = null;
       if (eligible.length > 0) {
         try {
           outcome = await issuesApi.archiveSelectedIssues(companyId!,
-            eligible.map(({ id, parentId }) => ({ id, parentId })), holds);
+            eligible.map(({ id, parentId }) => ({ id, parentId })), holds, undefined, closeUnfinished);
         } catch (error) {
           archiveError = error instanceof Error ? error.message : "Archive result could not be confirmed.";
         }
@@ -245,6 +253,14 @@ export function useTaskArchiveSelection(companyId: string | null, currentIssues:
             {uiText("Select this list")}
           </Button>
           <Button size="sm" variant="ghost" disabled={busy || selected.size === 0} onClick={clear}>{uiText("Clear selection")}</Button>
+          <Button size="sm" variant="outline" disabled={busy || selected.size === 0 || selected.size > 10000}
+            onClick={() => {
+              const tasks = [...selected.values()].map((row) => ({ ...row, reason: null, depth: 0 }));
+              setPreview(tasks);
+              archive.mutate({ tasks, plans: [], closeUnfinished: "cancelled" });
+            }}>
+            {uiText("Close & archive tasks")}
+          </Button>
           <Button size="sm" disabled={busy || selected.size === 0 || selected.size > 10000}
             onClick={() => readPreview.mutate([...selected.keys()])}>
             {readPreview.isPending ? uiText("Loading…") : uiText("Preview archive selection")}

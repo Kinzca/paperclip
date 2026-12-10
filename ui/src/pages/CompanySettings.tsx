@@ -395,6 +395,7 @@ export function CompanySettings({ section = "general" }: { section?: "general" |
         {([
           ["autoHandleFailures", "Automatically handle employee failures and timed-out runs"],
           ["autoHandleBlocked", "Automatically handle routine blockers"],
+          ["autoArchiveStaleBlockedRoutines", "Auto-close & archive superseded blocked routine runs"],
           ["autoRouteL1Interactions", "Route everyday questions that do not require a human to the proxy"],
           ["filterNonTopLevelUpdates", "Show only top-level deliveries and proxy reports; quiet intermediate child-task discussions"],
         ] as const).map(([field, label]) => <ToggleField key={field} label={uiText(label)} checked={proxy[field]}

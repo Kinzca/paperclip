@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   createCompanySchema,
+  executiveProxyConfigSchema,
   updateCompanyBrandingSchema,
   updateCompanySchema,
 } from "./company.js";
+import { resolveExecutiveProxyConfig } from "../types/company.js";
 import { portabilityCompanyManifestEntrySchema } from "./company-portability.js";
 
 describe("company schemas without the retired settings", () => {
@@ -70,5 +72,15 @@ describe("portability company manifest tolerance", () => {
     expect(parsed).not.toHaveProperty("brandColor");
     expect(parsed).not.toHaveProperty("attachmentMaxBytes");
     expect(parsed.name).toBe("Acme");
+  });
+});
+
+describe("Executive Proxy routine rollover", () => {
+  it("defaults legacy settings to on and preserves an explicit opt-out", () => {
+    const oldSettings = executiveProxyConfigSchema.parse({ enabled: true });
+    expect(resolveExecutiveProxyConfig({ executiveProxy: oldSettings }).autoArchiveStaleBlockedRoutines).toBe(true);
+    const optedOut = executiveProxyConfigSchema.parse({ enabled: true, autoArchiveStaleBlockedRoutines: false });
+    expect(resolveExecutiveProxyConfig({ executiveProxy: optedOut }).autoArchiveStaleBlockedRoutines).toBe(false);
+    expect(executiveProxyConfigSchema.safeParse({ autoArchiveStaleBlockedRoutines: "false" }).success).toBe(false);
   });
 });

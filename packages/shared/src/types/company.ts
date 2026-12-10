@@ -48,6 +48,7 @@ export interface ExecutiveProxyConfig {
   maxProxyAttempts?: number;
   autoHandleFailures?: boolean;
   autoHandleBlocked?: boolean;
+  autoArchiveStaleBlockedRoutines?: boolean;
   autoRouteL1Interactions?: boolean;
   filterNonTopLevelUpdates?: boolean;
 }
@@ -71,6 +72,7 @@ export function resolveExecutiveProxyConfig(governance?: InteractionResolverGove
     maxProxyAttempts: config?.maxProxyAttempts ?? 2,
     autoHandleFailures: config?.autoHandleFailures ?? true,
     autoHandleBlocked: config?.autoHandleBlocked ?? true,
+    autoArchiveStaleBlockedRoutines: config?.autoArchiveStaleBlockedRoutines ?? true,
     autoRouteL1Interactions: config?.autoRouteL1Interactions ?? true,
     filterNonTopLevelUpdates: config?.filterNonTopLevelUpdates ?? true,
   };

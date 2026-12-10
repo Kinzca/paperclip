@@ -219,7 +219,7 @@ function useInboxActionSources(companyId: string | null | undefined) {
     queryKey: issuesQueryKey,
     queryFn: async ({ signal }) => {
       const completedAfter = new Date(Date.now() - INBOX_REVIEW_WINDOW_MS).toISOString();
-      const common = { inboxArchivedByUserId: "me", includeInboxSummary: true, limit: INBOX_ISSUE_PAGE_SIZE } as const;
+      const common = { inboxArchivedByUserId: "me", includeInboxSummary: true, includeLiveDescendantSummary: true, limit: INBOX_ISSUE_PAGE_SIZE } as const;
       const personal = { touchedByUserId: "me" } as const;
       async function listPages(filters: NonNullable<Parameters<typeof issuesApi.list>[1]>) {
         const rows: Issue[] = [];

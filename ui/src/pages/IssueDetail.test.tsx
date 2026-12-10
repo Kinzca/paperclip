@@ -1,3 +1,5 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { setUiLocale } from "@/i18n/ui";
 import { CommentSubmissionUnknownError } from "@/lib/comment-submit-result";
 import { workflowsApi } from "../api/workflows";
 import { AgentAvatar } from "../components/AgentAvatar";
@@ -255,6 +257,8 @@ vi.mock("@/lib/router", () => ({
   useParams: () => ({ ...mockRouteParams }),
 }));
 
+const mockExecutiveProxy = vi.hoisted(() => ({ enabled: false, proxyAgentId: "" }));
+
 vi.mock("../context/CompanyContext", () => ({
   useCompany: () => ({
     companies: [
@@ -263,6 +267,7 @@ vi.mock("../context/CompanyContext", () => ({
         name: "Paperclip",
         issuePrefix: "PAP",
         status: "active",
+        interactionResolverGovernance: { executiveProxy: mockExecutiveProxy },
       },
     ],
     selectedCompanyId: "company-1",
@@ -1316,6 +1321,8 @@ describe("IssueDetail", () => {
   let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    mockExecutiveProxy.enabled = false;
+    mockExecutiveProxy.proxyAgentId = "";
     localStorage.clear();
     sessionStorage.clear();
     mockPanelState.panelVisible = true;
@@ -1521,6 +1528,31 @@ describe("IssueDetail", () => {
     await act(async () => successfulUpdate.resolve({ ...issue, projectId }));
     await waitForAssertion(() => expect(getLastProjectId(issue.companyId)).toBe(projectId ?? ""));
     expect(getLastProjectId("company-2")).toBeUndefined();
+  });
+
+  it.each([
+    [false, "en", "Direct chat"],
+    [true, "en", "Executive proxy"],
+    [false, "zh-CN", "智能体直连"],
+    [true, "zh-CN", "老板代理人托管"],
+  ] as const)("labels the conversation composer with proxy enabled = %s in %s", async (enabled, locale, label) => {
+    const agent = createAgent({ status: "active" });
+    mockExecutiveProxy.enabled = enabled;
+    mockExecutiveProxy.proxyAgentId = agent.id;
+    const issue = createIssue({ conversationAgentId: agent.id, conversationUserId: "user-1", status: "in_review" });
+    mockIssuesApi.get.mockResolvedValue(issue);
+    try {
+      await act(async () => {
+        await setUiLocale(locale);
+        root.render(<QueryClientProvider client={queryClient}><TaskDetailSurface conversation={{ agent, issue, ensureIssue: async () => issue }} /></QueryClientProvider>);
+      });
+      await waitForAssertion(() => {
+        const accessory = mockIssueChatThreadRender.mock.calls.at(-1)?.[0]?.composerAccessory;
+        expect(renderToStaticMarkup(accessory)).toContain(label);
+      });
+    } finally {
+      await act(async () => { await setUiLocale("en"); });
+    }
   });
 
   it("keeps an existing conversation on its agent-addressed route", async () => {

@@ -28,6 +28,7 @@ import {
   issueComments,
   issueInboxArchives,
   issueReadStates,
+  issueRecoveryActions,
   issueWorkProducts,
   issues,
   principalPermissionGrants,
@@ -264,6 +265,54 @@ describeEmbeddedPostgres("inbox archive routes", () => {
       .send({ tasks: [{ id: selectedId, parentId: null }], markRead: true }).expect(200);
     expect(selection.body.archivedIssueIds).toEqual([selectedId]);
     expect(await readIds()).toEqual([issueId, childId, selectedId].sort());
+  });
+
+  it.each(["succeeded", "running", "queued"] as const)("closes a tree atomically with descendant heartbeat status %s", async (status) => {
+    const { companyId, issueId, responsibleUserId, runId } = await seed();
+    const childId = randomUUID();
+    await db.update(issues).set({ status: "blocked" }).where(eq(issues.id, issueId));
+    await db.insert(issues).values({ id: childId, companyId, parentId: issueId, title: "Stalled child", status: "in_progress" });
+    await db.update(heartbeatRuns).set({ status, contextSnapshot: { issueId: childId } }).where(eq(heartbeatRuns.id, runId));
+    const [recovery] = await db.insert(issueRecoveryActions).values({
+      companyId, sourceIssueId: childId, kind: "source_scoped", status: "escalated", cause: "run_failed",
+      ownerType: "board", fingerprint: "archive-test", nextAction: "Inspect task",
+    }).returning();
+    const app = appFor({ type: "board", source: "session", userId: responsibleUserId, companyIds: [companyId], isInstanceAdmin: true });
+    const result = await request(app).post(`/api/issues/${issueId}/inbox-archive`)
+      .send({ includeDescendants: true, markRead: true, closeUnfinished: "cancelled" })
+      .expect(status === "succeeded" ? 200 : 409);
+    const rows = await db.select().from(issues).where(eq(issues.companyId, companyId));
+    const archives = await db.select().from(issueInboxArchives).where(eq(issueInboxArchives.companyId, companyId));
+    const reads = await db.select().from(issueReadStates).where(eq(issueReadStates.companyId, companyId));
+    const [action] = await db.select().from(issueRecoveryActions).where(eq(issueRecoveryActions.id, recovery.id));
+    if (status === "succeeded") {
+      expect(result.body.closedIssueIds.sort()).toEqual([issueId, childId].sort());
+      expect(result.body.archivedIssueIds.sort()).toEqual([issueId, childId].sort());
+      expect(rows.every((row) => row.status === "cancelled" && row.cancelledAt)).toBe(true);
+      expect(archives).toHaveLength(2);
+      expect(reads).toHaveLength(2);
+      expect(action.status).toBe("resolved");
+    } else {
+      expect(rows.find(({ id }) => id === issueId)?.status).toBe("blocked");
+      expect(rows.find(({ id }) => id === childId)?.status).toBe("in_progress");
+      expect(archives).toHaveLength(0);
+      expect(reads).toHaveLength(0);
+      expect(action.status).toBe("escalated");
+    }
+  });
+
+  it("skips live tasks in a close and archive selection", async () => {
+    const { companyId, issueId, responsibleUserId } = await seed();
+    const stalledId = randomUUID();
+    await db.insert(issues).values({ id: stalledId, companyId, title: "Stalled task", status: "in_review" });
+    const app = appFor({ type: "board", source: "session", userId: responsibleUserId, companyIds: [companyId], isInstanceAdmin: true });
+    const result = await request(app).post(`/api/companies/${companyId}/issues/archive-selection`).send({
+      tasks: [issueId, stalledId].map((id) => ({ id, parentId: null })), closeUnfinished: "cancelled",
+    }).expect(200);
+    expect(result.body.archivedIssueIds).toEqual([stalledId]);
+    expect(result.body.skippedIssueIds).toEqual([issueId]);
+    const [stalled] = await db.select().from(issues).where(eq(issues.id, stalledId));
+    expect(stalled.status).toBe("cancelled");
   });
 
   it("lists only the current user's archived chats and rejects agents and other companies", async () => {

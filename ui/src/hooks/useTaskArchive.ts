@@ -6,12 +6,15 @@ import { queryKeys } from "@/lib/queryKeys";
 export function useTaskArchive() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id }: { id: string; companyId: string }) => issuesApi.archiveFromInbox(id, true),
-    onSuccess: async (_result, { id, companyId }) => {
+    mutationFn: ({ id, closeUnfinished }: { id: string; companyId: string; closeUnfinished?: "cancelled" }) =>
+      closeUnfinished ? issuesApi.archiveFromInbox(id, true, true, closeUnfinished) : issuesApi.archiveFromInbox(id, true),
+    onSuccess: async (result, { id, companyId }) => {
       await Promise.all([
         invalidateInboxIssueQueries(client, companyId),
         client.invalidateQueries({ queryKey: ["archived-chats", companyId] }),
-        client.invalidateQueries({ queryKey: queryKeys.issues.detail(id) }),
+        client.invalidateQueries({ queryKey: ["bulk-archive", companyId] }),
+        ...[...new Set([id, ...(result.closedIssueIds ?? [])])].map((issueId) =>
+          client.invalidateQueries({ queryKey: queryKeys.issues.detail(issueId) })),
       ]);
     },
   });

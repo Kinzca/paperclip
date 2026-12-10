@@ -106,7 +106,8 @@ export function BulkTaskArchive({ companyId }: { companyId: string }) {
           <DialogDescription>
             {result ? uiText("Archive complete")
               : preview ? uiText("Review the exact tasks that will be archived.")
-              : uiText("Select completed or cancelled task groups. Every task in a group must be closed.")}
+              : filters.closeUnfinished ? uiText("Select task groups to close and archive.")
+                : uiText("Select completed or cancelled task groups. Every task in a group must be closed.")}
           </DialogDescription>
         </DialogHeader>
 
@@ -184,6 +185,11 @@ export function BulkTaskArchive({ companyId }: { companyId: string }) {
                 }} />
                 <label className="cursor-pointer" htmlFor={archivedOptionId}>{uiText("Include archived projects")}</label>
               </div>
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox checked={filters.closeUnfinished === "cancelled"} onCheckedChange={(checked) =>
+                  changeFilters({ ...filters, closeUnfinished: checked === true ? "cancelled" : undefined })} />
+                {uiText("Include unfinished tasks")}
+              </label>
               {groupsQuery.isPending ? <p className="text-sm text-muted-foreground">{uiText("Loading…")}</p>
                 : !groupsQuery.isError && groups.length === 0 ? <p className="text-sm text-muted-foreground">
                   {uiText("No unarchived groups match these filters.")}
@@ -231,7 +237,7 @@ export function BulkTaskArchive({ companyId }: { companyId: string }) {
                 archive.reset();
               }}>{uiText("Back")}</Button>
               <Button disabled={pending || previewCount > 10000} onClick={() => archive.mutate(preview)}>
-                {pending ? uiText("Archiving…") : uiText("Archive {{count}} tasks", { count: previewCount })}
+                {pending ? uiText("Archiving…") : filters.closeUnfinished ? uiText("Close & archive tasks") : uiText("Archive {{count}} tasks", { count: previewCount })}
               </Button>
             </>
           ) : (

@@ -52,6 +52,7 @@ import {
 } from "../lib/inbox";
 import { cn, formatDurationMs, formatTokens } from "../lib/utils";
 import { SHOW_TASK_PRIORITY_UI } from "../lib/ui-flags";
+import { resolveIssueLiveDescendantCount } from "../lib/inbox-live-descendants";
 import { collectSubtreeLiveCounts } from "../lib/liveIssueIds";
 import {
   InboxIssueMetaLeading,
@@ -2011,6 +2012,10 @@ export function IssuesList({
                   const issueProject = issue.projectId ? projectById.get(issue.projectId) ?? null : null;
                   const parentIssue = issue.parentId ? issueById.get(issue.parentId) ?? null : null;
                   const issueBadge = issueBadgeById?.get(issue.id);
+                  const rowIsLive = liveIssueIds?.has(issue.id) === true
+                    || resolveIssueLiveDescendantCount(issue, subtreeLiveCounts.get(issue.id)) > 0;
+                  const canCloseAndArchive = !rowIsLive && !issue.conversationAgentId
+                    && ["blocked", "in_progress", "in_review"].includes(issue.status);
                   const isMutedIssue = mutedIssueIds?.has(issue.id) === true;
                   const assigneeUserProfile = issue.assigneeUserId
                     ? companyUserProfileMap.get(issue.assigneeUserId) ?? null
@@ -2102,6 +2107,10 @@ export function IssuesList({
                         : undefined}
                     >
                       <IssueRow
+                        isLive={rowIsLive}
+                        onCloseAndArchive={bulkArchiveAction && !archiveSelection.enabled && canCloseAndArchive
+                          ? () => archiveTask.mutate({ id: issue.id, companyId: issue.companyId, closeUnfinished: "cancelled" })
+                          : undefined}
                         onArchive={archiveSelection.enabled ? undefined : () => archiveTask.mutateAsync({ id: issue.id, companyId: issue.companyId })}
                         selectionControl={archiveSelection.checkbox(issue)}
                         archiveDisabled={archiveTask.isPending}
@@ -2156,7 +2165,7 @@ export function IssuesList({
                             </button>
                           ) : (
                             <span className="inline-flex items-center" onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}>
-                              <StatusIcon status={issue.status} externalConversationState={issue.externalConversationState} size="md" blockerAttention={issue.blockerAttention} onChange={(s) => onUpdateIssue(issue.id, { status: s })} />
+                              <StatusIcon status={issue.status} isLive={rowIsLive} externalConversationState={issue.externalConversationState} size="md" blockerAttention={issue.blockerAttention} onChange={(s) => onUpdateIssue(issue.id, { status: s })} />
                             </span>
                           )
                         }
@@ -2183,7 +2192,7 @@ export function IssuesList({
                               checklistStepNumber={checklistStepNumber}
                               statusSlot={(
                                 <span className="inline-flex items-center" onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}>
-                                  <StatusIcon status={issue.status} externalConversationState={issue.externalConversationState} size="md" blockerAttention={issue.blockerAttention} onChange={(s) => onUpdateIssue(issue.id, { status: s })} />
+                                  <StatusIcon status={issue.status} isLive={rowIsLive} externalConversationState={issue.externalConversationState} size="md" blockerAttention={issue.blockerAttention} onChange={(s) => onUpdateIssue(issue.id, { status: s })} />
                                 </span>
                               )}
                             />

@@ -2237,3 +2237,17 @@ export type RestoreIssueDocumentRevision = z.infer<
 
 export const createChatThreadSchema = z.object({ title: z.string().trim().min(1).max(500).optional() });
 export type CreateChatThread = z.infer<typeof createChatThreadSchema>;
+
+export const inboxArchiveBodySchema = z
+  .object({
+    userId: z.string().trim().min(1).optional(),
+    includeDescendants: z.boolean().optional(),
+    undo: z.object({
+      archivedAt: z.string().datetime(),
+      issueIds: z.array(z.string().uuid()).min(1).max(10000),
+    }).strict().optional(),
+}).strict().default({});
+export const inboxArchivePostBodySchema = inboxArchiveBodySchema.removeDefault().extend({
+  markRead: z.boolean().optional(),
+  closeUnfinished: z.enum(["cancelled", "done"]).optional(),
+}).default({});

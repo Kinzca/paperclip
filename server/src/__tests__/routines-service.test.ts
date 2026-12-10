@@ -16,6 +16,8 @@ import {
   heartbeatRuns,
   instanceSettings,
   issueInboxArchives,
+  issueComments,
+  issueRecoveryActions,
   issues,
   projectWorkspaces,
   projects,
@@ -300,6 +302,42 @@ describeEmbeddedPostgres("routine service live-execution coalescing", () => {
       await expect(svc.get(input)).resolves.toMatchObject({ id, companyId });
       await expect(svc.getDetail(input)).resolves.toMatchObject({ id, companyId });
       await expect(svc.getTrigger(input)).resolves.toMatchObject({ id, companyId, routineId: id });
+    }
+  });
+
+  it.each([
+    [false, undefined, false],
+    [true, false, false],
+    [true, undefined, true],
+  ] as const)("rolls over stale blocked work with proxy enabled = %s and rollover = %s", async (enabled, rollover, closed) => {
+    const { companyId, agentId, projectId, routine, issueSvc, svc } = await seedFixture();
+    await db.update(companies).set({ interactionResolverGovernance: {
+      executiveProxy: { enabled, proxyAgentId: agentId, autoArchiveStaleBlockedRoutines: rollover },
+    } }).where(eq(companies.id, companyId));
+    const previous = await issueSvc.create(companyId, {
+      title: "Stale blocked execution", projectId, status: "blocked", assigneeAgentId: agentId,
+      originKind: "routine_execution", originId: routine.id,
+    });
+    const [recovery] = await db.insert(issueRecoveryActions).values({
+      companyId, sourceIssueId: previous.id, kind: "source_scoped", status: "active", cause: "run_failed",
+      ownerType: "board", fingerprint: "rollover-test", nextAction: "Inspect task",
+    }).returning();
+    const newerRun = await svc.runRoutine(routine.id, { source: "manual" });
+    expect(newerRun.status).toBe("issue_created");
+    const [row] = await db.select().from(issues).where(eq(issues.id, previous.id));
+    const [action] = await db.select().from(issueRecoveryActions).where(eq(issueRecoveryActions.id, recovery.id));
+    const archives = await db.select().from(issueInboxArchives).where(eq(issueInboxArchives.issueId, previous.id));
+    const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, previous.id));
+    expect(row.status).toBe(closed ? "cancelled" : "blocked");
+    expect(action.status).toBe(closed ? "resolved" : "active");
+    expect(archives.map(({ userId }) => userId)).toEqual(closed ? ["local-board"] : []);
+    if (closed) {
+      const [replacement] = await db.select().from(issues).where(eq(issues.id, newerRun.linkedIssueId!));
+      expect(comments).toEqual(expect.arrayContaining([
+        expect.objectContaining({ authorType: "system", body: expect.stringContaining(replacement.identifier!) }),
+      ]));
+    } else {
+      expect(comments).toHaveLength(0);
     }
   });
 

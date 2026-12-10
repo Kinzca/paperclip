@@ -1,3 +1,5 @@
+import { authorizationService, type AuthorizationActor } from "./authorization.js";
+import { assertIssueReviewVerdictActorAllowed } from "./issue-review-policy.js";
 import { issueRecoveryActionService } from "./issue-recovery-actions.js";
 import { resolveArchivedChatCleanupSelection } from "@paperclipai/shared";
 import { buildArchiveCleanupPlan } from "./archive-cleanup-files.js";
@@ -125,7 +127,7 @@ import {
   isUuidLike,
   normalizeIssueIdentifier as normalizeIssueReferenceIdentifier,
 } from "@paperclipai/shared";
-import { conflict, HttpError, notFound, unprocessable } from "../errors.js";
+import { conflict, forbidden, HttpError, notFound, unprocessable } from "../errors.js";
 import { isForeignKeyViolation } from "../db-errors.js";
 import { logger } from "../middleware/logger.js";
 import { parseObject } from "../adapters/utils.js";
@@ -1960,6 +1962,39 @@ async function assertExecutionTaskParent(db: Db, companyId: string, parentId?: s
   const [parent] = await db.select({ conversationAgentId: issues.conversationAgentId })
     .from(issues).where(and(eq(issues.id, parentId), eq(issues.companyId, companyId)));
   if (parent?.conversationAgentId) throw unprocessable("Conversations cannot have new subtasks; create a task in a project instead");
+}
+
+function activeArchiveRunCondition(companyId: string) {
+  return sql<boolean>`exists (select 1 from ${heartbeatRuns}
+    where ${heartbeatRuns.companyId} = ${companyId}
+      and ${heartbeatRuns.status} in ('queued', 'running')
+      and (${heartbeatRuns.issueId} = ${issues.id}
+        or ${heartbeatRuns.nativeIssueId} = ${issues.id}
+        or ${heartbeatRuns.id} in (${issues.checkoutRunId}, ${issues.executionRunId})
+        or ${heartbeatRuns.contextSnapshot}->>'issueId' = ${issues.id}::text))`;
+}
+
+function pendingArchiveApprovalCondition(companyId: string) {
+  return sql<boolean>`(exists (select 1 from ${issueApprovals} join ${approvals}
+    on ${issueApprovals.approvalId} = ${approvals.id}
+    where ${issueApprovals.companyId} = ${companyId} and ${approvals.companyId} = ${companyId}
+      and ${issueApprovals.issueId} = ${issues.id}
+      and ${approvals.status} in ('pending', 'revision_requested'))
+    or exists (select 1 from ${issueThreadInteractions}
+      where ${issueThreadInteractions.companyId} = ${companyId}
+        and ${issueThreadInteractions.issueId} = ${issues.id}
+        and ${issueThreadInteractions.status} = 'pending' and ${activeIssueInteractionCondition()})
+    or exists (select 1 from ${toolActionRequests}
+      where ${toolActionRequests.companyId} = ${companyId} and ${toolActionRequests.issueId} = ${issues.id}
+        and ${toolActionRequests.status} in ('pending', 'approved', 'executing')))`;
+}
+
+function activeArchiveWorkflowCondition(companyId: string, includeNodes = false) {
+  return sql<boolean>`exists (select 1 from ${workflowRuns}
+    where ${workflowRuns.companyId} = ${companyId}
+      and (${workflowRuns.issueId} = ${issues.id}
+        or (${includeNodes} and ${issues.originKind} = 'workflow_node' and ${workflowRuns.id}::text = ${issues.originId}))
+      and ${workflowRuns.status} not in ('succeeded', 'cancelled', 'failed'))`;
 }
 
 type DbTransaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -7987,9 +8022,62 @@ export function issueService(db: Db) {
     ) as archive_members`;
   }
 
+  async function closeArchivedIssues(
+    tx: DbTransaction, companyId: string, ids: string[], status: "done" | "cancelled", now: Date,
+    actor: { actorType: "user" | "system"; actorId: string; authorization?: AuthorizationActor }, publications: ActivityPublication[],
+  ) {
+    if (ids.length === 0) return [];
+    const unfinished = and(eq(issues.companyId, companyId), inArray(issues.id, ids), isNull(issues.conversationAgentId),
+      notInArray(issues.status, ["done", "cancelled"]));
+    if (actor.authorization) {
+      const access = authorizationService(tx);
+      const candidates = await tx.select().from(issues).where(unfinished);
+      for (const issue of candidates) {
+        const scope = {
+          issueId: issue.id, projectId: issue.projectId, parentIssueId: issue.parentId,
+          assigneeAgentId: issue.assigneeAgentId, assigneeUserId: issue.assigneeUserId,
+        };
+        const decision = await access.decide({
+          actor: actor.authorization, action: "issue:mutate", scope,
+          resource: { ...scope, type: "issue", companyId, status: issue.status },
+        });
+        if (!decision.allowed) throw forbidden(decision.explanation);
+        if (issue.status === "in_review" && issue.reviewPolicy && issue.reviewPolicy !== "anyone") {
+          await assertIssueReviewVerdictActorAllowed(tx as unknown as Db, { issue, actor: { type: "user", id: actor.actorId } });
+        }
+      }
+    }
+    const closed = await tx.update(issues)
+      .set({
+        status, updatedAt: now, completedAt: status === "done" ? now : null, cancelledAt: status === "cancelled" ? now : null,
+        checkoutRunId: null, executionRunId: null, executionAgentNameKey: null, executionLockedAt: null,
+      })
+      .where(unfinished)
+      .returning({ id: issues.id });
+    const recovery = issueRecoveryActionService(db);
+    for (const { id } of closed) {
+      await recovery.resolveActiveForIssue({
+        companyId, sourceIssueId: id, status: "resolved", outcome: status === "done" ? "restored" : "cancelled",
+        resolutionNote: "Source task closed and archived",
+      }, tx);
+      await logActivity(tx as unknown as Db, {
+        companyId, actorType: actor.actorType, actorId: actor.actorId, action: "issue.updated", entityType: "issue", entityId: id, details: { status },
+      }, publications);
+    }
+    return closed.map(({ id }) => id);
+  }
+
+  async function archiveTransaction<T>(operation: (tx: DbTransaction, publications: ActivityPublication[]) => Promise<T>) {
+    const publications: ActivityPublication[] = [];
+    const result = await db.transaction((tx) => operation(tx, publications));
+    for (const publication of publications) publishActivity(publication);
+    return result;
+  }
+
   function bulkArchiveRootFilter(filters: BulkArchiveFilters) {
     return and(isNull(issues.parentId), visibleIssueCondition(),
-      inArray(issues.status, filters.status ? [filters.status] : ["done", "cancelled"]),
+      filters.status ? eq(issues.status, filters.status)
+        : filters.closeUnfinished ? undefined : inArray(issues.status, ["done", "cancelled"]),
       filters.includeArchived ? undefined : notExists(
         db.select({ id: projects.id }).from(projects).where(and(
           eq(projects.id, issues.projectId), eq(projects.companyId, issues.companyId), isNotNull(projects.archivedAt),
@@ -8005,6 +8093,7 @@ export function issueService(db: Db) {
     userId: string,
     readCondition: SQL,
     scope: SQL,
+    closeUnfinished?: "cancelled",
   ) {
     return dbOrTx.select({
       id: issues.id,
@@ -8015,36 +8104,20 @@ export function issueService(db: Db) {
       readable: sql<boolean>`(${readCondition}) and (${visibleIssueCondition()})`,
       visible: inboxVisibleForUserCondition(companyId, userId),
       reason: sql<BulkArchiveGroup["reason"]>`case
-        when exists (select 1 from ${heartbeatRuns}
-          where ${heartbeatRuns.companyId} = ${companyId}
-            and ${heartbeatRuns.status} in ('queued', 'running')
-            and (${heartbeatRuns.issueId} = ${issues.id}
-              or ${heartbeatRuns.id} in (${issues.checkoutRunId}, ${issues.executionRunId})
-              or ${heartbeatRuns.contextSnapshot}->>'issueId' = ${issues.id}::text))
+        when ${activeArchiveRunCondition(companyId)}
           or exists (select 1 from ${agentWakeupRequests}
             where ${agentWakeupRequests.companyId} = ${companyId}
               and ${agentWakeupRequests.status} in ('queued', 'deferred_issue_execution')
               and ${agentWakeupRequests.payload}->>'issueId' = ${issues.id}::text) then 'active'
-        when exists (select 1 from ${issueApprovals} join ${approvals}
-          on ${issueApprovals.approvalId} = ${approvals.id}
-          where ${issueApprovals.companyId} = ${companyId} and ${approvals.companyId} = ${companyId}
-            and ${issueApprovals.issueId} = ${issues.id}
-            and ${approvals.status} in ('pending', 'revision_requested'))
-          or exists (select 1 from ${issueThreadInteractions}
-            where ${issueThreadInteractions.companyId} = ${companyId}
-              and ${issueThreadInteractions.issueId} = ${issues.id}
-              and ${issueThreadInteractions.status} = 'pending' and ${activeIssueInteractionCondition()})
-          or exists (select 1 from ${toolActionRequests}
-            where ${toolActionRequests.companyId} = ${companyId} and ${toolActionRequests.issueId} = ${issues.id}
-              and ${toolActionRequests.status} in ('pending', 'approved', 'executing')) then 'approval'
-        when exists (select 1 from ${workflowRuns}
-          where ${workflowRuns.companyId} = ${companyId} and ${workflowRuns.issueId} = ${issues.id}
-            and ${workflowRuns.status} not in ('succeeded', 'cancelled', 'failed')) then 'unfinished'
-        when exists (select 1 from ${issueRecoveryActions}
+        when ${pendingArchiveApprovalCondition(companyId)} then 'approval'
+        when ${activeArchiveWorkflowCondition(companyId, closeUnfinished === "cancelled")} then 'unfinished'
+        when (not ${closeUnfinished === "cancelled"} or ${issues.status} in ('done', 'cancelled'))
+          and exists (select 1 from ${issueRecoveryActions}
           where ${issueRecoveryActions.companyId} = ${companyId}
             and ${issueRecoveryActions.sourceIssueId} = ${issues.id}
             and (${issueRecoveryActions.status} in ('active', 'escalated') or ${executionBlockerPredicate()})) then 'recovery'
-        when ${issues.status} not in ('done', 'cancelled') then 'unfinished'
+        when ${issues.status} not in ('done', 'cancelled')
+          and (not ${closeUnfinished === "cancelled"} or ${issues.conversationAgentId} is not null) then 'unfinished'
         end`,
     }).from(issues).innerJoin(scope, sql`archive_members.id = ${issues.id}`)
       .where(eq(issues.companyId, companyId))
@@ -8057,8 +8130,9 @@ export function issueService(db: Db) {
     userId: string,
     readCondition: SQL,
     scope: SQL,
+    closeUnfinished?: "cancelled",
   ): Promise<BulkArchiveGroup[]> {
-    const rows = await readArchiveRows(dbOrTx, companyId, userId, readCondition, scope);
+    const rows = await readArchiveRows(dbOrTx, companyId, userId, readCondition, scope, closeUnfinished);
 
     const children = new Map<string, typeof rows>();
     for (const row of rows) {
@@ -8804,16 +8878,50 @@ export function issueService(db: Db) {
 
     archiveInbox,
 
+    archiveSupersededRoutineIssues: async (
+      companyId: string, routineId: string, replacement: { id: string; identifier: string | null; issueNumber: number | null; createdAt: Date },
+    ) => archiveTransaction(async (tx, publications) => {
+      const stale = await tx.select({ id: issues.id }).from(issues).where(and(
+        eq(issues.companyId, companyId), eq(issues.originKind, "routine_execution"), eq(issues.originId, routineId),
+        ne(issues.id, replacement.id), eq(issues.status, "blocked"),
+        replacement.issueNumber === null ? lt(issues.createdAt, replacement.createdAt)
+          : or(lt(issues.issueNumber, replacement.issueNumber), and(isNull(issues.issueNumber), lt(issues.createdAt, replacement.createdAt))),
+        isNull(issues.conversationAgentId), visibleIssueCondition(),
+      )).orderBy(asc(issues.id)).for("update");
+      if (stale.length === 0) return;
+      const scope = sql`(select ${issues.id} from ${issues} where ${inArray(issues.id, stale.map(({ id }) => id))}) as archive_members`;
+      const candidates = await readArchiveRows(tx, companyId, "local-board", sql`true`, scope, "cancelled");
+      const eligible = new Set(candidates.filter(({ reason }) => !reason).map(({ id }) => id));
+      const members = await tx.select({ userId: companyMemberships.principalId }).from(companyMemberships).where(and(
+        eq(companyMemberships.companyId, companyId), eq(companyMemberships.principalType, "user"),
+        eq(companyMemberships.status, "active"), inArray(companyMemberships.membershipRole, ["owner", "admin", "operator"]),
+      ));
+      const userIds = new Set(["local-board", ...members.map(({ userId }) => userId)]);
+      const now = new Date();
+      const closed = await closeArchivedIssues(tx, companyId, stale.filter(({ id }) => eligible.has(id)).map(({ id }) => id),
+        "cancelled", now, { actorType: "system", actorId: "executive-proxy" }, publications);
+      for (const issueId of closed) {
+        await tx.insert(issueComments).values({
+          companyId, issueId, authorType: "system", createdAt: now,
+          body: `Superseded by ${replacement.identifier ?? replacement.id}. Executive Proxy automatically closed and archived this routine task.`,
+        });
+        for (const userId of userIds) await archiveInbox(companyId, issueId, userId, now, undefined, tx);
+      }
+    }),
+
     previewArchiveSelection: async (
       companyId: string, userId: string, readCondition: SQL, issueIds: string[], includeDescendants: boolean,
+      closeUnfinished?: "cancelled",
     ) => archiveSelection(await readArchiveRows(db, companyId, userId, readCondition,
-      archiveSelectionScope(companyId, readCondition, issueIds)), issueIds, includeDescendants),
+      archiveSelectionScope(companyId, readCondition, issueIds), closeUnfinished), issueIds, includeDescendants),
 
     archiveSelectedIssues: (
       companyId: string, userId: string, readCondition: SQL, confirmed: Array<Pick<ArchiveSelectionTask, "id" | "parentId">>,
       stopHoldIds: string[],
       markArchivedRead = false,
-    ) => db.transaction(async (tx) => {
+      closeUnfinished?: "cancelled",
+      authorization?: AuthorizationActor,
+    ) => archiveTransaction(async (tx, publications) => {
       const expectedParents = new Map(confirmed.map(({ id, parentId }) => [id, parentId]));
       const requestedIssueIds = [...expectedParents.keys()];
       const scope = archiveSelectionScope(companyId, readCondition, requestedIssueIds);
@@ -8821,7 +8929,7 @@ export function issueService(db: Db) {
         .innerJoin(scope, sql`archive_members.id = ${issues.id}`)
         .where(eq(issues.companyId, companyId)).orderBy(asc(issues.id)).for("update", { of: issues });
       const lockedIds = new Set(locked.map(({ id }) => id));
-      const rows = await readArchiveRows(tx, companyId, userId, readCondition, scope);
+      const rows = await readArchiveRows(tx, companyId, userId, readCondition, scope, closeUnfinished);
       if (stopHoldIds.length > 0) {
         // An explicitly stopped, terminal task can be hidden while its
         // recovery history is retained. Active executions and approvals still gate archive.
@@ -8841,6 +8949,8 @@ export function issueService(db: Db) {
         .filter(({ id, reason }) => !reason && lockedIds.has(id));
       const archivedAt = new Date();
       const archivedIssueIds = eligible.map(({ id }) => id);
+      if (closeUnfinished) await closeArchivedIssues(tx, companyId, archivedIssueIds, closeUnfinished, archivedAt,
+        { actorType: "user", actorId: userId, authorization }, publications);
       for (const id of archivedIssueIds) {
         await archiveInbox(companyId, id, userId, archivedAt, { archivedByActorType: "user" }, tx, markArchivedRead);
       }
@@ -8855,13 +8965,14 @@ export function issueService(db: Db) {
     listBulkArchiveGroups: (
       companyId: string, userId: string, readCondition: SQL, filters: BulkArchiveFilters,
     ) => listBulkArchiveGroups(db, companyId, userId, readCondition,
-      bulkArchiveScope(companyId, and(readCondition, bulkArchiveRootFilter(filters))!)),
+      bulkArchiveScope(companyId, and(readCondition, bulkArchiveRootFilter(filters))!), filters.closeUnfinished),
 
     archiveBulkGroups: (
       companyId: string, userId: string, readCondition: SQL,
       filters: BulkArchiveFilters,
       confirmedGroups: Array<{ id: string; taskIds: string[] }>,
-    ) => db.transaction(async (tx) => {
+      authorization?: AuthorizationActor,
+    ) => archiveTransaction(async (tx, publications) => {
       const scope = bulkArchiveScope(companyId, and(readCondition, bulkArchiveRootFilter(filters),
         inArray(issues.id, confirmedGroups.map(({ id }) => id)))!);
       // Lock the whole tree in issue order. A second read checks the current
@@ -8870,7 +8981,7 @@ export function issueService(db: Db) {
         .innerJoin(scope, sql`archive_members.id = ${issues.id}`)
         .where(eq(issues.companyId, companyId)).orderBy(asc(issues.id)).for("update", { of: issues });
       const lockedIds = new Set(locked.map(({ id }) => id));
-      const groups = new Map((await listBulkArchiveGroups(tx, companyId, userId, readCondition, scope))
+      const groups = new Map((await listBulkArchiveGroups(tx, companyId, userId, readCondition, scope, filters.closeUnfinished))
         .map((group) => [group.id, group]));
       const archivedAt = new Date();
       const archivedGroupIds: string[] = [];
@@ -8884,6 +8995,8 @@ export function issueService(db: Db) {
           skippedGroupIds.push(id);
           continue;
         }
+        if (filters.closeUnfinished) await closeArchivedIssues(tx, companyId, taskIds, filters.closeUnfinished, archivedAt,
+          { actorType: "user", actorId: userId, authorization }, publications);
         for (const task of group.tasks) {
           await archiveInbox(companyId, task.id, userId, archivedAt, { archivedByActorType: "user" }, tx);
           issueIds.push(task.id);
@@ -8904,30 +9017,51 @@ export function issueService(db: Db) {
       readCondition: SQL,
       attribution: Parameters<typeof archiveInbox>[4],
       markArchivedRead = false,
-    ) => db.transaction(async (tx) => {
-      const rows = await tx.select({ id: issues.id, status: issues.status })
-        .from(issues)
-        .where(and(
-          eq(issues.companyId, companyId), readCondition,
-          // Leave existing effective archives untouched, so undo cannot revive them.
-          inboxVisibleForUserCondition(companyId, userId),
-          sql`${issues.id} IN (
-            WITH RECURSIVE subtree(id) AS (
-              SELECT ${issues.id} FROM ${issues}
-              WHERE ${issues.companyId} = ${companyId} AND ${issues.id} = ${issueId}
-              UNION
-              SELECT ${issues.id} FROM ${issues} JOIN subtree ON ${issues.parentId} = subtree.id
-              WHERE ${issues.companyId} = ${companyId}
-            ) SELECT id FROM subtree
-          )`,
-        ))
-        .orderBy(asc(issues.id)).limit(10001).for("update");
+      close?: { status: "done" | "cancelled"; includeDescendants: boolean; actorId: string; authorization: AuthorizationActor },
+    ) => archiveTransaction(async (tx, publications) => {
+      const root = and(readCondition, eq(issues.id, issueId))!;
+      const scope = close?.includeDescendants === false
+        ? sql`(select ${issues.id} from ${issues} where ${root}) as archive_members`
+        : bulkArchiveScope(companyId, root);
+      const readableMembers = and(eq(issues.companyId, companyId), readCondition);
+      const rows = await tx.select({ id: issues.id, status: issues.status }).from(issues)
+        .innerJoin(scope, sql`archive_members.id = ${issues.id}`)
+        // Leave existing effective archives untouched, so undo cannot revive them.
+        .where(and(readableMembers, close ? undefined : inboxVisibleForUserCondition(companyId, userId)))
+        .orderBy(asc(issues.id)).limit(10001).for("update", { of: issues });
       if (rows.length > 10000) throw unprocessable("Too many conversations to archive together");
       const archivedAt = new Date();
+      const ids = rows.map(({ id }) => id);
+      let closedIssueIds: string[] | undefined;
+      let visibleIds: Set<string> | undefined;
+      if (close) {
+        const members = await tx.select({
+          id: issues.id,
+          active: activeArchiveRunCondition(companyId),
+          approval: pendingArchiveApprovalCondition(companyId),
+          workflow: activeArchiveWorkflowCondition(companyId, true),
+          visible: inboxVisibleForUserCondition(companyId, userId),
+        }).from(issues).innerJoin(scope, sql`archive_members.id = ${issues.id}`)
+          .where(readableMembers).limit(10001);
+        if (members.some(({ active }) => active)) {
+          throw conflict("Cannot close and archive while a task in this tree is still running");
+        }
+        if (members.some(({ approval, workflow }) => approval || workflow)) {
+          throw conflict("Resolve pending approvals and workflows before closing and archiving this tree");
+        }
+        const lockedIds = new Set(ids);
+        if (members.length !== ids.length || members.some(({ id }) => !lockedIds.has(id))) {
+          throw conflict("The task tree changed. Try closing and archiving again.");
+        }
+        visibleIds = new Set(members.filter(({ visible }) => visible).map(({ id }) => id));
+        closedIssueIds = await closeArchivedIssues(tx, companyId, ids, close.status, archivedAt,
+          { actorType: "user", actorId: close.actorId, authorization: close.authorization }, publications);
+      }
       const archivedIssueIds: string[] = [];
       let skippedActiveCount = 0;
       for (const row of rows) {
-        if (row.id !== issueId && !["done", "cancelled"].includes(row.status)) {
+        if (visibleIds && !visibleIds.has(row.id)) continue;
+        if (!close && row.id !== issueId && !["done", "cancelled"].includes(row.status)) {
           skippedActiveCount++;
           continue;
         }
@@ -8936,6 +9070,7 @@ export function issueService(db: Db) {
       }
       return {
         id: issueId, archivedAt, archivedIssueIds, skippedActiveCount,
+        ...(closedIssueIds ? { closedIssueIds } : {}),
         undo: { archivedAt: archivedAt.toISOString(), issueIds: archivedIssueIds },
       };
     }),

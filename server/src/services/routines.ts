@@ -56,6 +56,7 @@ import {
   normalizeAgentUrlKey,
   pluginOperationIssueOriginKind,
   routineRevisionSnapshotSchema,
+  resolveExecutiveProxyConfig,
   stringifyRoutineVariableValue,
   syncRoutineVariablesWithTemplate,
 } from "@paperclipai/shared";
@@ -2023,6 +2024,21 @@ export function routineService(
         return failed ?? createdRun;
       }
     });
+
+    if (!reusedExistingRun && run.status === "issue_created" && run.linkedIssueId && issueOriginKind === "routine_execution") {
+      try {
+        const [company] = await db.select({ governance: companies.interactionResolverGovernance }).from(companies)
+          .where(eq(companies.id, input.routine.companyId));
+        const proxy = resolveExecutiveProxyConfig(company?.governance);
+        if (proxy.enabled && proxy.autoArchiveStaleBlockedRoutines) {
+          const [replacement] = await db.select({ id: issues.id, identifier: issues.identifier, issueNumber: issues.issueNumber, createdAt: issues.createdAt })
+            .from(issues).where(and(eq(issues.id, run.linkedIssueId), eq(issues.companyId, input.routine.companyId)));
+          if (replacement) await issueSvc.archiveSupersededRoutineIssues(input.routine.companyId, input.routine.id, replacement);
+        }
+      } catch (err) {
+        logger.warn({ err, routineId: input.routine.id, runId: run.id }, "failed to archive superseded routine issues");
+      }
+    }
 
     if (!reusedExistingRun && (input.source === "schedule" || input.source === "webhook")) {
       const actorId = input.source === "schedule" ? "routine-scheduler" : "routine-webhook";

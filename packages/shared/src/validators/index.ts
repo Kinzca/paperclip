@@ -431,6 +431,8 @@ export {
 
 export {
   createIssueSchema,
+  inboxArchiveBodySchema,
+  inboxArchivePostBodySchema,
   setIssueTitleSchema,
   type SetIssueTitle,
   createIssueInputSchema,

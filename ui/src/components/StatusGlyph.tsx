@@ -18,7 +18,7 @@ import { taskStatusIconVar, taskStatusIconVarDefault } from "../lib/status-color
  * `viewBox="0 0 24 24"` so they scale proportionally at any size), so the whole
  * set reads as one consistent icon family:
  *
- *   backlog → circle-dashed · todo → circle · in_progress → animated open circle ·
+ *   backlog → circle-dashed · todo → circle · in_progress → open circle (animated during live runs) ·
  *   in_review → circle-dot · done → circle-check · blocked → circle-minus ·
  *   cancelled → ban · in_queue → circle-minus (blocked recoloured blue).
  *
@@ -71,6 +71,7 @@ const STATUS_ICON: Record<string, LucideIcon> = {
 const STATUS_ICON_DEFAULT = CircleDashed;
 
 interface StatusGlyphProps {
+  isLive?: boolean;
   status: string;
   /** sm 14 / md 16 / lg 20. Default `md`. */
   size?: StatusGlyphSize;
@@ -79,7 +80,7 @@ interface StatusGlyphProps {
   title?: string;
 }
 
-export function StatusGlyph({ status, size = "md", className, title }: StatusGlyphProps) {
+export function StatusGlyph({ status, size = "md", className, title, isLive = false }: StatusGlyphProps) {
   const px = SIZE_PX[size];
   const Icon = STATUS_ICON[status] ?? STATUS_ICON_DEFAULT;
   const cssVar = taskStatusIconVar[status] ?? taskStatusIconVarDefault;
@@ -89,7 +90,7 @@ export function StatusGlyph({ status, size = "md", className, title }: StatusGly
   return (
     <Icon
       size={px}
-      className={cn("inline-block shrink-0 align-middle", status === "in_progress" && "motion-safe:animate-spin", className)}
+      className={cn("inline-block shrink-0 align-middle", isLive && status === "in_progress" && "motion-safe:animate-spin", className)}
       style={{ color: `var(${cssVar})` } as CSSProperties}
       {...a11y}
     >

@@ -13,6 +13,7 @@ function statusLabel(status: string): string {
 }
 
 interface StatusIconProps {
+  isLive?: boolean;
   status: string;
   externalConversationState?: "active" | "waiting" | null;
   blockerAttention?: IssueBlockerAttention | null;
@@ -79,7 +80,7 @@ function blockedAttentionLabel(blockerAttention: IssueBlockerAttention | null | 
  * glyph — the blocked shape recoloured blue — while the full blocked reason
  * still rides on the accessible label.
  */
-export function StatusIcon({ status, externalConversationState, blockerAttention, onChange, className, glyphContainerClassName, showLabel, size = "md" }: StatusIconProps) {
+export function StatusIcon({ status, isLive, externalConversationState, blockerAttention, onChange, className, glyphContainerClassName, showLabel, size = "md" }: StatusIconProps) {
   useUiLocale();
   const [open, setOpen] = useState(false);
   const displayStatus = status === "in_review" && externalConversationState === "waiting" ? "idle" : status;
@@ -90,6 +91,7 @@ export function StatusIcon({ status, externalConversationState, blockerAttention
   const glyphIcon = (
     <StatusGlyph
       status={glyphStatus}
+      isLive={isLive}
       size={size}
       className={cn(onChange && !showLabel && "cursor-pointer", className)}
       title={ariaLabel}

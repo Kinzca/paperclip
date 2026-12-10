@@ -1992,6 +1992,8 @@ export {
   type CompanySearchExtractQuery,
   type CompanySearchQuery,
   createIssueSchema,
+  inboxArchiveBodySchema,
+  inboxArchivePostBodySchema,
   setIssueTitleSchema,
   type SetIssueTitle,
   createIssueInputSchema,

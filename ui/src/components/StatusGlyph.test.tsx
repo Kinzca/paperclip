@@ -64,10 +64,11 @@ describe("StatusGlyph", () => {
     }
   });
 
-  it("animates only in-progress task icons and respects reduced motion", () => {
+  it("animates in-progress icons only during a live run and respects reduced motion", () => {
     for (const status of Object.keys(taskStatusIconVar)) {
-      const html = renderToStaticMarkup(<StatusGlyph status={status} />);
-      expect(html.includes("motion-safe:animate-spin")).toBe(status === "in_progress");
+      expect(renderToStaticMarkup(<StatusGlyph status={status} />)).not.toContain("motion-safe:animate-spin");
+      const live = renderToStaticMarkup(<StatusGlyph status={status} isLive />);
+      expect(live.includes("motion-safe:animate-spin")).toBe(status === "in_progress");
     }
   });
 

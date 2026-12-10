@@ -25,6 +25,7 @@ import {
 import { StatusIcon } from "./StatusIcon";
 import { hasAssignedBacklogBlocker } from "../lib/issue-blockers";
 import { ExternalObjectStatusSummary } from "./ExternalObjectStatusSummary";
+import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 
 export type IssueRowUnreadState = "hidden" | "visible" | "fading";
@@ -65,6 +66,9 @@ export interface IssueRowProps {
   workflowStep?: boolean;
   childProgress?: { done: number; total: number };
   liveDescendantCount?: number;
+  isLive?: boolean;
+  onCloseAndArchive?: () => void;
+  closeAndArchiveLabel?: "Close & archive" | "Close & archive tasks";
   checklistStepNumber?: number | string | null;
   checklistCurrentStep?: boolean;
   checklistDependencyChips?: ReactNode;
@@ -189,6 +193,9 @@ export function IssueRow({
   workflowStep = false,
   childProgress,
   liveDescendantCount = 0,
+  isLive = false,
+  onCloseAndArchive,
+  closeAndArchiveLabel = "Close & archive tasks",
   checklistStepNumber = null,
   checklistCurrentStep = false,
   checklistDependencyChips,
@@ -256,8 +263,22 @@ export function IssueRow({
   const recoveryIndicator = recoveryAction && !requiresExecutionReconciliation(recoveryAction.cause)
     ? renderRecoveryChip(recoveryAction, selected, { scheduledRetry: issue.scheduledRetry ?? null })
     : null;
+  const live = isLive || liveDescendantCount > 0 || (issue.liveDescendantCount ?? 0) > 0
+    || issue.activeRun?.status === "queued" || issue.activeRun?.status === "running";
+  const closeAndArchive = onCloseAndArchive && !live ? (
+    <Button type="button" size="sm" variant="ghost" className="relative shrink-0" disabled={archiveDisabled}
+      onClick={(event) => {
+        event.stopPropagation();
+        onCloseAndArchive();
+      }}>
+      {uiText(closeAndArchiveLabel)}
+    </Button>
+  ) : null;
   const treeMeta = (
     <>
+      {issue.status === "in_progress" && !live && (
+        <Badge variant="outline" className="shrink-0 text-muted-foreground">{uiText("Idle / Stalled")}</Badge>
+      )}
       {workflowStep && (
         <span className="shrink-0 text-xs text-muted-foreground">{uiText("Workflow step")}</span>
       )}
@@ -361,7 +382,7 @@ export function IssueRow({
           {leadingControl}
           {statusSlot ?? (
             <StatusIcon
-              status={issue.status} externalConversationState={issue.externalConversationState}
+              status={issue.status} isLive={live} externalConversationState={issue.externalConversationState}
               blockerAttention={issue.blockerAttention}
               size="md"
               className={selectedStatusClass}
@@ -409,6 +430,7 @@ export function IssueRow({
           {metadata ? <span data-slot="task-row-metadata" className="min-w-0">{metadata}</span> : null}
           {desktopTrailing}
           {actions ? <span data-slot="task-row-actions" className="flex shrink-0 items-center gap-1">{actions}</span> : null}
+          {closeAndArchive}
           {onArchive ? <InboxArchiveButton issueId={issue.id} onArchive={onArchive} disabled={archiveDisabled} compact /> : null}
           {showIdentifier ? (
             <span data-slot="task-row-identifier" className="w-20 shrink-0 text-right font-mono text-xs text-muted-foreground">
@@ -465,7 +487,7 @@ export function IssueRow({
       </Link>
       {selectionControl}
       <span className="flex shrink-0 items-center gap-1 pt-px sm:hidden">
-        {mobileLeading ?? <StatusIcon status={issue.status} externalConversationState={issue.externalConversationState} blockerAttention={issue.blockerAttention} size="md" className={selectedStatusClass} />}
+        {mobileLeading ?? <StatusIcon status={issue.status} isLive={live} externalConversationState={issue.externalConversationState} blockerAttention={issue.blockerAttention} size="md" className={selectedStatusClass} />}
         {parkedBlockerIndicator}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-1 sm:contents">
@@ -539,7 +561,7 @@ export function IssueRow({
           {desktopMetaLeading ?? (
             <>
               <span className="hidden shrink-0 items-center gap-1 sm:inline-flex">
-                <StatusIcon status={issue.status} externalConversationState={issue.externalConversationState} blockerAttention={issue.blockerAttention} size="md" className={selectedStatusClass} />
+                <StatusIcon status={issue.status} isLive={live} externalConversationState={issue.externalConversationState} blockerAttention={issue.blockerAttention} size="md" className={selectedStatusClass} />
               </span>
               {checklistStep}
               <span className="shrink-0 font-mono text-xs text-muted-foreground">
@@ -558,6 +580,7 @@ export function IssueRow({
           ) : null}
         </span>
       </span>
+      {closeAndArchive}
       {(onArchive || desktopTrailing || trailingMeta || externalObjectSummary) ? (
         <span className="ml-auto hidden shrink-0 items-center gap-2 sm:order-3 sm:flex sm:gap-3">
           {onArchive ? (

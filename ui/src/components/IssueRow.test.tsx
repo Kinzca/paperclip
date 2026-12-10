@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { Issue } from "@paperclipai/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { InboxActionCard } from "./InboxActionCard";
 import { IssueRow } from "./IssueRow";
 import { StatusIcon } from "./StatusIcon";
 
@@ -95,6 +96,38 @@ describe("IssueRow", () => {
 
   afterEach(() => {
     container.remove();
+  });
+
+  it.each(["legacy", "task"] as const)("shows stalled work and its close action in the %s row", (presentation) => {
+    const root = createRoot(container);
+    const issue = createIssue({ status: "in_progress" });
+    const close = vi.fn();
+    act(() => root.render(<IssueRow issue={issue} presentation={presentation} onCloseAndArchive={close} />));
+    expect(container.textContent).toContain("Idle / Stalled");
+    expect(container.innerHTML).not.toContain("animate-spin");
+    act(() => Array.from(container.querySelectorAll("button"))
+      .find((button) => button.textContent === "Close & archive tasks")?.click());
+    expect(close).toHaveBeenCalledOnce();
+
+    act(() => root.render(<IssueRow issue={issue} presentation={presentation} liveDescendantCount={1} onCloseAndArchive={close} />));
+    expect(container.textContent).not.toContain("Idle / Stalled");
+    expect(container.textContent).not.toContain("Close & archive tasks");
+    expect(container.innerHTML).toContain("animate-spin");
+    act(() => root.unmount());
+  });
+
+  it("offers the Inbox close action only for an idle task", () => {
+    const root = createRoot(container);
+    const close = vi.fn();
+    const card = { title: "Idle task", reason: "Recovery needed", href: "/issue/1", status: "in_progress", onCloseAndArchive: close };
+    act(() => root.render(<ul><InboxActionCard {...card} /></ul>));
+    expect(container.textContent).toContain("Idle / Stalled");
+    act(() => container.querySelector("button")?.click());
+    expect(close).toHaveBeenCalledOnce();
+    act(() => root.render(<ul><InboxActionCard {...card} isLive /></ul>));
+    expect(container.querySelector("button")).toBeNull();
+    expect(container.textContent).not.toContain("Idle / Stalled");
+    act(() => root.unmount());
   });
 
   it("renders the list status glyph at md (16px)", () => {

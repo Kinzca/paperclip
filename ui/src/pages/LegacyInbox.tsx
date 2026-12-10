@@ -35,6 +35,7 @@ import {
   countActiveIssueFilters,
   type IssueFilterState,
 } from "../lib/issue-filters";
+import { useTaskArchive } from "@/hooks/useTaskArchive";
 import { collectLiveIssueIds, collectSubtreeLiveCounts } from "../lib/liveIssueIds";
 import { formatAssigneeUserLabel } from "../lib/assignees";
 import { buildCompanyUserLabelMap, buildCompanyUserProfileMap } from "../lib/company-members";
@@ -1736,6 +1737,7 @@ export function Inbox() {
     invalidateInboxIssueQueries(queryClient, selectedCompanyId);
   };
 
+  const closeAndArchive = useTaskArchive();
   const archiveIssueMutation = useMutation({
     mutationFn: (id: string) => issuesApi.archiveFromInbox(id, true),
     onMutate: async (id) => {
@@ -2663,12 +2665,22 @@ export function Inbox() {
                     && blockerAttention?.state === "covered"
                   );
                   const rowStatusIcon = (
-                    <StatusIcon status={issue.status} externalConversationState={issue.externalConversationState} blockerAttention={blockerAttention} size="md" />
+                    <StatusIcon status={issue.status} isLive={isLive || liveDescendantCount > 0} externalConversationState={issue.externalConversationState} blockerAttention={blockerAttention} size="md" />
                   );
                   return (
                     <IssueRow
                       key={`issue:${issue.id}`}
                       issue={issue}
+                      isLive={isLive || liveDescendantCount > 0}
+                      closeAndArchiveLabel="Close & archive"
+                      onCloseAndArchive={allowArchive && liveRuns && !isLive && liveDescendantCount === 0
+                        && !issue.conversationAgentId && ["blocked", "in_progress", "in_review"].includes(issue.status)
+                        ? () => {
+                          setActionError(null);
+                          closeAndArchive.mutate({ id: issue.id, companyId: issue.companyId, closeUnfinished: "cancelled" }, {
+                            onError: (error) => setActionError(uiText(error.message)),
+                          });
+                        } : undefined}
                       issueLinkState={issueLinkState}
                       treeGuides={depth}
                       selected={selected}
@@ -2733,13 +2745,13 @@ export function Inbox() {
                             <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", isExpanded && "rotate-90")} />
                           </button>
                         ) : (
-                          <StatusIcon status={issue.status} externalConversationState={issue.externalConversationState} blockerAttention={blockerAttention} size="md" />
+                          <StatusIcon status={issue.status} isLive={isLive || liveDescendantCount > 0} externalConversationState={issue.externalConversationState} blockerAttention={blockerAttention} size="md" />
                         )
                       }
                       unreadState={isUnread ? "visible" : isFading ? "fading" : "hidden"}
                       onMarkRead={() => markReadMutation.mutate(issue.id)}
                       onArchive={allowArchive ? () => archiveIssueMutation.mutateAsync(issue.id) : undefined}
-                      archiveDisabled={isArchiving}
+                      archiveDisabled={isArchiving || closeAndArchive.isPending}
                       desktopTrailing={
                         visibleTrailingIssueColumns.length > 0 ? (
                           <InboxIssueTrailingColumns

@@ -19,6 +19,7 @@ export const executiveProxyConfigSchema = z.object({
   maxProxyAttempts: z.number().int().min(1).max(5).optional(),
   autoHandleFailures: z.boolean().optional(),
   autoHandleBlocked: z.boolean().optional(),
+  autoArchiveStaleBlockedRoutines: z.boolean().optional(),
   autoRouteL1Interactions: z.boolean().optional(),
   filterNonTopLevelUpdates: z.boolean().optional(),
 }).strict();

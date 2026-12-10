@@ -1,3 +1,4 @@
+import { isExecutiveProxyActive } from "@paperclipai/shared";
 import { isUuidLike } from "@paperclipai/shared";
 import { InboxArchiveButton } from "@/components/IssueRow";
 import { requestTaskArchive } from "@/lib/task-archive";
@@ -6470,6 +6471,8 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
     [feedbackDataSharingPreference, feedbackVoteMutation],
   );
   const conversationMode = Boolean(conversation);
+  const currentCompany = companies.find((company) => company.id === issue?.companyId);
+  const isActiveProxyAgent = isExecutiveProxyActive(currentCompany?.interactionResolverGovernance, conversation?.agent);
   const prepareMessage = conversation?.prepareMessage;
   const onMessageSent = conversation?.onMessageSent;
   const handleChatAdd = useCallback(
@@ -8099,9 +8102,9 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
                         {conversation.composerReferences}
                         <div className="chat-composer-context flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                           <span className="min-w-0 flex-1 truncate">
-                            <span className="font-medium text-foreground">{conversation.agent.name}</span> · {companies.find(company => company.id === issue.companyId)?.name}
+                            <span className="font-medium text-foreground">{conversation.agent.name}</span> · {currentCompany?.name}
                           </span>
-                          <span className="shrink-0">{uiText(issue.proxyAttention ? "Proxy handling" : "Agent hosted")}</span>
+                          <span className="shrink-0">{uiText(issue.proxyAttention ? "Proxy handling" : isActiveProxyAgent ? "Executive proxy" : "Direct chat")}</span>
                         </div>
                       </>
                     ) : hasVisibleMonitorSurface(issue) ? (

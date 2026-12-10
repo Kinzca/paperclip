@@ -97,6 +97,8 @@ import {
   createDocumentAnnotationThreadSchema,
   createChildIssueSchema,
   createIssueSchema,
+  inboxArchiveBodySchema,
+  inboxArchivePostBodySchema,
   resolveCreateIssueStatusDefault,
   resolveIssueRecoveryActionSchema,
   retryWorkspaceExportSchema,
@@ -416,22 +418,11 @@ const refreshExternalObjectsSchema = z
     objectIds: z.array(z.string().guid()).max(50).optional(),
   })
   .strict();
-const inboxArchiveBodySchema = z
-  .object({
-    userId: z.string().trim().min(1).optional(),
-    includeDescendants: z.boolean().optional(),
-    undo: z.object({
-      archivedAt: z.string().datetime(),
-      issueIds: z.array(z.string().uuid()).min(1).max(10000),
-    }).strict().optional(),
-}).strict().default({});
-const inboxArchivePostBodySchema = inboxArchiveBodySchema.removeDefault().extend({
-  markRead: z.boolean().optional(),
-}).default({});
 const bulkArchiveFiltersSchema = z.object({
   projectId: z.union([z.string().uuid(), z.literal("none")]).optional(),
   status: z.enum(["done", "cancelled"]).optional(),
   includeArchived: z.boolean().optional(),
+  closeUnfinished: z.literal("cancelled").optional(),
 }).strict();
 const bulkArchiveQuerySchema = bulkArchiveFiltersSchema.extend({
   includeArchived: z.enum(["true", "false"]).transform((value) => value === "true").optional(),
@@ -445,10 +436,12 @@ const confirmArchiveSelectionSchema = z.object({
     parentId: z.string().uuid().nullable(),
   }).strict()).min(1).max(10000),
   stopHoldIds: z.array(z.string().uuid()).max(10000).optional(),
+  closeUnfinished: z.literal("cancelled").optional(),
   markRead: z.boolean().optional(),
 }).strict();
 const bulkArchiveBodySchema = z.object({
   filters: bulkArchiveFiltersSchema,
+  closeUnfinished: z.literal("cancelled").optional(),
   groups: z.array(z.object({
     id: z.string().uuid(),
     taskIds: z.array(z.string().uuid()).min(1).max(10000),
@@ -8442,8 +8435,9 @@ export function issueRoutes(
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
     if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Board user required");
-    const result = await svc.archiveBulkGroups(companyId, req.actor.userId,
-      await issueReadSqlCondition(db, req.actor), req.body.filters, req.body.groups);
+    const { filters, closeUnfinished, groups } = req.body;
+    const result = await svc.archiveBulkGroups(companyId, req.actor.userId, await issueReadSqlCondition(db, req.actor),
+      closeUnfinished ? { ...filters, closeUnfinished } : filters, groups, req.actor);
     if (result.undo) {
       const actor = getActorInfo(req);
       await logActivity(db, {
@@ -8461,13 +8455,14 @@ export function issueRoutes(
 
   router.post("/companies/:companyId/issues/archive-selection/preview", validate(archiveSelectionSchema.extend({
     includeDescendants: z.boolean().optional(),
+    closeUnfinished: z.literal("cancelled").optional(),
   })), async (req, res) => {
     assertBoard(req);
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
     if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Board user required");
     const tasks = await svc.previewArchiveSelection(companyId, req.actor.userId,
-      await issueReadSqlCondition(db, req.actor), req.body.issueIds, req.body.includeDescendants === true);
+      await issueReadSqlCondition(db, req.actor), req.body.issueIds, req.body.includeDescendants === true, req.body.closeUnfinished);
     res.json(tasks);
   });
 
@@ -8477,7 +8472,7 @@ export function issueRoutes(
     assertCompanyAccess(req, companyId);
     if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Board user required");
     const result = await svc.archiveSelectedIssues(companyId, req.actor.userId,
-      await issueReadSqlCondition(db, req.actor), req.body.tasks, req.body.stopHoldIds ?? [], req.body.markRead);
+      await issueReadSqlCondition(db, req.actor), req.body.tasks, req.body.stopHoldIds ?? [], req.body.markRead, req.body.closeUnfinished, req.actor);
     if (result.undo) {
       const actor = getActorInfo(req);
       await logActivity(db, {
@@ -12231,26 +12226,22 @@ export function issueRoutes(
         "Issue not found",
       );
       if (!issue) return;
+      const { includeDescendants, markRead, closeUnfinished } = req.body;
+      if (includeDescendants || closeUnfinished) assertBoard(req);
       const target = await resolveInboxArchiveTarget(req, issue);
       const actor = getActorInfo(req);
-      if (req.body.includeDescendants) assertBoard(req);
       const attribution = {
         archivedByActorType: req.actor.type === "agent" ? "agent" as const : "user" as const,
         archivedByAgentId: actor.agentId,
         archivedByRunId: actor.runId,
       };
-      const archiveState = req.body.includeDescendants
+      const archiveState = includeDescendants || closeUnfinished
         ? await svc.archiveInboxTree(issue.companyId, issue.id, target.userId,
-          await issueReadSqlCondition(db, req.actor), attribution, req.body.markRead)
-        : await svc.archiveInbox(
-        issue.companyId,
-        issue.id,
-        target.userId,
-        new Date(),
-        attribution,
-        undefined,
-        req.body.markRead,
-      );
+          await issueReadSqlCondition(db, req.actor), attribution, markRead,
+          closeUnfinished ? {
+            status: closeUnfinished, includeDescendants: includeDescendants === true, actorId: actor.actorId, authorization: req.actor,
+          } : undefined)
+        : await svc.archiveInbox(issue.companyId, issue.id, target.userId, new Date(), attribution, undefined, markRead);
       await logActivity(db, {
         companyId: issue.companyId,
         actorType: actor.actorType,
@@ -12264,7 +12255,8 @@ export function issueRoutes(
         details: {
           userId: target.userId,
           archivedAt: archiveState.archivedAt,
-          ...(req.body.includeDescendants ? {
+          ...("closedIssueIds" in archiveState ? { closedIssueIds: archiveState.closedIssueIds } : {}),
+          ...(includeDescendants ? {
             archivedIssueIds: "archivedIssueIds" in archiveState ? archiveState.archivedIssueIds : [],
             skippedActiveCount: "skippedActiveCount" in archiveState ? archiveState.skippedActiveCount : 0,
           } : {}),

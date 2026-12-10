@@ -38,6 +38,7 @@ import {
   normalizeIssueFilterState,
   type IssueFilterState,
 } from "../lib/issue-filters";
+import { useTaskArchive } from "@/hooks/useTaskArchive";
 import { collectLiveIssueIds, collectSubtreeLiveCounts } from "../lib/liveIssueIds";
 import { formatAssigneeUserLabel } from "../lib/assignees";
 import { buildCompanyUserLabelMap, buildCompanyUserProfileMap } from "../lib/company-members";
@@ -858,6 +859,14 @@ function InboxActionCenter({
   const [inboxOnlyId, setInboxOnlyId] = useState<string | null>(null);
   const [showRawAlerts, setShowRawAlerts] = useState(false);
   const { sections, sources, isLoading, error, dismiss, dismissing, dismissalActionError } = useInboxActionCenter(companyId, showRawAlerts);
+  const { data: actionLiveRuns } = useQuery({
+    queryKey: queryKeys.liveRuns(companyId!),
+    queryFn: () => heartbeatsApi.liveRunsForCompany(companyId!),
+    enabled: !!companyId,
+  });
+  const actionIssues = [...sources.mineIssues, ...sources.blockedIssues];
+  const actionLiveIssueIds = collectLiveIssueIds(actionLiveRuns, actionIssues);
+  const actionSubtreeLiveCounts = collectSubtreeLiveCounts(actionIssues, actionLiveIssueIds);
   const proxy = sources.executiveProxy;
   const proxyHandlingCount = sections.proxyHandlingItems.length;
   const { data: agents = [] } = useQuery({
@@ -885,7 +894,11 @@ function InboxActionCenter({
   ]);
 
   const archive = useMutation({
-    mutationFn: async ({ id, inboxOnly }: { id: string; inboxOnly: boolean }) => {
+    mutationFn: async ({ id, inboxOnly, closeUnfinished }: { id: string; inboxOnly: boolean; closeUnfinished?: "cancelled" }) => {
+      if (closeUnfinished) {
+        const result = await issuesApi.archiveFromInbox(id, true, true, closeUnfinished);
+        return { ...result, archivedIssueIds: result.archivedIssueIds ?? [id], skipped: false };
+      }
       if (inboxOnly) {
         const result = await issuesApi.archiveFromInbox(id, false, true);
         return { archivedIssueIds: result.archivedIssueIds ?? [id], undo: result.undo, skipped: false };
@@ -907,7 +920,7 @@ function InboxActionCenter({
         boundLocalInboxArchive(companyId!, id);
       }
     },
-    onSuccess: async (result, { id, inboxOnly }) => {
+    onSuccess: async (result, { id, inboxOnly, closeUnfinished }) => {
       if (!result.archivedIssueIds.includes(id)) clearLocalInboxArchive(companyId!, id);
       for (const archivedId of result.archivedIssueIds) {
         beginLocalInboxArchive(companyId!, archivedId);
@@ -918,7 +931,7 @@ function InboxActionCenter({
       const undo = result.undo;
       if (result.archivedIssueIds.length > 0) {
         pushToast({
-          title: inboxOnly ? uiText("Archived from Inbox") : uiText("Accepted and archived"),
+          title: inboxOnly || closeUnfinished ? uiText("Archived from Inbox") : uiText("Accepted and archived"),
           body: result.skipped ? uiText("Some tasks changed and stayed visible.") : undefined,
           action: undo ? {
             label: uiText("Undo"),
@@ -1090,7 +1103,13 @@ function InboxActionCenter({
           })}>{uiText("Mark as read")}</Button>
         </>;
     }
-    return <InboxActionCard key={key} proxyHandling={proxyHandling} proxyAttention={proxy?.enabled ? issue.proxyAttention : null} reason={uiText(reason)} urgent={section === "rescue" && !proxyHandling} actor={actor}
+    const isLive = actionLiveIssueIds.has(issue.id)
+      || issue.activeRun?.status === "running" || issue.activeRun?.status === "queued"
+      || resolveIssueLiveDescendantCount(issue, actionSubtreeLiveCounts.get(issue.id)) > 0;
+    return <InboxActionCard key={key} status={issue.status} isLive={isLive}
+      onCloseAndArchive={actionLiveRuns && !issue.conversationAgentId
+        ? () => archive.mutate({ id: issue.id, inboxOnly: false, closeUnfinished: "cancelled" }) : undefined}
+      actionPending={busy} proxyHandling={proxyHandling} proxyAttention={proxy?.enabled ? issue.proxyAttention : null} reason={uiText(reason)} urgent={section === "rescue" && !proxyHandling} actor={actor}
       identifier={issue.identifier} title={issue.title} summary={summary} detail={detail}
       href={href} linkState={issueLinkState} actions={actions}
     />;
@@ -1128,7 +1147,7 @@ function InboxActionCenter({
           <Button variant="ghost" size="sm" asChild><Link to="/company/settings/members/policies#executive-proxy">{uiText("Proxy settings")}</Link></Button>
         </div>
       </div>}
-      {failure && <p role="alert" className="text-sm text-destructive">{uiText("Could not complete the action.")} {failure.message}</p>}
+      {failure && <p role="alert" className="text-sm text-destructive">{uiText("Could not complete the action.")} {uiText(failure.message)}</p>}
       {inboxOnlyId && <p role="status" className="text-sm text-muted-foreground">
         {uiText("Some related tasks are still active or need attention. You can inspect the task or archive this conversation from your inbox only.")}
       </p>}
@@ -2238,6 +2257,7 @@ function StreamlinedInbox({
     invalidateInboxIssueQueries(queryClient, selectedCompanyId);
   };
 
+  const closeAndArchive = useTaskArchive();
   const archiveIssueMutation = useMutation({
     mutationFn: (id: string) => issuesApi.archiveFromInbox(id, true),
     onMutate: async (id) => {
@@ -3173,12 +3193,22 @@ function StreamlinedInbox({
                     && blockerAttention?.state === "covered"
                   );
                   const rowStatusIcon = (
-                    <StatusIcon status={issue.status} externalConversationState={issue.externalConversationState} blockerAttention={blockerAttention} size="md" />
+                    <StatusIcon status={issue.status} isLive={isLive || liveDescendantCount > 0} externalConversationState={issue.externalConversationState} blockerAttention={blockerAttention} size="md" />
                   );
                   return (
                     <IssueRow
                       key={`issue:${issue.id}`}
                       issue={issue}
+                      isLive={isLive || liveDescendantCount > 0}
+                      closeAndArchiveLabel="Close & archive"
+                      onCloseAndArchive={allowArchive && liveRuns && !isLive && liveDescendantCount === 0
+                        && !issue.conversationAgentId && ["blocked", "in_progress", "in_review"].includes(issue.status)
+                        ? () => {
+                          setActionError(null);
+                          closeAndArchive.mutate({ id: issue.id, companyId: issue.companyId, closeUnfinished: "cancelled" }, {
+                            onError: (error) => setActionError(uiText(error.message)),
+                          });
+                        } : undefined}
                       presentation={streamlinedUiEnabled ? "task" : "legacy"}
                       issueLinkState={issueLinkState}
                       treeGuides={depth}
@@ -3272,13 +3302,13 @@ function StreamlinedInbox({
                             <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", isExpanded && "rotate-90")} />
                           </button>
                         ) : (
-                          <StatusIcon status={issue.status} externalConversationState={issue.externalConversationState} blockerAttention={blockerAttention} size="md" />
+                          <StatusIcon status={issue.status} isLive={isLive || liveDescendantCount > 0} externalConversationState={issue.externalConversationState} blockerAttention={blockerAttention} size="md" />
                         )
                       ) : undefined}
                       unreadState={isUnread ? "visible" : isFading ? "fading" : "hidden"}
                       onMarkRead={() => markReadMutation.mutate(issue.id)}
                       onArchive={allowArchive ? () => archiveIssueMutation.mutateAsync(issue.id) : undefined}
-                      archiveDisabled={isArchiving}
+                      archiveDisabled={isArchiving || closeAndArchive.isPending}
                       desktopTrailing={
                         (streamlinedUiEnabled ? visibleTaskDataColumns : visibleTrailingIssueColumns).length > 0 ? (
                           <InboxIssueTrailingColumns

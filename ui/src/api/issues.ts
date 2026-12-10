@@ -262,24 +262,25 @@ export const issuesApi = {
     api.post<{ id: string; lastReadAt: Date }>(`/issues/${id}/read`, {}),
   markUnread: (id: string) =>
     api.delete<{ id: string; removed: boolean }>(`/issues/${id}/read`),
-  archiveFromInbox: (id: string, includeDescendants = false, markRead?: boolean) =>
+  archiveFromInbox: (id: string, includeDescendants = false, markRead?: boolean, closeUnfinished?: "cancelled" | "done") =>
     api.post<InboxArchiveResult>(
       `/issues/${id}/inbox-archive`,
-      { ...(includeDescendants && { includeDescendants }), ...(markRead !== undefined && { markRead }) },
+      { ...(includeDescendants && { includeDescendants }), ...(markRead !== undefined && { markRead }), ...(closeUnfinished && { closeUnfinished }) },
     ),
   listBulkArchiveGroups: (companyId: string, filters: BulkArchiveFilters) => {
     const params = new URLSearchParams();
     if (filters.projectId) params.set("projectId", filters.projectId);
     if (filters.status) params.set("status", filters.status);
     if (filters.includeArchived) params.set("includeArchived", "true");
+    if (filters.closeUnfinished) params.set("closeUnfinished", filters.closeUnfinished);
     return api.get<BulkArchiveGroup[]>(`/companies/${companyId}/issues/bulk-archive?${params}`);
   },
   archiveBulkGroups: (companyId: string, filters: BulkArchiveFilters, groups: Array<{ id: string; taskIds: string[] }>) =>
     api.post<BulkArchiveResult>(`/companies/${companyId}/issues/bulk-archive`, { filters, groups }),
-  previewArchiveSelection: (companyId: string, issueIds: string[], includeDescendants = false) =>
-    api.post<ArchiveSelectionTask[]>(`/companies/${companyId}/issues/archive-selection/preview`, { issueIds, includeDescendants }),
-  archiveSelectedIssues: (companyId: string, tasks: Array<Pick<ArchiveSelectionTask, "id" | "parentId">>, stopHoldIds?: string[], markRead?: boolean) =>
-    api.post<ArchiveSelectionResult>(`/companies/${companyId}/issues/archive-selection`, { tasks, stopHoldIds, markRead }),
+  previewArchiveSelection: (companyId: string, issueIds: string[], includeDescendants = false, closeUnfinished?: "cancelled") =>
+    api.post<ArchiveSelectionTask[]>(`/companies/${companyId}/issues/archive-selection/preview`, { issueIds, includeDescendants, closeUnfinished }),
+  archiveSelectedIssues: (companyId: string, tasks: Array<Pick<ArchiveSelectionTask, "id" | "parentId">>, stopHoldIds?: string[], markRead?: boolean, closeUnfinished?: "cancelled") =>
+    api.post<ArchiveSelectionResult>(`/companies/${companyId}/issues/archive-selection`, { tasks, stopHoldIds, markRead, closeUnfinished }),
   listArchivedChats: (companyId: string, filters: { q?: string; projectId?: string; offset?: number; limit?: number }) => {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(filters)) {
