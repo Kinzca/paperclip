@@ -1,4 +1,5 @@
-import { Sparkles } from "lucide-react";
+import { AgentCharacter } from "@/components/AgentCharacter";
+import type { Agent } from "@paperclipai/shared";
 import { getUiLocale } from "@/i18n/ui";
 import { uiText, useUiLocale } from "@/i18n/ui";
 import {
@@ -420,12 +421,47 @@ function resolvedWithoutUserFacingResponse(value: unknown): boolean {
 
 export type TaskChatThreadProps = ComponentProps<typeof IssueChatThread> & {
   conversationMode?: boolean;
+  conversationAgent?: Agent;
   creationActivity?: ActivityEvent[];
   initialHistoryPending?: boolean;
   initialHistoryError?: boolean;
   onRetryInitialHistory?: () => void;
   onOpenSkill?: (skillId: string, name: string) => void;
 };
+
+function ConversationWelcomeAvatar({ agent, activity }: { agent?: Agent; activity?: "thinking" | "working" }) {
+  const [listening, setListening] = useState(false);
+  const [greeting, setGreeting] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const label = uiText("Say hello to {{agentName}}", { agentName: agent?.name ?? uiText("your agent") });
+  return (
+    <button
+      type="button"
+      className="cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      aria-label={label}
+      title={label}
+      onPointerEnter={(event) => { if (event.pointerType === "mouse") setListening(true); }}
+      onPointerLeave={() => setListening(false)}
+      onClick={() => {
+        window.clearTimeout(timer.current);
+        setListening(false);
+        setGreeting(true);
+        timer.current = window.setTimeout(() => setGreeting(false), 1400);
+      }}
+    >
+      <AgentCharacter
+        agent={agent}
+        size={112}
+        state={activity ?? (greeting ? "success" : listening ? "listening" : "idle")}
+        trackingScope="page"
+        followCursor
+        followRotation
+      />
+    </button>
+  );
+}
 
 type PendingComposerInput =
   | {
@@ -529,6 +565,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
     mentions,
     enableReassign,
     conversationMode,
+    conversationAgent,
     reassignOptions,
     currentAssigneeValue,
     assigneeAdapterOverrides,
@@ -2599,6 +2636,10 @@ export function TaskChatThread(props: TaskChatThreadProps) {
     issueAssigneeAgentId &&
     agentMap?.get(issueAssigneeAgentId)?.adapterType === "paperclip_runner",
   );
+  const [conversationSending, setConversationSending] = useState(false);
+  const conversationActivity = liveRun?.status === "running"
+    ? "working"
+    : conversationSending || liveRun?.status === "queued" ? "thinking" : undefined;
   const [runnerSubmissionPending, setRunnerSubmissionPending] = useState(false);
   useEffect(() => {
     if (tailRunId) setRunnerSubmissionPending(false);
@@ -2614,6 +2655,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
   const handleThreadAdd = useCallback(
     async (...args: Parameters<typeof onAdd>) => {
       if (assigneeUsesPaperclipRunner) setRunnerSubmissionPending(true);
+      if (conversationMode) setConversationSending(true);
       try {
         await onAdd(...args);
         if (selectedPendingInput?.kind === "durable" && selectedPendingInput.interaction.kind === "ask_user_questions") {
@@ -2624,9 +2666,11 @@ export function TaskChatThread(props: TaskChatThreadProps) {
       } catch (error) {
         setRunnerSubmissionPending(false);
         throw error;
+      } finally {
+        if (conversationMode) setConversationSending(false);
       }
     },
-    [assigneeUsesPaperclipRunner, onAdd, selectedPendingInput, dismissQuestion],
+    [assigneeUsesPaperclipRunner, conversationMode, onAdd, selectedPendingInput, dismissQuestion],
   );
   const optimisticRunnerStartup =
     assigneeUsesPaperclipRunner &&
@@ -3029,7 +3073,13 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                         {threadHeaderWithBlockers}
                       </div>
                     ) : null}
-                    {conversationMode ? <div className="chat-welcome mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center gap-6 px-6 py-10 text-center"><Sparkles className="size-8 text-muted-foreground" strokeWidth={1.25} aria-hidden="true" /><h2 className="text-2xl font-medium tracking-tight">{uiText("What would you like {{agentName}} to move forward today?", { agentName: agentMap?.get(issueAssigneeAgentId ?? "")?.name ?? uiText("your agent") })}</h2><p className="text-sm text-muted-foreground">{uiText("Share a goal, explore an idea, or delegate the next step.")}</p></div> : <div className="px-3 py-10 text-center text-sm text-muted-foreground">{emptyMessage}</div>}
+                    {conversationMode ? (
+                      <div className="chat-welcome mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center gap-6 px-6 py-10 text-center">
+                        <ConversationWelcomeAvatar key={conversationAgent?.id} agent={conversationAgent} activity={conversationActivity} />
+                        <h2 className="text-2xl font-medium tracking-tight">{uiText("What would you like {{agentName}} to move forward today?", { agentName: conversationAgent?.name ?? uiText("your agent") })}</h2>
+                        <p className="text-sm text-muted-foreground">{uiText("Share a goal, explore an idea, or delegate the next step.")}</p>
+                      </div>
+                    ) : <div className="px-3 py-10 text-center text-sm text-muted-foreground">{emptyMessage}</div>}
                     {bottomBlockerLinks ? (
                       <div
                         className={cn(
@@ -3071,8 +3121,14 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                     tail={
                       tailRunId ||
                       optimisticRunnerStartup ||
+                      (conversationAgent && conversationActivity) ||
                       bottomBlockerLinks ? (
                         <>
+                          {conversationAgent && conversationActivity && (
+                            <div className="mb-2" aria-hidden="true">
+                              <AgentCharacter agent={conversationAgent} size={40} state={conversationActivity} followCursor={false} followRotation={false} />
+                            </div>
+                          )}
                           {tailRunId || optimisticRunnerStartup ? (
                             <div data-testid="task-chat-live-transcript">
                               {paperclipRunnerTail ||

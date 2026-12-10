@@ -1,5 +1,4 @@
 import { TaskSidePanel } from "@/components/task-side-panel";
-import { useDialogActions } from "@/context/DialogContext";
 import { Folder } from "lucide-react";
 import { ChatHandoffTracker } from "@/components/ChatHandoffTracker";
 import { issuesApi } from "@/api/issues";
@@ -23,7 +22,6 @@ export function AgentChat() {
   useUiLocale();
   const { agentRef = "", chatId } = useParams<{ agentRef: string; chatId: string }>();
   const navigate = useNavigate();
-  const { openNewIssue } = useDialogActions();
   const [messageChatId, setMessageChatId] = useState<string | null>(null);
   const [panelSize, setPanelSize] = useState("closed");
   const [editing, setEditing] = useState(false);
@@ -126,7 +124,7 @@ export function AgentChat() {
         }} /> : <button type="button" disabled={!chat.data} aria-label={uiText("Rename topic")} onClick={() => { setTitle(chat.data?.title ?? ""); setEditing(true); }} className="truncate text-sm font-medium">{chat.data?.title ?? uiText("New topic")}</button>}
         </div>}
         {titleError && <p role="alert" className="text-sm text-destructive">{titleError}</p>}
-      <ChatHandoffTracker key={chat.data?.id ?? "draft"} chatId={chat.data?.id} companyId={agent.companyId} userId={userId} onPanelChange={setPanelSize} onNewTask={openNewIssue} details={chat.data ? <TaskSidePanel conversationScope="topic" issue={chat.data} accountScope={userId ?? "anonymous"} inline streamlinedTabs fileTabsEnabled onUpdate={async data => { const updated = await issuesApi.update(chat.data!.id, data); client.setQueryData(chatKey, updated); await client.invalidateQueries({ queryKey: queryKeys.issues.detail(updated.id) }); }} /> : <p className="p-4 text-sm text-muted-foreground">{uiText("Send your first message and delegate work to track tasks and worktrees here.")}</p>} />
+      <ChatHandoffTracker key={chat.data?.id ?? "draft"} chatId={chat.data?.id} companyId={agent.companyId} userId={userId} onPanelChange={setPanelSize} details={chat.data ? <TaskSidePanel conversationScope="topic" issue={chat.data} accountScope={userId ?? "anonymous"} inline streamlinedTabs fileTabsEnabled onUpdate={async data => { const updated = await issuesApi.update(chat.data!.id, data); client.setQueryData(chatKey, updated); await client.invalidateQueries({ queryKey: queryKeys.issues.detail(updated.id) }); }} /> : <p className="p-4 text-sm text-muted-foreground">{uiText("Send your first message and delegate work to track tasks and worktrees here.")}</p>} />
       </div>
       <div className="min-h-0 flex-1">
       <TaskDetailSurface

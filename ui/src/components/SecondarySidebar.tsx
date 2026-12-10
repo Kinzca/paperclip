@@ -10,19 +10,27 @@ import { SidebarNavExpandedProvider } from "./SidebarNavItem";
 export function SecondarySidebar({
   children,
   className,
+  collapsed,
 }: {
   children: ReactNode;
   className?: string;
+  collapsed?: boolean;
 }) {
   return (
     <div
       data-secondary-sidebar=""
+      data-collapsed={collapsed}
+      aria-hidden={collapsed || undefined}
+      inert={collapsed}
       className={cn(
         "h-full w-full min-w-0 overflow-hidden",
         className,
+  collapsed,
       )}
     >
-      <SidebarNavExpandedProvider>{children}</SidebarNavExpandedProvider>
+      <SidebarNavExpandedProvider>
+        {collapsed === undefined ? children : <div className="secondary-sidebar-content h-full">{children}</div>}
+      </SidebarNavExpandedProvider>
     </div>
   );
 }

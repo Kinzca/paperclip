@@ -86,9 +86,7 @@ type SidebarShellProps = {
  * change with `overflow-hidden` clipping the labels; item padding/icon markup
  * are never touched, so the left-aligned icon stays pixel-identical.
  *
- * Opening/closing is intentionally instant (no width transition): the pin toggle
- * and peek snap between rail and expanded widths so the content never appears to
- * slide. Resizing the drag handle is likewise direct.
+ * Visibility and rail changes animate. Drag resizing follows the pointer directly.
  */
 export function SidebarShell({
   children,
@@ -200,13 +198,18 @@ export function SidebarShell({
   );
 
   return (
-    <div className={cn("relative h-full shrink-0", className)} style={reservedStyle}>
+    <div
+      className={cn("sidebar-shell relative h-full shrink-0", className)}
+      style={reservedStyle}
+      data-collapsed={!open}
+      data-resizing={isResizing ? "" : undefined}
+      aria-hidden={!open || undefined}
+      inert={!open}
+    >
       <div
         data-fixed-icon-rail={fixedRail ? "" : undefined}
         className={cn(
-          "absolute inset-y-0 left-0 flex flex-col overflow-hidden",
-          // Open/close is instant (PAP-10676): no width transition so the rail and
-          // expanded states snap without any sliding motion.
+          "sidebar-shell-panel absolute inset-y-0 left-0 flex flex-col overflow-hidden",
           // Overlay styling only while the panel is wider than its reserved
           // spacer (i.e. peeking) so it floats above content without reflow.
           isOverlay

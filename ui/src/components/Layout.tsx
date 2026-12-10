@@ -601,6 +601,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
         // working.
         isMobile ? "min-h-dvh overflow-x-clip" : "flex h-dvh flex-col overflow-clip",
         desktopRail && "appearance-desktop-shell",
+        isAgentChatRoute && "chat-layout",
       )}
       >
       <a
@@ -622,7 +623,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
         {isMobile ? (
           <div
             className={cn(
-              "fixed inset-y-0 left-0 z-50 flex flex-col overflow-hidden pt-(--sz-safe-top) transition-transform duration-100 ease-out",
+              "fixed inset-y-0 left-0 z-50 flex flex-col overflow-hidden pt-(--sz-safe-top) motion-safe:transition-transform motion-safe:duration-100 ease-out",
               sidebarOpen ? "translate-x-0" : "-translate-x-full"
             )}
           >
@@ -666,8 +667,11 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
           </SidebarShell>
         )}
 
-        {!isMobile && showsAdjacentSecondarySidebar && !keepsPrimarySidebar && (desktopRail ? contextualSidebarOpen : !isAgentChatRoute || chatSidebarOpen) ? (
-          <SecondarySidebar className={cn(isAgentChatRoute ? "chat-conversations-column shrink-0" : "w-60 shrink-0", desktopRail && "appearance-drawer")}>
+        {!isMobile && showsAdjacentSecondarySidebar && !keepsPrimarySidebar ? (
+          <SecondarySidebar
+            className={cn("secondary-sidebar-column shrink-0", isAgentChatRoute && "chat-conversations-column", desktopRail && "appearance-drawer")}
+            collapsed={desktopRail ? !contextualSidebarOpen : isAgentChatRoute && !chatSidebarOpen}
+          >
             {secondarySidebar}
           </SecondarySidebar>
         ) : null}
@@ -696,8 +700,11 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
             isMobile ? "block" : "flex flex-1 min-h-0",
             !isMobile && useStreamlinedTaskDetailShell && "streamlined-task-detail-surface",
           )}>
-            {!isMobile && keepsPrimarySidebar && (!isAgentChatRoute || chatSidebarOpen) ? (
-              <SecondarySidebar className={isAgentChatRoute ? "chat-conversations-column shrink-0" : "w-60 shrink-0 bg-background"}>
+            {!isMobile && keepsPrimarySidebar ? (
+              <SecondarySidebar
+                className={cn("secondary-sidebar-column shrink-0", isAgentChatRoute ? "chat-conversations-column" : "bg-background")}
+                collapsed={isAgentChatRoute && !chatSidebarOpen}
+              >
                 {secondarySidebar}
               </SecondarySidebar>
             ) : null}
@@ -733,7 +740,9 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
                   : undefined
               }
               className={cn(
-                "flex-1 p-4 outline-none md:p-6",
+                "flex-1 outline-none",
+                isAgentChatRoute && "chat-canvas",
+                (isMobile || !isAgentChatRoute) && "p-4 md:p-6",
                 // The task thread owns its scrollable top spacing. Leaving the
                 // page shell's top padding in place creates a stationary dark
                 // strip below the breadcrumb while messages scroll behind it.

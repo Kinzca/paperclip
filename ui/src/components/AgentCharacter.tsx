@@ -6,7 +6,8 @@ import { AgentAvatar, avatarSizeClasses, type AgentAvatarProps } from "./AgentAv
 import type { createCharacter } from "@paperclipai/shared/cliplab/runtime";
 
 type Player = ReturnType<typeof createCharacter>;
-export interface AgentCharacterProps extends Omit<AgentAvatarProps, "pose"> {
+export interface AgentCharacterProps extends Omit<AgentAvatarProps, "pose" | "size"> {
+  size?: AgentAvatarProps["size"] | 112;
   state?: CharacterState;
   motion?: "auto" | "still";
   trackingRegion?: RefObject<HTMLElement | null>;
@@ -56,8 +57,8 @@ export function AgentCharacter({ agent, appearance, size = 256, state = "idle", 
     });
   }, [identity, muted, state, ready]);
   return <span ref={root} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}
-    className={cn("relative inline-block shrink-0", avatarSizeClasses[size], className)}>
-    <AgentAvatar agent={agent} appearance={identity} size={size < 256 ? 256 : size} name={name} pose={state} muted={muted} className={cn("size-full", ready && !identity.customAvatarAssetId && "invisible")} />
+    className={cn("relative inline-block shrink-0", size === 112 ? "size-28" : avatarSizeClasses[size], className)}>
+    <AgentAvatar agent={agent} appearance={identity} size={size === 512 ? 512 : 256} name={name} pose={state} muted={muted} className={cn("size-full", ready && !identity.customAvatarAssetId && "invisible")} />
     <span ref={host} className="absolute inset-0" />
   </span>;
 }

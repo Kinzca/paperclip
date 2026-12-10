@@ -189,6 +189,9 @@ describe("SidebarShell", () => {
     });
 
     expect(spacer().style.width).toBe("0px");
+    expect(spacer().getAttribute("data-collapsed")).toBe("true");
+    expect(spacer().getAttribute("aria-hidden")).toBe("true");
+    expect(spacer().hasAttribute("inert")).toBe(true);
     expect(panel().style.width).toBe("0px");
     expect(panel().getAttribute("data-sidebar-overlay")).toBeNull();
     expect(handle()).toBeNull();
@@ -214,7 +217,7 @@ describe("SidebarShell", () => {
     expect(panel().className).toContain("z-30");
   });
 
-  it("opens and closes instantly with no width transition (PAP-10676)", () => {
+  it("exposes the mounted sidebar when opened", () => {
     act(() => {
       root.render(
         <SidebarShell open>
@@ -223,9 +226,8 @@ describe("SidebarShell", () => {
       );
     });
 
-    // Open/close must be instant: the panel never animates its width, so neither
-    // the transition nor its reduced-motion fallback should be present.
-    expect(panel().className).not.toContain("transition-(--tp-width)");
-    expect(panel().className).not.toContain("motion-reduce:transition-none");
+    expect(spacer().getAttribute("data-collapsed")).toBe("false");
+    expect(spacer().hasAttribute("aria-hidden")).toBe(false);
+    expect(spacer().hasAttribute("inert")).toBe(false);
   });
 });

@@ -752,7 +752,7 @@ describe("Layout", () => {
     expect(container.textContent).toContain("Apps sidebar");
     expect(container.textContent).toContain("Main company nav");
     const secondaryRail = container.querySelector("[data-secondary-sidebar]");
-    expect(secondaryRail?.classList.contains("w-60")).toBe(true);
+    expect(secondaryRail?.getAttribute("data-collapsed")).toBe("false");
     expect(secondaryRail?.classList.contains("shrink-0")).toBe(true);
 
     await act(async () => {
@@ -961,7 +961,7 @@ describe("Layout", () => {
       expect(container.textContent).toContain(sidebarText);
       expect(container.textContent).toContain("Main company nav");
       const secondaryRail = container.querySelector("[data-secondary-sidebar]");
-      expect(secondaryRail?.classList.contains("w-60")).toBe(true);
+      expect(secondaryRail?.getAttribute("data-collapsed")).toBe("false");
       expect(secondaryRail?.classList.contains("bg-background")).toBe(true);
       const breadcrumb = Array.from(container.querySelectorAll("div")).find(
         (element) => element.textContent === "Breadcrumbs",

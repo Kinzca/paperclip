@@ -85,7 +85,7 @@ export function AgentConversationsSidebar() {
   const colleagues = allAgents.filter(agent => (!memberships.isSuccess || resourceMembershipState(memberships.data, "agent", agent.id) !== "left"));
   const visibleThreads = threads.filter(thread => (showArchived || !thread.archivedAt) && thread.title.toLocaleLowerCase().includes(topicSearch.toLocaleLowerCase())).sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   const projectIds = [...new Set(visibleThreads.flatMap(thread => thread.projectId ? [thread.projectId] : []))];
-  return <aside aria-label={uiText("Agent conversations")} className="flex h-full min-h-0 flex-col gap-4 bg-sidebar p-3">
+  return <aside aria-label={uiText("Agent conversations")} className="flex h-full min-h-0 flex-col gap-4 p-3">
     <div className="relative flex items-center gap-1">
       <Button variant="ghost" className="min-w-0 flex-1 justify-start gap-1 px-2" aria-expanded={agentMenu} onClick={() => setAgentMenu(value => !value)}>{selected?.name ?? uiText("Chat")}<ChevronDown className="size-3.5 shrink-0" /></Button>
       <Button variant="ghost" size="icon-xs" aria-label={uiText("Show archived topics")} aria-pressed={showArchived} title={uiText("Show archived topics")} onClick={() => setShowArchived(value => !value)}><ListFilter className="size-4" /></Button>
